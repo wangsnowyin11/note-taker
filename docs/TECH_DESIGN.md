@@ -50,7 +50,9 @@ All network calls are made from the main process, never the renderer, so keys st
 ### 3.1 audio-helper (Swift)
 
 - **Microphone:** `AVAudioEngine` input.
-- **System audio:** Core Audio process taps (macOS 14.4+), falling back to ScreenCaptureKit audio-only capture on older systems **(verify in M0: which API gives the cleaner permission prompt and stable capture across Zoom, Meet in Chrome, and Teams)**.
+- **System audio:** Core Audio process taps (macOS 14.2+). **Confirmed in M0** ([findings](m0/audio-capture-findings.md)): the tap asks only for "System Audio Recording", not screen recording. ScreenCaptureKit is the untested fallback for older systems. Still to verify with real meeting apps (Zoom, Meet in Chrome, Teams) and Bluetooth headsets.
+- **Permissions are attributed to the app that launches the helper.** The Electron app's `Info.plist` must declare both `NSMicrophoneUsageDescription` and `NSAudioCaptureUsageDescription`; without the second, macOS refuses system-audio capture silently and the channel is all zeros.
+- **Stream protocol v1** is defined in [native/audio-helper/README.md](../native/audio-helper/README.md): 12-byte header, channel 0 mic, channel 1 system audio, channel 255 JSON events, gap-free 20 ms frames on one shared timeline.
 - **Output:** 16 kHz mono 16-bit PCM per channel, 20 ms frames, written to the parent process with a tiny framed header (channel id, timestamp).
 - **Echo cancellation:** in Hybrid mode the laptop speaker's output is picked up by the mic. Use Apple's voice-processing I/O unit on the mic path with system audio as reference. If residual echo still produces duplicate text, the TranscriptAssembler de-duplicates (section 3.3).
 - **Scenario mapping:** Online → both channels; In room → mic only; Hybrid → both with echo cancellation on.
