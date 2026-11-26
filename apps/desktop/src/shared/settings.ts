@@ -1,0 +1,58 @@
+/**
+ * User settings. Provider API keys are NOT part of `Settings`: they live in the
+ * platform's secure storage and never travel to the renderer. The renderer can
+ * only see whether a key is set, and can only write or clear one.
+ */
+import type { Scenario } from './domain';
+import {
+  DEFAULT_MEETING_SOURCE_LANG,
+  DEFAULT_PREFERRED_LANG,
+  type LangCode,
+  type SourceLangSetting,
+} from './lang';
+
+export type Settings = {
+  /** "My language": target of translation, language of summaries. */
+  preferredLang: LangCode;
+  /** Source language new meetings start with. */
+  meetingSourceLang: SourceLangSetting;
+  /** Debug: keep raw PCM under the user-data directory (PRD decision 3). */
+  keepRawAudio: boolean;
+  /** Scenario pre-selected for a new meeting. */
+  defaultScenario: Scenario;
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  preferredLang: DEFAULT_PREFERRED_LANG,
+  meetingSourceLang: DEFAULT_MEETING_SOURCE_LANG,
+  keepRawAudio: false,
+  defaultScenario: 'online',
+};
+
+/**
+ * Name of a provider credential in secure storage: `anthropic`, or
+ * `stt.<providerId>` (e.g. `stt.deepgram`). Lowercase letters, digits, `.`, `-`, `_`.
+ */
+export type ProviderKeyId = string;
+export const PROVIDER_KEY_ANTHROPIC: ProviderKeyId = 'anthropic';
+export function sttProviderKeyId(providerId: string): ProviderKeyId {
+  return `stt.${providerId}`;
+}
+export function isProviderKeyId(value: unknown): value is ProviderKeyId {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9._-]{0,63}$/.test(value);
+}
+
+/** What `settings.get` returns. */
+export type SettingsView = {
+  settings: Settings;
+  /** Which provider keys are currently stored. Values are never exposed. */
+  providerKeys: Record<ProviderKeyId, { isSet: boolean }>;
+  /** False when the OS offers no secure storage; keys cannot be saved then. */
+  secureStorageAvailable: boolean;
+};
+
+/** What `settings.set` accepts. Omitted fields are left unchanged. */
+export type SettingsPatch = Partial<Settings> & {
+  /** Write-only. A string stores the key; null deletes it. */
+  providerKeys?: Record<ProviderKeyId, string | null>;
+};

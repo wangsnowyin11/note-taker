@@ -1,0 +1,27 @@
+# Packaging config. Signing, notarization and auto-update are out of scope for M1;
+# `npm run package:dir` produces an unsigned .app for inspecting the bundle only.
+appId: com.notetaker.desktop
+productName: Note Taker
+directories:
+  output: dist
+# Package the Electron already in node_modules instead of downloading it again.
+electronDist: node_modules/electron/dist
+files:
+  - out/**
+  - package.json
+mac:
+  category: public.app-category.productivity
+  target:
+    - dir
+  # macOS attributes the audio helper's permission requests to this app (the
+  # "responsible app"), so BOTH strings must be here. Without
+  # NSAudioCaptureUsageDescription macOS refuses system-audio capture silently
+  # (docs/m0/audio-capture-findings.md).
+  extendInfo:
+    NSMicrophoneUsageDescription: Note Taker listens to your microphone to caption what is said in the meeting.
+    NSAudioCaptureUsageDescription: Note Taker listens to your Mac's audio output to caption what other meeting participants say.
+  # TODO(packaging, later phase): ship the helper with the app, e.g.
+  # extraResources:
+  #   - from: ../../native/audio-helper/.build/release/audio-helper
+  #     to: audio-helper
+  # platform.paths.audioHelperBinary() already resolves <resources>/audio-helper when packaged.

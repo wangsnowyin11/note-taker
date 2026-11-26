@@ -1,0 +1,10 @@
+/**
+ * Shared contract between main, preload and renderer.
+ * `./stt` is deliberately not re-exported (main-only, uses Node's Buffer).
+ */
+export * from './lang';
+export * from './domain';
+export * from './events';
+export * from './commands';
+export * from './settings';
+export * from './replay';
