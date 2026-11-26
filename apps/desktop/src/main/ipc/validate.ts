@@ -1,0 +1,92 @@
+/**
+ * Runtime validation of command arguments. The renderer is sandboxed and
+ * typed, but IPC input is still checked at the boundary: a handler never sees
+ * a value of the wrong shape.
+ */
+import type { CommandName, CommandReq, RenameSpeakerRequest, StartSessionRequest } from '@shared/commands';
+import { SCENARIOS, type Scenario } from '@shared/domain';
+import { isLangCode } from '@shared/lang';
+import type { SettingsPatch } from '@shared/settings';
+
+class InvalidRequest extends Error {
+  constructor(message: string) {
+    super(`Invalid request: ${message}`);
+    this.name = 'InvalidRequest';
+  }
+}
+
+function fail(message: string): never {
+  throw new InvalidRequest(message);
+}
+
+function asObject(value: unknown, what: string): Record<string, unknown> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) fail(`${what} must be an object`);
+  return value as Record<string, unknown>;
+}
+
+function asId(value: unknown, what: string): string {
+  if (typeof value !== 'string' || value.length === 0 || value.length > 200) fail(`${what} must be a non-empty string`);
+  return value;
+}
+
+function none(value: unknown): void {
+  if (value !== undefined && value !== null) fail('this command takes no argument');
+}
+
+function startSession(value: unknown): StartSessionRequest {
+  if (value === undefined || value === null) return {};
+  const obj = asObject(value, 'request');
+  const req: StartSessionRequest = {};
+  if (obj.title !== undefined) {
+    if (typeof obj.title !== 'string' || obj.title.length > 300) fail('title must be a string');
+    req.title = obj.title;
+  }
+  if (obj.scenario !== undefined) {
+    if (!SCENARIOS.includes(obj.scenario as Scenario)) fail('unknown scenario');
+    req.scenario = obj.scenario as Scenario;
+  }
+  if (obj.sourceLang !== undefined) {
+    if (obj.sourceLang !== 'auto' && !isLangCode(obj.sourceLang)) fail('sourceLang must be a language code or "auto"');
+    req.sourceLang = obj.sourceLang as string;
+  }
+  if (obj.keyterms !== undefined) {
+    const terms = obj.keyterms;
+    if (!Array.isArray(terms) || terms.length > 500 || terms.some((t) => typeof t !== 'string' || t.length > 200)) {
+      fail('keyterms must be a list of strings');
+    }
+    req.keyterms = terms as string[];
+  }
+  return req;
+}
+
+function renameSpeaker(value: unknown): RenameSpeakerRequest {
+  const obj = asObject(value, 'request');
+  const displayName = obj.displayName;
+  if (displayName !== null && (typeof displayName !== 'string' || displayName.length > 100)) {
+    fail('displayName must be a string or null');
+  }
+  return {
+    meetingId: asId(obj.meetingId, 'meetingId'),
+    speakerKey: asId(obj.speakerKey, 'speakerKey'),
+    displayName,
+  };
+}
+
+function settingsPatch(value: unknown): SettingsPatch {
+  // Shape only; SettingsStore.apply validates each field's value.
+  const obj = asObject(value, 'patch');
+  if (obj.providerKeys !== undefined) asObject(obj.providerKeys, 'providerKeys');
+  return obj as SettingsPatch;
+}
+
+export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> } = {
+  'session.start': startSession,
+  'session.stop': none,
+  'session.getState': none,
+  'speaker.rename': renameSpeaker,
+  'meetings.list': none,
+  'meetings.get': (raw) => asId(raw, 'meeting id'),
+  'meetings.delete': (raw) => asId(raw, 'meeting id'),
+  'settings.get': none,
+  'settings.set': settingsPatch,
+};
