@@ -1,0 +1,22 @@
+{
+  "name": "note-taker-stt-bakeoff",
+  "version": "0.1.0",
+  "private": true,
+  "description": "M0 speech-to-text provider bake-off harness",
+  "type": "module",
+  "engines": { "node": ">=22.18" },
+  "bin": { "bakeoff": "./bin/bakeoff.mjs" },
+  "scripts": {
+    "bakeoff": "node src/cli.ts",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/ws": "^8.5.13",
+    "typescript": "^5.9.0"
+  }
+}
