@@ -1,0 +1,100 @@
+/**
+ * Main process entry: builds the services, registers the IPC contract, opens
+ * the window. All network access and all storage live in this process.
+ */
+import { join } from 'node:path';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { replayFromCommandLine } from './cli';
+import { installMenu } from './devMenu';
+import { createCommandHandlers } from './ipc/handlers';
+import { registerCommandHandlers } from './ipc/register';
+import { createLogger } from './log';
+import { createPipelineFactory } from './pipeline';
+import { getPlatform } from './platform';
+import { startReplay } from './replay';
+import { SessionController } from './session/sessionController';
+import { SettingsStore } from './settings/settingsStore';
+import { Store } from './store';
+import { broadcast, createMainWindow, getWindows, isTrustedSender } from './windows';
+
+const log = createLogger('main');
+
+// Dev runs keep their data apart from an installed app. NOTE_TAKER_USER_DATA
+// points a run at a throwaway directory (used by automated launches).
+if (process.env.NOTE_TAKER_USER_DATA) {
+  app.setPath('userData', process.env.NOTE_TAKER_USER_DATA);
+} else if (!app.isPackaged) {
+  app.setPath('userData', join(app.getPath('appData'), 'Note Taker Dev'));
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  void main().catch((err: unknown) => {
+    log.error('startup failed', err);
+    dialog.showErrorBox('Note Taker could not start', err instanceof Error ? err.message : String(err));
+    app.exit(1);
+  });
+}
+
+async function main(): Promise<void> {
+  await app.whenReady();
+
+  const platform = getPlatform();
+  const store = new Store(platform.paths.database());
+  const reopened = store.closeDanglingMeetings();
+  if (reopened > 0) log.warn(`${reopened} meeting(s) were left open by a previous run and have been closed`);
+
+  const settings = new SettingsStore(platform.paths.settingsFile(), platform.secureStore);
+  const controller = new SessionController({
+    store,
+    getSettings: () => settings.get(),
+    broadcast,
+    pipeline: createPipelineFactory({ platform, settings, store }),
+    meetingAudioDir: platform.paths.meetingAudioDir,
+  });
+
+  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings }), isTrustedSender);
+  installMenu(controller);
+
+  const win = createMainWindow();
+  log.info(`ready (schema v${store.schemaVersion()}, data in ${platform.paths.userData()})`);
+
+  const replay = replayFromCommandLine();
+  if (replay) {
+    win.webContents.once('did-finish-load', () => {
+      log.info(`replaying ${replay.file} at ${replay.speed}x`);
+      startReplay(controller, replay).catch((err: unknown) => log.error('replay failed', err));
+    });
+  }
+
+  app.on('second-instance', () => {
+    const existing = getWindows()[0];
+    if (existing) {
+      if (existing.isMinimized()) existing.restore();
+      existing.focus();
+    }
+  });
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+  });
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+
+  // End the session cleanly (meeting gets its end time) before the process exits.
+  let quitting = false;
+  app.on('before-quit', (event) => {
+    if (quitting) return;
+    quitting = true;
+    event.preventDefault();
+    void controller
+      .stop()
+      .catch((err: unknown) => log.error('stop on quit failed', err))
+      .finally(() => {
+        store.close();
+        // Deferred: a quit requested while the first one is still being cancelled is ignored.
+        setImmediate(() => app.quit());
+      });
+  });
+}

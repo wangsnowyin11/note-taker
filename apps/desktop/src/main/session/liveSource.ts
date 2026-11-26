@@ -1,0 +1,65 @@
+import type { SttSegment } from '@shared/stt';
+import { toSessionError, type PipelineFactory, type SessionContext, type TranscriptSink, type TranscriptSource } from './seams';
+
+/**
+ * Wires the three live components together:
+ *
+ *   AudioSource --frames--> SttProvider --segments--> TranscriptAssembler --events--> sink
+ *
+ * This is only plumbing. The components themselves come from the
+ * `PipelineFactory` that workstream D supplies.
+ *
+ * TODO(D): when `ctx.rawAudioDir` is set, also write the frames to
+ * `ch0.wav` / `ch1.wav` there (TECH_DESIGN 3.7, "Raw audio").
+ */
+export class LiveSource implements TranscriptSource {
+  private stopFns: (() => Promise<void> | void)[] = [];
+  private stopped = false;
+
+  constructor(private readonly factory: PipelineFactory) {}
+
+  async start(ctx: SessionContext, sink: TranscriptSink): Promise<void> {
+    const assembler = this.factory.createAssembler(ctx);
+    const stt = this.factory.createSttProvider(ctx);
+    const audio = this.factory.createAudioSource(ctx);
+    // Stop order: no new audio first, then let the provider flush its last
+    // finals into the assembler, then close the in-progress lines.
+    this.stopFns = [() => audio.stop(), () => stt.stop(), () => assembler.flush()];
+
+    // Callbacks that must go quiet once stop() was called.
+    const guard =
+      <A extends unknown[]>(fn: (...args: A) => void) =>
+      (...args: A): void => {
+        if (!this.stopped) fn(...args);
+      };
+    // Not guarded: segments that arrive while stopping (the provider's final flush) still count.
+    const push = (segment: SttSegment): void => assembler.push(segment);
+
+    assembler.onEvent((event) => sink.emit(event));
+    stt.on('partial', push);
+    stt.on('final', push);
+    stt.onStatus?.(guard((status) => sink.status(status === 'connected' ? 'listening' : 'reconnecting')));
+    stt.onError?.(guard((err) => sink.fail(toSessionError(err, 'stt-failed'))));
+    audio.onFrame(guard((frame) => stt.pushAudio(frame.channel, frame.pcm)));
+    audio.onError(guard((err) => sink.fail(toSessionError(err, 'audio-failed'))));
+
+    await stt.start({
+      channels: ctx.scenario === 'room' ? 1 : 2,
+      language: ctx.sourceLang,
+      keyterms: ctx.keyterms,
+    });
+    await audio.start({ scenario: ctx.scenario });
+  }
+
+  async stop(): Promise<void> {
+    if (this.stopped) return;
+    this.stopped = true;
+    for (const stop of this.stopFns) {
+      try {
+        await stop();
+      } catch {
+        // Keep stopping the remaining components; the session is ending anyway.
+      }
+    }
+  }
+}

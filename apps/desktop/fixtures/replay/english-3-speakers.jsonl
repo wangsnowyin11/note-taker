@@ -1,0 +1,122 @@
+{"replay":1,"title":"Sample: launch planning (English, 3 speakers)","scenario":"online","sourceLang":"en"}
+{"atMs":1300,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t1","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":1000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":2230,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"Okay, I think","startMs":1000,"endMs":1930}}
+{"atMs":3160,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"Okay, I think everyone is here,","startMs":1000,"endMs":2860}}
+{"atMs":4090,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"Okay, I think everyone is here, so let us","startMs":1000,"endMs":3790}}
+{"atMs":5060,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t1","utterance":{"id":"u1","turnId":"t1","startMs":1000,"endMs":4410,"text":"Okay, I think everyone is here, so let us get started."}}}
+{"atMs":6540,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"The main topic","startMs":5310,"endMs":6240}}
+{"atMs":7470,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"The main topic today is the","startMs":5310,"endMs":7170}}
+{"atMs":8400,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"The main topic today is the launch date for","startMs":5310,"endMs":8100}}
+{"atMs":9330,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"The main topic today is the launch date for the new billing","startMs":5310,"endMs":9030}}
+{"atMs":9990,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t1","utterance":{"id":"u2","turnId":"t1","startMs":5310,"endMs":9340,"text":"The main topic today is the launch date for the new billing dashboard."}}}
+{"atMs":10340,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t2","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":10040,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":11270,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"Before we go","startMs":10040,"endMs":10970}}
+{"atMs":12200,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"Before we go into that, can","startMs":10040,"endMs":11900}}
+{"atMs":13130,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"Before we go into that, can I give a","startMs":10040,"endMs":12830}}
+{"atMs":14060,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"Before we go into that, can I give a quick update on","startMs":10040,"endMs":13760}}
+{"atMs":15340,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t2","utterance":{"id":"u3","turnId":"t2","startMs":10040,"endMs":14690,"text":"Before we go into that, can I give a quick update on the vendor contract?"}}}
+{"atMs":15390,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t3","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":15090,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":16670,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t3","utterance":{"id":"u4","turnId":"t3","startMs":15090,"endMs":16020,"text":"Sure, go ahead."}}}
+{"atMs":17020,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t4","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":16720,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":17950,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"So the contract","startMs":16720,"endMs":17650}}
+{"atMs":18880,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"So the contract with the payment","startMs":16720,"endMs":18580}}
+{"atMs":19810,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"So the contract with the payment provider is still","startMs":16720,"endMs":19510}}
+{"atMs":20780,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t4","utterance":{"id":"u5","turnId":"t4","startMs":16720,"endMs":20130,"text":"So the contract with the payment provider is still not signed."}}}
+{"atMs":22260,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Their legal team","startMs":21030,"endMs":21960}}
+{"atMs":23190,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Their legal team sent back a","startMs":21030,"endMs":22890}}
+{"atMs":24120,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Their legal team sent back a new round of","startMs":21030,"endMs":23820}}
+{"atMs":25050,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Their legal team sent back a new round of comments on Friday,","startMs":21030,"endMs":24750}}
+{"atMs":25980,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Their legal team sent back a new round of comments on Friday, mostly about data","startMs":21030,"endMs":25680}}
+{"atMs":26640,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t4","utterance":{"id":"u6","turnId":"t4","startMs":21030,"endMs":25990,"text":"Their legal team sent back a new round of comments on Friday, mostly about data retention."}}}
+{"atMs":28120,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Realistically we will","startMs":26890,"endMs":27820}}
+{"atMs":29050,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Realistically we will not have a","startMs":26890,"endMs":28750}}
+{"atMs":29980,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Realistically we will not have a signature before the","startMs":26890,"endMs":29680}}
+{"atMs":30910,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Realistically we will not have a signature before the end of the","startMs":26890,"endMs":30610}}
+{"atMs":31570,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t4","utterance":{"id":"u7","turnId":"t4","startMs":26890,"endMs":30920,"text":"Realistically we will not have a signature before the end of the month."}}}
+{"atMs":32120,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t5","meetingId":"replay","speakerKey":"ch0:0","sourceLang":"en","startMs":31820,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:0","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":33050,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"Does that block","startMs":31820,"endMs":32750}}
+{"atMs":33980,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"Does that block the whole launch,","startMs":31820,"endMs":33680}}
+{"atMs":34910,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"Does that block the whole launch, or only the","startMs":31820,"endMs":34610}}
+{"atMs":35880,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t5","utterance":{"id":"u8","turnId":"t5","startMs":31820,"endMs":35230,"text":"Does that block the whole launch, or only the invoicing part?"}}}
+{"atMs":36230,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t6","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":35930,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":37200,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t6","utterance":{"id":"u9","turnId":"t6","startMs":35930,"endMs":36550,"text":"Only invoicing."}}}
+{"atMs":38680,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t6","text":"The reporting pages","startMs":37450,"endMs":38380}}
+{"atMs":39610,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t6","text":"The reporting pages do not touch","startMs":37450,"endMs":39310}}
+{"atMs":40540,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t6","text":"The reporting pages do not touch the provider at","startMs":37450,"endMs":40240}}
+{"atMs":41200,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t6","utterance":{"id":"u10","turnId":"t6","startMs":37450,"endMs":40550,"text":"The reporting pages do not touch the provider at all."}}}
+{"atMs":41550,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t7","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":41250,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":42830,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t7","utterance":{"id":"u11","turnId":"t7","startMs":41250,"endMs":42180,"text":"That is helpful."}}}
+{"atMs":44310,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"My worry is","startMs":43080,"endMs":44010}}
+{"atMs":45240,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"My worry is the board review","startMs":43080,"endMs":44940}}
+{"atMs":46170,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"My worry is the board review in the second","startMs":43080,"endMs":45870}}
+{"atMs":47450,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t7","utterance":{"id":"u12","turnId":"t7","startMs":43080,"endMs":46800,"text":"My worry is the board review in the second week of April."}}}
+{"atMs":48930,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"If we move","startMs":47700,"endMs":48630}}
+{"atMs":49860,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"If we move everything to the","startMs":47700,"endMs":49560}}
+{"atMs":50790,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"If we move everything to the second quarter, we","startMs":47700,"endMs":50490}}
+{"atMs":51720,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"If we move everything to the second quarter, we show up to","startMs":47700,"endMs":51420}}
+{"atMs":52650,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"If we move everything to the second quarter, we show up to that review with","startMs":47700,"endMs":52350}}
+{"atMs":53620,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t7","utterance":{"id":"u13","turnId":"t7","startMs":47700,"endMs":52970,"text":"If we move everything to the second quarter, we show up to that review with nothing live."}}}
+{"atMs":53970,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t8","meetingId":"replay","speakerKey":"ch0:0","sourceLang":"en","startMs":53670,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:0","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":54900,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"What if we","startMs":53670,"endMs":54600}}
+{"atMs":55870,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t8","utterance":{"id":"u14","turnId":"t8","startMs":53670,"endMs":55220,"text":"What if we split it?"}}}
+{"atMs":57350,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"We ship reporting","startMs":56120,"endMs":57050}}
+{"atMs":58280,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"We ship reporting on the original","startMs":56120,"endMs":57980}}
+{"atMs":59210,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"We ship reporting on the original date, and invoicing","startMs":56120,"endMs":58910}}
+{"atMs":60140,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"We ship reporting on the original date, and invoicing follows once the","startMs":56120,"endMs":59840}}
+{"atMs":61420,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t8","utterance":{"id":"u15","turnId":"t8","startMs":56120,"endMs":60770,"text":"We ship reporting on the original date, and invoicing follows once the contract is done."}}}
+{"atMs":61570,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t9","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":61270,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":62210,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t10","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":61910,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":62500,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"I like that,","startMs":61270,"endMs":62200}}
+{"atMs":62810,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"I like that, but","startMs":61270,"endMs":62510}}
+{"atMs":63490,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t10","utterance":{"id":"u17","turnId":"t10","startMs":61910,"endMs":62840,"text":"Sorry, one thing."}}}
+{"atMs":63560,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t9","utterance":{"id":"u16","turnId":"t9","startMs":61270,"endMs":62510,"text":"I like that, but"}}}
+{"atMs":64970,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t10","text":"Sales has already","startMs":63740,"endMs":64670}}
+{"atMs":65900,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t10","text":"Sales has already told two customers","startMs":63740,"endMs":65600}}
+{"atMs":66830,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t10","text":"Sales has already told two customers that invoicing is","startMs":63740,"endMs":66530}}
+{"atMs":67760,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t10","text":"Sales has already told two customers that invoicing is part of the","startMs":63740,"endMs":67460}}
+{"atMs":68420,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t10","utterance":{"id":"u18","turnId":"t10","startMs":63740,"endMs":67770,"text":"Sales has already told two customers that invoicing is part of the launch."}}}
+{"atMs":68770,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t11","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":68470,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":69700,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t11","text":"Right, that is","startMs":68470,"endMs":69400}}
+{"atMs":70630,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t11","text":"Right, that is what I was","startMs":68470,"endMs":70330}}
+{"atMs":71910,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t11","utterance":{"id":"u19","turnId":"t11","startMs":68470,"endMs":71260,"text":"Right, that is what I was going to say."}}}
+{"atMs":73390,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t11","text":"We need to","startMs":72160,"endMs":73090}}
+{"atMs":74320,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t11","text":"We need to tell the sales","startMs":72160,"endMs":74020}}
+{"atMs":75250,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t11","text":"We need to tell the sales team before anything","startMs":72160,"endMs":74950}}
+{"atMs":76180,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t11","text":"We need to tell the sales team before anything goes out, otherwise","startMs":72160,"endMs":75880}}
+{"atMs":77110,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t11","text":"We need to tell the sales team before anything goes out, otherwise they hear it","startMs":72160,"endMs":76810}}
+{"atMs":78390,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t11","utterance":{"id":"u20","turnId":"t11","startMs":72160,"endMs":77740,"text":"We need to tell the sales team before anything goes out, otherwise they hear it from the customer."}}}
+{"atMs":78740,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t12","meetingId":"replay","speakerKey":"ch0:0","sourceLang":"en","startMs":78440,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:0","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":79670,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t12","text":"I can write","startMs":78440,"endMs":79370}}
+{"atMs":80600,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t12","text":"I can write a short note","startMs":78440,"endMs":80300}}
+{"atMs":81530,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t12","text":"I can write a short note for sales today","startMs":78440,"endMs":81230}}
+{"atMs":82460,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t12","text":"I can write a short note for sales today and share it","startMs":78440,"endMs":82160}}
+{"atMs":83390,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t12","text":"I can write a short note for sales today and share it in the channel","startMs":78440,"endMs":83090}}
+{"atMs":84360,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t12","utterance":{"id":"u21","turnId":"t12","startMs":78440,"endMs":83710,"text":"I can write a short note for sales today and share it in the channel for review."}}}
+{"atMs":84710,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t13","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":84410,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":85370,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t13","utterance":{"id":"u22","turnId":"t13","startMs":84410,"endMs":84720,"text":"Great."}}}
+{"atMs":86850,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"So the decision","startMs":85620,"endMs":86550}}
+{"atMs":87780,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"So the decision is: reporting ships","startMs":85620,"endMs":87480}}
+{"atMs":88710,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"So the decision is: reporting ships on March the","startMs":85620,"endMs":88410}}
+{"atMs":89640,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"So the decision is: reporting ships on March the twentieth, invoicing moves","startMs":85620,"endMs":89340}}
+{"atMs":90570,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"So the decision is: reporting ships on March the twentieth, invoicing moves to the second","startMs":85620,"endMs":90270}}
+{"atMs":91230,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t13","utterance":{"id":"u23","turnId":"t13","startMs":85620,"endMs":90580,"text":"So the decision is: reporting ships on March the twentieth, invoicing moves to the second quarter."}}}
+{"atMs":92710,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"Could you also","startMs":91480,"endMs":92410}}
+{"atMs":93640,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"Could you also check with engineering","startMs":91480,"endMs":93340}}
+{"atMs":94570,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"Could you also check with engineering whether the split","startMs":91480,"endMs":94270}}
+{"atMs":95500,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"Could you also check with engineering whether the split needs extra work","startMs":91480,"endMs":95200}}
+{"atMs":96430,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t13","text":"Could you also check with engineering whether the split needs extra work on the feature","startMs":91480,"endMs":96130}}
+{"atMs":97090,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t13","utterance":{"id":"u24","turnId":"t13","startMs":91480,"endMs":96440,"text":"Could you also check with engineering whether the split needs extra work on the feature flags?"}}}
+{"atMs":97340,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t14","meetingId":"replay","speakerKey":"ch0:0","sourceLang":"en","startMs":97040,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:0","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":98270,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t14","text":"Yes, I will","startMs":97040,"endMs":97970}}
+{"atMs":99200,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t14","text":"Yes, I will ask them this","startMs":97040,"endMs":98900}}
+{"atMs":99860,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t14","utterance":{"id":"u25","turnId":"t14","startMs":97040,"endMs":99210,"text":"Yes, I will ask them this afternoon."}}}
+{"atMs":100210,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t15","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":99910,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":101140,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t15","text":"And I will","startMs":99910,"endMs":100840}}
+{"atMs":102070,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t15","text":"And I will chase legal again","startMs":99910,"endMs":101770}}
+{"atMs":103000,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t15","text":"And I will chase legal again and send an","startMs":99910,"endMs":102700}}
+{"atMs":104280,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t15","utterance":{"id":"u26","turnId":"t15","startMs":99910,"endMs":103630,"text":"And I will chase legal again and send an update by Wednesday."}}}
+{"atMs":104630,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t16","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":104330,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":105290,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t16","utterance":{"id":"u27","turnId":"t16","startMs":104330,"endMs":104640,"text":"Perfect."}}}
+{"atMs":106810,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t16","utterance":{"id":"u28","turnId":"t16","startMs":105540,"endMs":106160,"text":"Anything else?"}}}
+{"atMs":108290,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t16","text":"Okay, thanks everyone,","startMs":107060,"endMs":107990}}
+{"atMs":109570,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t16","utterance":{"id":"u29","turnId":"t16","startMs":107060,"endMs":108920,"text":"Okay, thanks everyone, talk next week."}}}

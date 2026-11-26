@@ -1,0 +1,565 @@
+/**
+ * Local store: SQLite through Node's built-in `node:sqlite` (no native module
+ * to rebuild for Electron). Synchronous by design: every call is a few
+ * microseconds to milliseconds on a local file, and utterances must be on disk
+ * before the event that announces them is sent.
+ *
+ * Main process only. The renderer reaches this data through IPC commands.
+ */
+import { randomUUID } from 'node:crypto';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import type {
+  Bookmark,
+  DisplayLang,
+  GlossaryEntry,
+  KeyPointsState,
+  Meeting,
+  MeetingDetail,
+  MeetingId,
+  MeetingNotes,
+  Scenario,
+  Speaker,
+  SpeakerKey,
+  Translation,
+  Turn,
+  TurnId,
+  TurnWithUtterances,
+  Utterance,
+  UtteranceId,
+} from '@shared/domain';
+import type { LangCode, SourceLangSetting } from '@shared/lang';
+import { MIGRATIONS } from './migrations';
+
+type Row = Record<string, unknown>;
+
+export type NewMeeting = {
+  id?: MeetingId;
+  title: string;
+  scenario: Scenario;
+  startedAt: number;
+  sourceLang: SourceLangSetting;
+  preferredLang: LangCode;
+  audioDir?: string | null;
+};
+
+export type SearchOptions = {
+  /** Restrict to one meeting. */
+  meetingId?: MeetingId;
+  /** Restrict translation hits to one language (utterance hits are unaffected). */
+  translationLang?: LangCode;
+  /** Default 50. */
+  limit?: number;
+};
+
+export type SearchHit = {
+  /** Whether the match is in the original text or in a stored translation. */
+  kind: 'utterance' | 'translation';
+  meetingId: MeetingId;
+  turnId: TurnId;
+  utteranceId: UtteranceId;
+  /** Language of `text`: the turn's source language, or the translation's language. */
+  lang: LangCode;
+  text: string;
+  startMs: number;
+};
+
+export type KeyPointsRecord = { meetingId: MeetingId; lang: LangCode; state: KeyPointsState; updatedAt: number };
+
+const TRIGRAM_MIN_CHARS = 3;
+
+export class Store {
+  private readonly db: DatabaseSync;
+  private closed = false;
+
+  /** @param path database file, or `:memory:` for tests. */
+  constructor(path: string) {
+    this.db = new DatabaseSync(path);
+    this.db.exec('PRAGMA foreign_keys = ON');
+    if (path !== ':memory:') {
+      // WAL: a crash loses at most the transaction in flight, and reads never block the writer.
+      this.db.exec('PRAGMA journal_mode = WAL');
+      this.db.exec('PRAGMA synchronous = NORMAL');
+    }
+    this.migrate();
+  }
+
+  close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.db.close();
+  }
+
+  /** Number of migrations applied. */
+  schemaVersion(): number {
+    const row = this.db.prepare('PRAGMA user_version').get() as { user_version: number };
+    return row.user_version;
+  }
+
+  private migrate(): void {
+    const current = this.schemaVersion();
+    if (current > MIGRATIONS.length) {
+      throw new Error(
+        `Database schema version ${current} is newer than this app understands (${MIGRATIONS.length}).`,
+      );
+    }
+    for (let i = current; i < MIGRATIONS.length; i++) {
+      this.transaction(() => {
+        this.db.exec(MIGRATIONS[i]!);
+        this.db.exec(`PRAGMA user_version = ${i + 1}`);
+      });
+    }
+  }
+
+  /** Runs `fn` atomically. Nested calls join the outer transaction. */
+  transaction<T>(fn: () => T): T {
+    if (this.db.isTransaction) return fn();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = fn();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
+
+  private run(sql: string, ...params: SQLInputValue[]): number {
+    return Number(this.db.prepare(sql).run(...params).changes);
+  }
+  private all(sql: string, ...params: SQLInputValue[]): Row[] {
+    return this.db.prepare(sql).all(...params) as Row[];
+  }
+  private one(sql: string, ...params: SQLInputValue[]): Row | undefined {
+    return this.db.prepare(sql).get(...params) as Row | undefined;
+  }
+
+  /* ---------------------------------------------------------------- meetings */
+
+  createMeeting(input: NewMeeting): Meeting {
+    const meeting: Meeting = {
+      id: input.id ?? randomUUID(),
+      title: input.title,
+      scenario: input.scenario,
+      startedAt: input.startedAt,
+      endedAt: null,
+      sourceLang: input.sourceLang,
+      preferredLang: input.preferredLang,
+      audioDir: input.audioDir ?? null,
+    };
+    this.run(
+      `INSERT INTO meetings (id, title, scenario, started_at, ended_at, source_lang, preferred_lang, audio_dir)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`,
+      meeting.id,
+      meeting.title,
+      meeting.scenario,
+      meeting.startedAt,
+      meeting.sourceLang,
+      meeting.preferredLang,
+      meeting.audioDir,
+    );
+    return meeting;
+  }
+
+  endMeeting(id: MeetingId, endedAt: number): void {
+    this.run('UPDATE meetings SET ended_at = ? WHERE id = ?', endedAt, id);
+  }
+
+  renameMeeting(id: MeetingId, title: string): void {
+    this.run('UPDATE meetings SET title = ? WHERE id = ?', title, id);
+  }
+
+  setMeetingAudioDir(id: MeetingId, audioDir: string | null): void {
+    this.run('UPDATE meetings SET audio_dir = ? WHERE id = ?', audioDir, id);
+  }
+
+  getMeeting(id: MeetingId): Meeting | null {
+    const row = this.one('SELECT * FROM meetings WHERE id = ?', id);
+    return row ? toMeeting(row) : null;
+  }
+
+  /** Newest first. */
+  listMeetings(): Meeting[] {
+    return this.all('SELECT * FROM meetings ORDER BY started_at DESC, id').map(toMeeting);
+  }
+
+  /**
+   * Deletes a meeting and everything that hangs off it (speakers, turns,
+   * utterances, translations, key points, notes, bookmarks, search entries).
+   * Kept audio files are the caller's job (see SessionController.deleteMeeting).
+   * @returns false if the meeting did not exist.
+   */
+  deleteMeeting(id: MeetingId): boolean {
+    return this.transaction(() => this.run('DELETE FROM meetings WHERE id = ?', id) > 0);
+  }
+
+  /**
+   * Marks meetings left open by a crash as ended, using the end of their last
+   * utterance. Call once at startup, before any session starts.
+   */
+  closeDanglingMeetings(): number {
+    return this.run(
+      `UPDATE meetings SET ended_at = started_at + COALESCE(
+         (SELECT MAX(u.end_ms) FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE t.meeting_id = meetings.id), 0)
+       WHERE ended_at IS NULL`,
+    );
+  }
+
+  getMeetingDetail(id: MeetingId): MeetingDetail | null {
+    const meeting = this.getMeeting(id);
+    if (!meeting) return null;
+    const turns: TurnWithUtterances[] = this.listTurns(id).map((turn) => ({ ...turn, utterances: [] }));
+    const byId = new Map(turns.map((turn) => [turn.id, turn]));
+    for (const utterance of this.listUtterances(id)) byId.get(utterance.turnId)?.utterances.push(utterance);
+    return { meeting, speakers: this.listSpeakers(id), turns, translations: this.listTranslations(id) };
+  }
+
+  /* ---------------------------------------------------------------- speakers */
+
+  /** Inserts the speaker if new. An existing row (and its user-chosen name) is left untouched. */
+  ensureSpeaker(meetingId: MeetingId, speaker: Speaker): void {
+    this.run(
+      `INSERT INTO speakers (meeting_id, speaker_key, display_name, is_self, ordinal)
+       VALUES (?, ?, ?, ?, ?) ON CONFLICT (meeting_id, speaker_key) DO NOTHING`,
+      meetingId,
+      speaker.speakerKey,
+      speaker.displayName,
+      speaker.isSelf ? 1 : 0,
+      speaker.ordinal,
+    );
+  }
+
+  /** @returns false if the speaker does not exist in that meeting. */
+  renameSpeaker(meetingId: MeetingId, speakerKey: SpeakerKey, displayName: string | null): boolean {
+    return (
+      this.run(
+        'UPDATE speakers SET display_name = ? WHERE meeting_id = ? AND speaker_key = ?',
+        displayName,
+        meetingId,
+        speakerKey,
+      ) > 0
+    );
+  }
+
+  listSpeakers(meetingId: MeetingId): Speaker[] {
+    return this.all(
+      'SELECT * FROM speakers WHERE meeting_id = ? ORDER BY is_self DESC, ordinal, speaker_key',
+      meetingId,
+    ).map(toSpeaker);
+  }
+
+  /* ------------------------------------------------------------------- turns */
+
+  insertTurn(turn: Turn): void {
+    this.run(
+      `INSERT INTO turns (id, meeting_id, speaker_key, source_lang, start_ms, end_ms, display_lang)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      turn.id,
+      turn.meetingId,
+      turn.speakerKey,
+      turn.sourceLang,
+      turn.startMs,
+      turn.endMs,
+      turn.displayLang,
+    );
+  }
+
+  setTurnDisplayLang(turnId: TurnId, displayLang: DisplayLang): void {
+    this.run('UPDATE turns SET display_lang = ? WHERE id = ?', displayLang, turnId);
+  }
+
+  getTurn(turnId: TurnId): Turn | null {
+    const row = this.one('SELECT * FROM turns WHERE id = ?', turnId);
+    return row ? toTurn(row) : null;
+  }
+
+  listTurns(meetingId: MeetingId): Turn[] {
+    return this.all('SELECT * FROM turns WHERE meeting_id = ? ORDER BY start_ms, rowid', meetingId).map(toTurn);
+  }
+
+  /* -------------------------------------------------------------- utterances */
+
+  /**
+   * Persists a finalized utterance and extends its turn's `end_ms`. Called as
+   * each utterance finalizes, so a crash loses at most the in-progress line.
+   * Idempotent on the utterance id: a repeat is ignored, never an overwrite.
+   */
+  insertUtterance(utterance: Utterance): void {
+    this.transaction(() => {
+      const inserted = this.run(
+        `INSERT INTO utterances (id, turn_id, start_ms, end_ms, text) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (id) DO NOTHING`,
+        utterance.id,
+        utterance.turnId,
+        utterance.startMs,
+        utterance.endMs,
+        utterance.text,
+      );
+      if (inserted > 0) {
+        this.run(
+          'UPDATE turns SET end_ms = MAX(COALESCE(end_ms, 0), ?) WHERE id = ?',
+          utterance.endMs,
+          utterance.turnId,
+        );
+      }
+    });
+  }
+
+  listUtterances(meetingId: MeetingId): Utterance[] {
+    return this.all(
+      `SELECT u.* FROM utterances u JOIN turns t ON t.id = u.turn_id
+       WHERE t.meeting_id = ? ORDER BY u.start_ms, u.pk`,
+      meetingId,
+    ).map(toUtterance);
+  }
+
+  listTurnUtterances(turnId: TurnId): Utterance[] {
+    return this.all('SELECT * FROM utterances WHERE turn_id = ? ORDER BY start_ms, pk', turnId).map(toUtterance);
+  }
+
+  /* ------------------------------------------------------------ translations */
+
+  /** One row per (utterance, lang). Storing again for the same pair replaces the text. */
+  putTranslation(translation: Translation): void {
+    this.run(
+      `INSERT INTO translations (utterance_id, lang, text) VALUES (?, ?, ?)
+       ON CONFLICT (utterance_id, lang) DO UPDATE SET text = excluded.text`,
+      translation.utteranceId,
+      translation.lang,
+      translation.text,
+    );
+  }
+
+  getTranslation(utteranceId: UtteranceId, lang: LangCode): Translation | null {
+    const row = this.one('SELECT * FROM translations WHERE utterance_id = ? AND lang = ?', utteranceId, lang);
+    return row ? toTranslation(row) : null;
+  }
+
+  /** All translations of a meeting, optionally for one language. */
+  listTranslations(meetingId: MeetingId, lang?: LangCode): Translation[] {
+    const rows =
+      lang === undefined
+        ? this.all(
+            `SELECT x.* FROM translations x JOIN utterances u ON u.id = x.utterance_id JOIN turns t ON t.id = u.turn_id
+             WHERE t.meeting_id = ? ORDER BY u.start_ms, u.pk, x.lang`,
+            meetingId,
+          )
+        : this.all(
+            `SELECT x.* FROM translations x JOIN utterances u ON u.id = x.utterance_id JOIN turns t ON t.id = u.turn_id
+             WHERE t.meeting_id = ? AND x.lang = ? ORDER BY u.start_ms, u.pk`,
+            meetingId,
+            lang,
+          );
+    return rows.map(toTranslation);
+  }
+
+  /** Utterances of a turn that have no translation in `lang` yet. */
+  listUntranslated(turnId: TurnId, lang: LangCode): Utterance[] {
+    return this.all(
+      `SELECT u.* FROM utterances u
+       WHERE u.turn_id = ? AND NOT EXISTS (SELECT 1 FROM translations x WHERE x.utterance_id = u.id AND x.lang = ?)
+       ORDER BY u.start_ms, u.pk`,
+      turnId,
+      lang,
+    ).map(toUtterance);
+  }
+
+  /* ---------------------------------------- key points, notes, bookmarks, glossary */
+
+  putKeyPoints(record: KeyPointsRecord): void {
+    this.run(
+      `INSERT INTO keypoints (meeting_id, lang, state_json, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (meeting_id, lang) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`,
+      record.meetingId,
+      record.lang,
+      JSON.stringify(record.state),
+      record.updatedAt,
+    );
+  }
+
+  getKeyPoints(meetingId: MeetingId, lang: LangCode): KeyPointsRecord | null {
+    const row = this.one('SELECT * FROM keypoints WHERE meeting_id = ? AND lang = ?', meetingId, lang);
+    if (!row) return null;
+    return {
+      meetingId: row.meeting_id as string,
+      lang: row.lang as string,
+      state: JSON.parse(row.state_json as string) as KeyPointsState,
+      updatedAt: row.updated_at as number,
+    };
+  }
+
+  putNotes(notes: MeetingNotes): void {
+    this.run(
+      `INSERT INTO notes (meeting_id, lang, markdown) VALUES (?, ?, ?)
+       ON CONFLICT (meeting_id, lang) DO UPDATE SET markdown = excluded.markdown`,
+      notes.meetingId,
+      notes.lang,
+      notes.markdown,
+    );
+  }
+
+  getNotes(meetingId: MeetingId, lang: LangCode): MeetingNotes | null {
+    const row = this.one('SELECT * FROM notes WHERE meeting_id = ? AND lang = ?', meetingId, lang);
+    return row
+      ? { meetingId: row.meeting_id as string, lang: row.lang as string, markdown: row.markdown as string }
+      : null;
+  }
+
+  addBookmark(bookmark: Bookmark): void {
+    this.run(
+      'INSERT INTO bookmarks (meeting_id, at_ms, label) VALUES (?, ?, ?)',
+      bookmark.meetingId,
+      bookmark.atMs,
+      bookmark.label,
+    );
+  }
+
+  listBookmarks(meetingId: MeetingId): Bookmark[] {
+    return this.all('SELECT * FROM bookmarks WHERE meeting_id = ? ORDER BY at_ms, pk', meetingId).map((row) => ({
+      meetingId: row.meeting_id as string,
+      atMs: row.at_ms as number,
+      label: row.label as string,
+    }));
+  }
+
+  /** Global glossary, reused across meetings. */
+  addGlossaryEntry(entry: { id?: string; term: string; note?: string }): GlossaryEntry {
+    const row: GlossaryEntry = { id: entry.id ?? randomUUID(), term: entry.term, note: entry.note ?? '' };
+    this.run('INSERT INTO glossary (id, term, note) VALUES (?, ?, ?)', row.id, row.term, row.note);
+    return row;
+  }
+
+  updateGlossaryEntry(entry: GlossaryEntry): boolean {
+    return this.run('UPDATE glossary SET term = ?, note = ? WHERE id = ?', entry.term, entry.note, entry.id) > 0;
+  }
+
+  removeGlossaryEntry(id: string): boolean {
+    return this.run('DELETE FROM glossary WHERE id = ?', id) > 0;
+  }
+
+  listGlossary(): GlossaryEntry[] {
+    return this.all('SELECT * FROM glossary ORDER BY term COLLATE NOCASE, id').map((row) => ({
+      id: row.id as string,
+      term: row.term as string,
+      note: row.note as string,
+    }));
+  }
+
+  /* ------------------------------------------------------------------ search */
+
+  /**
+   * Case-insensitive substring search over utterance text and translation
+   * text. Whitespace separates terms; every term must occur in the same
+   * sentence. Works for any language, including ones written without spaces.
+   * Results: newest meeting first, then by position in the meeting.
+   */
+  search(query: string, options: SearchOptions = {}): SearchHit[] {
+    const terms = query.split(/\s+/u).filter((term) => term.length > 0);
+    if (terms.length === 0) return [];
+    const limit = Math.max(1, Math.min(options.limit ?? 50, 500));
+    // The trigram index cannot answer terms shorter than three characters
+    // (common in Chinese: 销售, 合同), so those queries scan with LIKE instead.
+    const useFts = terms.every((term) => [...term].length >= TRIGRAM_MIN_CHARS);
+
+    const params: SQLInputValue[] = [];
+    const textMatch = (ftsTable: string, textColumn: string): string => {
+      if (useFts) {
+        params.push(terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(' AND '));
+        return `${ftsTable} MATCH ?`;
+      }
+      return terms
+        .map((term) => {
+          params.push(`%${term.replace(/[\\%_]/g, '\\$&')}%`);
+          return `${textColumn} LIKE ? ESCAPE '\\'`;
+        })
+        .join(' AND ');
+    };
+    const meetingFilter = (): string => {
+      if (options.meetingId === undefined) return '';
+      params.push(options.meetingId);
+      return ' AND t.meeting_id = ?';
+    };
+
+    const utteranceSql = `
+      SELECT 'utterance' AS kind, t.meeting_id, u.turn_id, u.id AS utterance_id, t.source_lang AS lang,
+             u.text, u.start_ms, m.started_at, u.pk
+      FROM ${useFts ? 'utterances_fts f JOIN utterances u ON u.pk = f.rowid' : 'utterances u'}
+      JOIN turns t ON t.id = u.turn_id JOIN meetings m ON m.id = t.meeting_id
+      WHERE ${textMatch('utterances_fts', 'u.text')}${meetingFilter()}`;
+
+    let translationSql = `
+      SELECT 'translation' AS kind, t.meeting_id, u.turn_id, u.id AS utterance_id, x.lang AS lang,
+             x.text, u.start_ms, m.started_at, u.pk
+      FROM ${useFts ? 'translations_fts f JOIN translations x ON x.pk = f.rowid' : 'translations x'}
+      JOIN utterances u ON u.id = x.utterance_id
+      JOIN turns t ON t.id = u.turn_id JOIN meetings m ON m.id = t.meeting_id
+      WHERE ${textMatch('translations_fts', 'x.text')}${meetingFilter()}`;
+    if (options.translationLang !== undefined) {
+      params.push(options.translationLang);
+      translationSql += ' AND x.lang = ?';
+    }
+
+    params.push(limit);
+    return this.all(
+      `SELECT * FROM (${utteranceSql} UNION ALL ${translationSql})
+       ORDER BY started_at DESC, meeting_id, start_ms, pk, kind DESC, lang LIMIT ?`,
+      ...params,
+    ).map((row) => ({
+      kind: row.kind as SearchHit['kind'],
+      meetingId: row.meeting_id as string,
+      turnId: row.turn_id as string,
+      utteranceId: row.utterance_id as string,
+      lang: row.lang as string,
+      text: row.text as string,
+      startMs: row.start_ms as number,
+    }));
+  }
+}
+
+function toMeeting(row: Row): Meeting {
+  return {
+    id: row.id as string,
+    title: row.title as string,
+    scenario: row.scenario as Scenario,
+    startedAt: row.started_at as number,
+    endedAt: row.ended_at as number | null,
+    sourceLang: row.source_lang as string,
+    preferredLang: row.preferred_lang as string,
+    audioDir: row.audio_dir as string | null,
+  };
+}
+
+function toSpeaker(row: Row): Speaker {
+  return {
+    speakerKey: row.speaker_key as string,
+    displayName: row.display_name as string | null,
+    isSelf: row.is_self === 1,
+    ordinal: row.ordinal as number,
+  };
+}
+
+function toTurn(row: Row): Turn {
+  return {
+    id: row.id as string,
+    meetingId: row.meeting_id as string,
+    speakerKey: row.speaker_key as string,
+    sourceLang: row.source_lang as string,
+    startMs: row.start_ms as number,
+    endMs: row.end_ms as number | null,
+    displayLang: row.display_lang as DisplayLang,
+  };
+}
+
+function toUtterance(row: Row): Utterance {
+  return {
+    id: row.id as string,
+    turnId: row.turn_id as string,
+    startMs: row.start_ms as number,
+    endMs: row.end_ms as number,
+    text: row.text as string,
+  };
+}
+
+function toTranslation(row: Row): Translation {
+  return { utteranceId: row.utterance_id as string, lang: row.lang as string, text: row.text as string };
+}
