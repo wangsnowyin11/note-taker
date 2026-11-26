@@ -1,0 +1,50 @@
+import type { SessionError } from '@shared/index';
+import { errorCopy, type ErrorAction } from '../lib/errors';
+
+type Props = {
+  error: SessionError;
+  onRetry: () => void;
+  onOpenSettings: () => void;
+  onDismiss: () => void;
+};
+
+const ACTION_LABEL: Record<ErrorAction, string> = {
+  retry: 'Try again',
+  'open-settings': 'Open Settings',
+};
+
+/** Explains a failed session and offers the next step. Sits above the captions without covering them. */
+export function ErrorBanner({ error, onRetry, onOpenSettings, onDismiss }: Props): React.JSX.Element {
+  const copy = errorCopy(error);
+  const run: Record<ErrorAction, () => void> = { retry: onRetry, 'open-settings': onOpenSettings };
+  return (
+    <section className="error-banner" role="alert" data-testid="session-error" data-error-code={error.code}>
+      <div className="error-body">
+        <h2 className="error-title">{copy.title}</h2>
+        <p>{copy.body}</p>
+        {copy.steps && (
+          <ol className="error-steps">
+            {copy.steps.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        )}
+        {error.message && (
+          <p className="error-detail">
+            Detail: {error.message} <span className="error-code">({error.code})</span>
+          </p>
+        )}
+      </div>
+      <div className="error-actions">
+        {copy.actions.map((action, i) => (
+          <button key={action} type="button" className={`button ${i === 0 ? 'button-primary' : ''}`} onClick={run[action]}>
+            {ACTION_LABEL[action]}
+          </button>
+        ))}
+        <button type="button" className="button" onClick={onDismiss}>
+          Dismiss
+        </button>
+      </div>
+    </section>
+  );
+}
