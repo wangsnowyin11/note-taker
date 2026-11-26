@@ -1,0 +1,109 @@
+import { useEffect, useMemo, useReducer, useState } from 'react';
+import type { LangCode, MeetingId, SpeakerKey } from '@shared/index';
+import { useApi } from '../api';
+import { formatDateTime } from '../lib/format';
+import { emptyTranscript, transcriptReducer, visibleTurns } from '../state/transcript';
+import { CaptionList } from './CaptionList';
+import { meetingDuration } from './MeetingsView';
+
+type Props = {
+  meetingId: MeetingId;
+  preferredLang: LangCode;
+  onBack: () => void;
+};
+
+/**
+ * A saved meeting, read-only, in the same caption view as a live one. Speaker
+ * names can still be corrected; the text cannot change.
+ */
+export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): React.JSX.Element {
+  const api = useApi();
+  const [state, dispatch] = useReducer(transcriptReducer, meetingId, emptyTranscript);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading');
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Renames (from this window or another) arrive as events.
+    const unsubscribe = api.events.subscribe((event) => dispatch({ kind: 'event', event }));
+    api.meetings.get(meetingId).then(
+      (detail) => {
+        if (cancelled) return;
+        if (detail) dispatch({ kind: 'hydrate', detail });
+        setStatus(detail ? 'ready' : 'missing');
+      },
+      () => !cancelled && setStatus('missing'),
+    );
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [api, meetingId]);
+
+  const turns = useMemo(() => visibleTurns(state.turns), [state.turns]);
+  const rename = (speakerKey: SpeakerKey, displayName: string | null): void => {
+    api.speakers.rename({ meetingId, speakerKey, displayName }).catch((err: unknown) => setError(String(err)));
+  };
+  const remove = (): void => {
+    api.meetings.delete(meetingId).then(onBack, (err: unknown) => {
+      setConfirming(false);
+      setError(err instanceof Error ? err.message : String(err));
+    });
+  };
+
+  const meeting = state.meeting;
+  return (
+    <section className="transcript-page" aria-labelledby="transcript-title">
+      <header className="page-head transcript-head">
+        <button type="button" className="button" onClick={onBack} aria-keyshortcuts="Escape">
+          ‹ Meetings
+        </button>
+        <div className="transcript-title">
+          <h1 id="transcript-title">{meeting?.title ?? (status === 'missing' ? 'Meeting not found' : 'Loading…')}</h1>
+          {meeting && (
+            <p className="muted">
+              {formatDateTime(meeting.startedAt)} · {meetingDuration(meeting, false)} · Saved transcript
+            </p>
+          )}
+        </div>
+        {meeting &&
+          (confirming ? (
+            <div className="inline-confirm" role="alertdialog" aria-label="Delete this meeting?">
+              <span>Delete this meeting for good?</span>
+              <button type="button" className="button button-danger" autoFocus onClick={remove}>
+                Delete
+              </button>
+              <button type="button" className="button" onClick={() => setConfirming(false)}>
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <button type="button" className="button button-quiet" onClick={() => setConfirming(true)}>
+              Delete
+            </button>
+          ))}
+      </header>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+      <CaptionList
+        turns={turns}
+        speakers={state.speakers}
+        meetingStartedAt={meeting?.startedAt ?? null}
+        preferredLang={preferredLang}
+        live={false}
+        meetingKey={meetingId}
+        onRename={rename}
+        label="Saved transcript"
+        empty={
+          <p className="muted">
+            {status === 'loading' ? 'Loading…' : status === 'missing' ? 'This meeting no longer exists.' : 'Nothing was captioned in this meeting.'}
+          </p>
+        }
+      />
+    </section>
+  );
+}

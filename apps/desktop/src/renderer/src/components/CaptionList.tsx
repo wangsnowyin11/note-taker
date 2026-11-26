@@ -1,0 +1,219 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
+import type { LangCode, Speaker, SpeakerKey } from '@shared/index';
+import { estimateTurnHeight } from '../lib/text';
+import type { TurnView } from '../state/transcript';
+import { TurnRow } from './TurnRow';
+
+type Props = {
+  /** Visible turns only (see `visibleTurns`), in display order. */
+  turns: TurnView[];
+  speakers: Record<SpeakerKey, Speaker>;
+  meetingStartedAt: number | null;
+  preferredLang: LangCode;
+  /**
+   * True while new text can still arrive: the list then follows the live edge
+   * until the user scrolls up. False for a finished or saved transcript.
+   */
+  live: boolean;
+  /** Changes when a different meeting is shown; resets scroll and follow state. */
+  meetingKey: string | null;
+  onRename?: (speakerKey: SpeakerKey, displayName: string | null) => void;
+  /** Accessible name of the list. */
+  label: string;
+  /** Shown instead of the list when there are no turns. */
+  empty: React.ReactNode;
+};
+
+/** Closer than this to the bottom counts as "at the live edge" when scrolling back down. */
+const RESUME_WITHIN_PX = 24;
+/** Horizontal padding of a row plus the list's own gutters; used only for height estimates. */
+const ROW_GUTTER_PX = 48;
+
+function isTypingTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
+}
+
+/**
+ * The virtualized caption list.
+ *
+ * Stability rules:
+ *  - rows are in normal flow inside one translated block, so a row's height
+ *    is its content's height and text only ever grows at the end of a turn;
+ *  - while following, the view is pinned to the bottom after every change, in
+ *    the same frame, so the newest line stays in the same place on screen;
+ *  - while paused, nothing above or inside the viewport is touched: new turns
+ *    are added below and counted on the "Jump to live" button.
+ */
+export function CaptionList(props: Props): React.JSX.Element {
+  const { turns, speakers, meetingStartedAt, preferredLang, live, meetingKey, onRename, label, empty } = props;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const sizerRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(720);
+
+  // `following` is mirrored in a ref: scroll handlers and observers must read the current value.
+  const [following, setFollowingState] = useState(live);
+  const followingRef = useRef(live);
+  const [countAtPause, setCountAtPause] = useState(0);
+  const lastTop = useRef(0);
+  const turnsRef = useRef(turns);
+  turnsRef.current = turns;
+
+  const setFollowing = useCallback((value: boolean) => {
+    if (followingRef.current === value) return;
+    followingRef.current = value;
+    setFollowingState(value);
+    if (!value) setCountAtPause(turnsRef.current.length);
+  }, []);
+
+  const virtualizer = useVirtualizer({
+    count: turns.length,
+    getScrollElement: () => scrollRef.current,
+    // Stable identity: a new function here would make the library recompute every row offset.
+    getItemKey: useCallback((index: number) => turnsRef.current[index]?.turn.id ?? index, []),
+    estimateSize: (index) => {
+      const view = turnsRef.current[index];
+      if (!view) return 72;
+      const texts = view.utterances.map((u) => u.text);
+      if (view.partial) texts.push(view.partial);
+      return estimateTurnHeight(texts, width - ROW_GUTTER_PX);
+    },
+    overscan: 6,
+    paddingStart: 12,
+    paddingEnd: 20,
+  });
+
+  const pinToBottom = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const top = el.scrollHeight - el.clientHeight;
+    if (Math.abs(el.scrollTop - top) > 0.5) el.scrollTop = top;
+    lastTop.current = el.scrollTop;
+  }, []);
+
+  // A different meeting, or a session starting or ending: follow if live, otherwise stay put
+  // (when a session ends the user may be reading, so the position is kept).
+  useLayoutEffect(() => {
+    followingRef.current = live;
+    setFollowingState(live);
+    setCountAtPause(turnsRef.current.length);
+  }, [meetingKey, live]);
+
+  // Keep the newest text in view. Runs after every render, before paint.
+  useLayoutEffect(() => {
+    if (followingRef.current) pinToBottom();
+  });
+
+  // Row heights settle after render (measurement) and change with the window width.
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    const sizer = sizerRef.current;
+    if (!scroll || !sizer || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      setWidth(scroll.clientWidth);
+      if (followingRef.current) pinToBottom();
+    });
+    observer.observe(scroll);
+    observer.observe(sizer);
+    return () => observer.disconnect();
+  }, [pinToBottom, turns.length === 0]);
+
+  const onScroll = (): void => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const top = el.scrollTop;
+    const fromBottom = el.scrollHeight - top - el.clientHeight;
+    if (followingRef.current) {
+      // Any upward movement that leaves the bottom is the user's: pause at once.
+      if (top < lastTop.current - 1 && fromBottom > 2) setFollowing(false);
+    } else if (live && top > lastTop.current && fromBottom <= RESUME_WITHIN_PX) {
+      setFollowing(true);
+    }
+    lastTop.current = top;
+  };
+
+  const onWheel = (e: React.WheelEvent): void => {
+    // Pause on the first upward tick, before the scroll position has moved far enough to tell.
+    if (e.deltaY < 0 && followingRef.current && (scrollRef.current?.scrollTop ?? 0) > 0) setFollowing(false);
+  };
+
+  const jumpToLive = useCallback(() => {
+    setFollowing(true);
+    pinToBottom();
+    // Rows near the bottom may not be measured yet; pin again once they are.
+    requestAnimationFrame(pinToBottom);
+  }, [pinToBottom, setFollowing]);
+
+  // End, or Cmd/Ctrl+Down, jumps to live from anywhere in the window.
+  useEffect(() => {
+    if (!live) return;
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.defaultPrevented || isTypingTarget(e.target)) return;
+      if (e.key === 'End' || ((e.metaKey || e.ctrlKey) && e.key === 'ArrowDown')) {
+        e.preventDefault();
+        jumpToLive();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [live, jumpToLive]);
+
+  if (turns.length === 0) {
+    return <div className="captions-empty">{empty}</div>;
+  }
+
+  const items = virtualizer.getVirtualItems();
+  const newTurns = Math.max(0, turns.length - countAtPause);
+  const paused = live && !following;
+
+  return (
+    <div className="captions">
+      <div
+        ref={scrollRef}
+        className="captions-scroll"
+        role="log"
+        aria-label={label}
+        aria-live="off"
+        tabIndex={0}
+        onScroll={onScroll}
+        onWheel={onWheel}
+      >
+        <div ref={sizerRef} className="captions-sizer" style={{ height: virtualizer.getTotalSize() }}>
+          <div className="captions-window" style={{ transform: `translateY(${items[0]?.start ?? 0}px)` }}>
+            {items.map((item) => {
+              const view = turns[item.index];
+              if (!view) return null;
+              return (
+                <div key={item.key} data-index={item.index} ref={virtualizer.measureElement} className="captions-row">
+                  <TurnRow
+                    view={view}
+                    speaker={speakers[view.turn.speakerKey]}
+                    meetingStartedAt={meetingStartedAt}
+                    preferredLang={preferredLang}
+                    onRename={onRename}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+      {paused && (
+        <button
+          type="button"
+          className="jump-to-live"
+          onClick={jumpToLive}
+          aria-keyshortcuts="End"
+          title="Jump to live (End)"
+        >
+          <span aria-hidden="true">↓</span> Jump to live
+          {newTurns > 0 && (
+            <span className="jump-count" data-testid="new-turn-count">
+              {newTurns} new
+            </span>
+          )}
+        </button>
+      )}
+    </div>
+  );
+}
