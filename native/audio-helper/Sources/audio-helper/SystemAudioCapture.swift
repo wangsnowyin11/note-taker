@@ -84,12 +84,12 @@ final class SystemAudioCapture {
             // exposes those streams first; the tap's stream is always the last one(s).
             let buffers = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: inputData))
             let needed = interleaved ? 1 : tapChannels
-            guard buffers.count >= needed else { return }
             if !loggedLayout {
                 loggedLayout = true
                 let layout = buffers.map { "\($0.mNumberChannels)ch/\($0.mDataByteSize)B" }.joined(separator: ", ")
                 Log.info("system audio: IOProc input buffers [\(layout)]")
             }
+            guard buffers.count >= needed else { return }
             let mono: [Float]?
             if buffers.count == needed {
                 mono = downmixToMono(inputData, format: format)

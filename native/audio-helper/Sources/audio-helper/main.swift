@@ -93,12 +93,12 @@ func ensurePermissions(mode: CaptureMode) {
     case .denied:
         die(.systemAudioPermissionDenied, Permissions.systemAudioHelp)
     case .undetermined:
-        Log.info("system audio recording permission not decided yet: macOS is showing a prompt, waiting for an answer…")
-        switch Permissions.requestSystemAudio() {
-        case .some(true): break
-        case .some(false): die(.systemAudioPermissionDenied, Permissions.systemAudioHelp)
-        case .none: Log.warn("cannot request system-audio permission explicitly; the tap will prompt on first use and be silent until allowed")
+        if let app = Permissions.responsibleAppMissingAudioCaptureUsage() {
+            die(.systemAudioPermissionDenied, Permissions.systemAudioCannotPromptHelp(app: app))
         }
+        // Starting the tap is what makes macOS show the prompt; Session.watchSystemAudioPermission
+        // follows the answer.
+        Log.info("system audio recording permission not decided yet: macOS will show a prompt when the tap starts; channel 1 is silent until it is allowed")
     case .unknown:
         Log.warn("cannot verify system-audio permission on this macOS version; if channel 1 stays silent, check Privacy & Security > Screen & System Audio Recording")
     }
@@ -119,6 +119,7 @@ final class Session {
     private var lastMicStart = 0.0
     private var stopping = false
     private var statsTimer: DispatchSourceTimer?
+    private var fillTimer: DispatchSourceTimer?
 
     init(mode: CaptureMode, sink: FrameSink) {
         self.mode = mode
@@ -184,11 +185,44 @@ final class Session {
                 }
             }
 
+            if system != nil && Permissions.systemAudioState() == .undetermined {
+                watchSystemAudioPermission()
+            }
+
             let timer = DispatchSource.makeTimerSource(queue: control)
             timer.schedule(deadline: .now() + 5, repeating: 5)
             timer.setEventHandler { [weak self] in self?.logLevels() }
             timer.resume()
             statsTimer = timer
+
+            let fill = DispatchSource.makeTimerSource(queue: control)
+            fill.schedule(deadline: .now() + 0.1, repeating: 0.1)
+            fill.setEventHandler { [weak self] in
+                guard let self else { return }
+                let now = self.clock.nowMs()
+                self.micPipeline.fillSilence(nowMs: now)
+                self.systemPipeline?.fillSilence(nowMs: now)
+            }
+            fill.resume()
+            fillTimer = fill
+        }
+    }
+
+    /// While the user has not answered the system-audio prompt, poll the permission state:
+    /// exit with the dedicated code on "Don't Allow", rebuild the tap on "Allow" (a tap created
+    /// before the grant can stay silent).
+    private func watchSystemAudioPermission() {
+        control.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, !self.stopping else { return }
+            switch Permissions.systemAudioState() {
+            case .denied:
+                die(.systemAudioPermissionDenied, Permissions.systemAudioHelp)
+            case .granted:
+                Log.info("system audio recording permission granted")
+                self.scheduleRestartLocked(mic: false, reason: "system audio permission granted")
+            case .undetermined, .unknown:
+                self.watchSystemAudioPermission()
+            }
         }
     }
 
@@ -263,6 +297,7 @@ final class Session {
         control.sync {
             stopping = true
             statsTimer?.cancel()
+            fillTimer?.cancel()
             pendingRestart.values.forEach { $0.cancel() }
             mic.stop()
             system?.stop()
@@ -274,10 +309,10 @@ final class Session {
             let s = pipeline.snapshot()
             Log.info(String(format: "%@: %d frames (%.2f s), RMS %.1f dBFS, peak %.1f dBFS",
                             pipeline.name, s.frames, Double(s.frames) * 0.02, s.rmsDb, s.peakDb))
-            if pipeline === systemPipeline && s.frames == 0 { silentSystem = true }
+            if pipeline === systemPipeline && s.peakDb <= -119 { silentSystem = true }
         }
         if silentSystem {
-            Log.warn("system audio delivered no frames at all; check the output device and the system-audio permission")
+            Log.warn("system audio was completely silent; if something was playing, check the system-audio permission")
         }
         sink.event("stopped", timestampMs: end, fields: [:])
         sink.close(endMs: end)

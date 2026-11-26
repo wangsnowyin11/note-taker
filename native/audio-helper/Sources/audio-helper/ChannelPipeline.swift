@@ -4,8 +4,10 @@ import Foundation
 /// Per-channel conversion: mono Float32 at the device rate -> 16 kHz Int16 -> 20 ms frames
 /// with timestamps on the shared session clock.
 ///
-/// Timestamps are sample-counted from an anchor (so consecutive frames are exactly 20 ms apart)
-/// and re-anchored to the wall clock when capture restarts or drifts by more than `maxDriftMs`.
+/// Each channel is a gap-free timeline: timestamps are sample-counted from an anchor, so
+/// consecutive frames are exactly 20 ms apart. Whenever the source delivers nothing (a process
+/// tap is idle while nothing plays; a capture path is restarting after a device change) the
+/// pipeline inserts silence so the timeline keeps following the session clock.
 final class ChannelPipeline {
     let channel: UInt8
     let name: String
@@ -19,6 +21,9 @@ final class ChannelPipeline {
     private var pending: [Int16] = []
     private var anchorMs: Double?
     private var samplesSinceAnchor = 0   // samples already emitted in frames since the anchor
+    private var needsResync = false      // silence was inserted or capture restarted: realign next buffer
+    private let idleFillAfterMs = 300.0  // source considered idle after this much missing audio
+    private let idleFillLagMs = 200.0    // silence is filled up to (now - lag), leaving room for late buffers
 
     // statistics (read through `snapshot()`)
     private var framesEmitted = 0
@@ -45,15 +50,34 @@ final class ChannelPipeline {
         queue.async { self.process(mono, sampleRate, arrivalMs) }
     }
 
-    /// Forget converter state and timeline anchor; used when a capture path restarts.
+    /// Forget converter state; used when a capture path restarts. The timeline continues.
     func reset() {
         queue.async {
             self.converter = nil
             self.inputFormat = nil
-            self.pending.removeAll(keepingCapacity: true)
-            self.anchorMs = nil
-            self.samplesSinceAnchor = 0
+            self.needsResync = true
         }
+    }
+
+    /// Called periodically. Inserts silence when the source has gone quiet.
+    func fillSilence(nowMs: Double) {
+        queue.async {
+            if self.anchorMs == nil {
+                guard nowMs > self.idleFillAfterMs else { return }
+                self.anchorMs = 0
+                self.samplesSinceAnchor = 0
+            }
+            let lag = nowMs - self.countedEndMs
+            guard lag > self.idleFillAfterMs else { return }
+            let samples = Int((lag - self.idleFillLagMs) * Double(AudioFormat.sampleRate) / 1000)
+            self.pending.append(contentsOf: repeatElement(0, count: samples))
+            self.needsResync = true
+            self.emitFrames()
+        }
+    }
+
+    private var countedEndMs: Double {
+        (anchorMs ?? 0) + Double(samplesSinceAnchor + pending.count) * 1000 / Double(AudioFormat.sampleRate)
     }
 
     func drain() { queue.sync {} }
@@ -114,26 +138,30 @@ final class ChannelPipeline {
             return
         }
         let produced = Int(outBuffer.frameLength)
-        if produced > 0 {
-            pending.append(contentsOf: UnsafeBufferPointer(start: outBuffer.int16ChannelData![0], count: produced))
-        }
+        let samples = UnsafeBufferPointer(start: outBuffer.int16ChannelData![0], count: produced)
+        let producedMs = Double(produced) * 1000 / Double(AudioFormat.sampleRate)
 
-        // Timeline: where the sample counter says this buffer ends versus when it actually arrived.
+        // Timeline: where the sample counter says this buffer starts versus when it actually did.
         if anchorMs == nil {
             anchorMs = max(0, arrivalMs - bufferMs)
             samplesSinceAnchor = 0
         } else {
-            let countedEnd = anchorMs! + Double(samplesSinceAnchor + pending.count) * 1000 / Double(AudioFormat.sampleRate)
-            let drift = arrivalMs - countedEnd
-            if abs(drift) > maxDriftMs {
-                Log.warn(String(format: "%@: timeline jumped by %.0f ms, re-anchoring", name, drift))
-                let keep = min(pending.count, produced)
-                pending.removeFirst(pending.count - keep)
-                anchorMs = max(0, arrivalMs - Double(keep) * 1000 / Double(AudioFormat.sampleRate))
-                samplesSinceAnchor = 0
+            let gapMs = arrivalMs - producedMs - countedEndMs
+            if gapMs > maxDriftMs || (needsResync && gapMs > 0) {
+                // Missing audio (idle source, restart, dropped buffers): keep the timeline honest.
+                if !needsResync { Log.warn(String(format: "%@: %.0f ms of audio missing, inserting silence", name, gapMs)) }
+                pending.append(contentsOf: repeatElement(0, count: Int(gapMs * Double(AudioFormat.sampleRate) / 1000)))
+            } else if gapMs < -maxDriftMs {
+                Log.warn(String(format: "%@: buffer arrived %.0f ms ahead of the timeline, dropping it", name, -gapMs))
+                return
             }
         }
+        needsResync = false
+        pending.append(contentsOf: samples)
+        emitFrames()
+    }
 
+    private func emitFrames() {
         while pending.count >= AudioFormat.frameSamples {
             let timestamp = anchorMs! + Double(samplesSinceAnchor) * 1000 / Double(AudioFormat.sampleRate)
             let data = pending.withUnsafeBufferPointer { ptr -> Data in
