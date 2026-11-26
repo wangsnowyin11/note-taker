@@ -1,0 +1,18 @@
+import { createPaths } from './paths';
+import { SafeStorageStore } from './safeStorageStore';
+import type { Platform } from './types';
+
+/**
+ * Fallback so the app shell still starts on an OS without its own module yet
+ * (Windows until M5, Linux for CI). There is no audio helper and no privacy
+ * deep link.
+ */
+export function createGenericPlatform(): Platform {
+  const paths = { ...createPaths({ packagedName: 'audio-helper', devPath: '' }), audioHelperBinary: () => null };
+  return {
+    id: process.platform,
+    paths,
+    secureStore: new SafeStorageStore(paths.secretsFile),
+    openPrivacySettings: async () => {},
+  };
+}
