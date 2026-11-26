@@ -1,0 +1,33 @@
+{"replay":1,"title":"Sample: mixed languages (English + Chinese)","scenario":"online","sourceLang":"auto"}
+{"atMs":1100,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t1","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":800,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":2030,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"We need to","startMs":800,"endMs":1730}}
+{"atMs":2960,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"We need to move the launch","startMs":800,"endMs":2660}}
+{"atMs":3890,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"We need to move the launch to the second","startMs":800,"endMs":3590}}
+{"atMs":4820,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"We need to move the launch to the second quarter because the","startMs":800,"endMs":4520}}
+{"atMs":5750,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"We need to move the launch to the second quarter because the vendor contract is","startMs":800,"endMs":5450}}
+{"atMs":7030,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t1","utterance":{"id":"u1","turnId":"t1","startMs":800,"endMs":6380,"text":"We need to move the launch to the second quarter because the vendor contract is not signed yet."}}}
+{"atMs":7380,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t2","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"zh-Hans","startMs":7080,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":8220,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"我同意，","startMs":7080,"endMs":7920}}
+{"atMs":9060,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"我同意，不过我们","startMs":7080,"endMs":8760}}
+{"atMs":9900,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"我同意，不过我们得先通知","startMs":7080,"endMs":9600}}
+{"atMs":10740,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"我同意，不过我们得先通知销售团队","startMs":7080,"endMs":10440}}
+{"atMs":11300,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t2","utterance":{"id":"u2","turnId":"t2","startMs":7080,"endMs":10650,"text":"我同意，不过我们得先通知销售团队。"}}}
+{"atMs":12690,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"他们已经","startMs":11550,"endMs":12390}}
+{"atMs":13530,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"他们已经跟两个客","startMs":11550,"endMs":13230}}
+{"atMs":14370,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"他们已经跟两个客户承诺过","startMs":11550,"endMs":14070}}
+{"atMs":15210,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"他们已经跟两个客户承诺过上线时间","startMs":11550,"endMs":14910}}
+{"atMs":15980,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t2","utterance":{"id":"u3","turnId":"t2","startMs":11550,"endMs":15330,"text":"他们已经跟两个客户承诺过上线时间了。"}}}
+{"atMs":16330,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t3","meetingId":"replay","speakerKey":"ch0:0","sourceLang":"en","startMs":16030,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:0","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":17260,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"Good point, I","startMs":16030,"endMs":16960}}
+{"atMs":18190,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"Good point, I will send them","startMs":16030,"endMs":17890}}
+{"atMs":19470,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t3","utterance":{"id":"u4","turnId":"t3","startMs":16030,"endMs":18820,"text":"Good point, I will send them a note today."}}}
+{"atMs":19820,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t4","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":19520,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":20430,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t5","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"zh-Hans","startMs":20130,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":20480,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t4","utterance":{"id":"u5","turnId":"t4","startMs":19520,"endMs":19830,"text":"Thanks."}}}
+{"atMs":21270,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"合同的事","startMs":20130,"endMs":20970}}
+{"atMs":22110,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"合同的事情我周三","startMs":20130,"endMs":21810}}
+{"atMs":22950,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"合同的事情我周三之前给大","startMs":20130,"endMs":22650}}
+{"atMs":24140,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t5","utterance":{"id":"u6","turnId":"t5","startMs":20130,"endMs":23490,"text":"合同的事情我周三之前给大家更新。"}}}
+{"atMs":24490,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t6","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":24190,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":25420,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t6","text":"Sounds good, talk","startMs":24190,"endMs":25120}}
+{"atMs":26390,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t6","utterance":{"id":"u7","turnId":"t6","startMs":24190,"endMs":25740,"text":"Sounds good, talk next week."}}}
