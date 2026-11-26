@@ -16,12 +16,15 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "fixtures:replay": "node fixtures/replay/build.mjs",
+    "build:helper": "node scripts/build-helper.mjs",
+    "replay:record": "node scripts/record-replay.mjs",
     "package:dir": "electron-vite build && electron-builder --mac --dir"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^45.5.0",
     "electron-builder": "^26.18.0",
@@ -35,5 +38,8 @@
   "allowScripts": {
     "electron@45.5.0": true
   },
-  "author": "Note Taker"
+  "author": "Note Taker",
+  "dependencies": {
+    "ws": "^8.23.0"
+  }
 }

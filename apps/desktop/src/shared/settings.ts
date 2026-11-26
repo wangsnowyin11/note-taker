@@ -20,13 +20,30 @@ export type Settings = {
   keepRawAudio: boolean;
   /** Scenario pre-selected for a new meeting. */
   defaultScenario: Scenario;
+  /**
+   * Which speech-to-text provider live sessions use. Its API key is the
+   * provider key `sttProviderKeyId(sttProvider)`. Added in M1-D.
+   */
+  sttProvider: SttProviderId;
 };
+
+/**
+ * Providers this build can use. The final choice is still open (M0 bake-off),
+ * so this list may grow. `mock` needs no key and produces scripted captions.
+ */
+export const STT_PROVIDER_IDS = ['deepgram', 'mock'] as const;
+export type SttProviderId = (typeof STT_PROVIDER_IDS)[number];
+export const DEFAULT_STT_PROVIDER: SttProviderId = 'deepgram';
+export function isSttProviderId(value: unknown): value is SttProviderId {
+  return typeof value === 'string' && (STT_PROVIDER_IDS as readonly string[]).includes(value);
+}
 
 export const DEFAULT_SETTINGS: Settings = {
   preferredLang: DEFAULT_PREFERRED_LANG,
   meetingSourceLang: DEFAULT_MEETING_SOURCE_LANG,
   keepRawAudio: false,
   defaultScenario: 'online',
+  sttProvider: DEFAULT_STT_PROVIDER,
 };
 
 /**

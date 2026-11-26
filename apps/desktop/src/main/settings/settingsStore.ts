@@ -5,6 +5,7 @@ import { isLangCode } from '@shared/lang';
 import {
   DEFAULT_SETTINGS,
   isProviderKeyId,
+  isSttProviderId,
   type ProviderKeyId,
   type Settings,
   type SettingsPatch,
@@ -110,5 +111,6 @@ function sanitize(input: Record<string, unknown>, onInvalid: 'default' | 'throw'
     meetingSourceLang: pick('meetingSourceLang', (v) => v === 'auto' || isLangCode(v)),
     keepRawAudio: pick('keepRawAudio', (v) => typeof v === 'boolean'),
     defaultScenario: pick('defaultScenario', (v) => SCENARIOS.includes(v as Scenario)),
+    sttProvider: pick('sttProvider', isSttProviderId),
   };
 }
