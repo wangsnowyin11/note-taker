@@ -1,0 +1,23 @@
+# secrets
+.env
+.env.*
+!.env.example
+
+# audio fixtures and captured recordings (may contain real meeting audio)
+fixtures/audio/*
+!fixtures/audio/.gitkeep
+*.wav
+*.m4a
+*.mp3
+
+# build output
+node_modules/
+dist/
+out/
+.build/
+*.xcodeproj/xcuserdata/
+DerivedData/
+
+# OS / editor
+.DS_Store
+.claude/settings.local.json
