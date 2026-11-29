@@ -1,7 +1,17 @@
-import { useId, useState } from 'react';
-import { SCENARIOS, type ProviderKeyId, type SettingsPatch, type SettingsView as SettingsData } from '@shared/index';
+import { useEffect, useId, useRef, useState } from 'react';
+import {
+  isSttProviderId,
+  SCENARIOS,
+  STT_PROVIDER_IDS,
+  STT_PROVIDERS,
+  sttProviderKeyId,
+  type ProviderKeyId,
+  type SettingsPatch,
+  type SettingsView as SettingsData,
+} from '@shared/index';
+import { failureMessage } from '../lib/failures';
 import { langLabel, PREFERRED_LANG_CHOICES, SOURCE_LANG_CHOICES, withCurrent } from '../lib/langs';
-import { providerKeyIds, providerKeyLabel, providerKeyPurpose } from '../lib/providerKeys';
+import { isKeyInUse, providerKeyIds, providerKeyLabel, providerKeyPurpose } from '../lib/providerKeys';
 import { SCENARIO_LABELS } from './SessionBar';
 
 type Props = {
@@ -14,13 +24,13 @@ type Props = {
 
 export function SettingsView({ view, onChange, onClose }: Props): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
-  const ids = { preferred: useId(), source: useId(), scenario: useId(), audio: useId(), audioHelp: useId() };
+  const ids = { preferred: useId(), source: useId(), scenario: useId(), audio: useId(), audioHelp: useId(), provider: useId() };
 
   const apply = (patch: SettingsPatch): Promise<void> =>
     onChange(patch).then(
       () => setError(null),
       (err: unknown) => {
-        setError(err instanceof Error ? err.message : String(err));
+        setError(failureMessage('Could not save the setting.', err));
         throw err;
       },
     );
@@ -37,7 +47,7 @@ export function SettingsView({ view, onChange, onClose }: Props): React.JSX.Elem
 
       {error && (
         <p className="form-error" role="alert">
-          Could not save: {error}
+          {error}
         </p>
       )}
       {!view ? (
@@ -106,6 +116,9 @@ export function SettingsView({ view, onChange, onClose }: Props): React.JSX.Elem
             </p>
           </div>
 
+          <h2>Speech recognition</h2>
+          <SpeechProviderField id={ids.provider} view={view} onChange={(sttProvider) => applyQuietly({ sttProvider })} />
+
           <h2>API keys</h2>
           <p className="field-help">
             Keys are stored encrypted on this Mac. A saved key is never shown again; you can only replace or remove it.
@@ -120,6 +133,7 @@ export function SettingsView({ view, onChange, onClose }: Props): React.JSX.Elem
               key={id}
               id={id}
               isSet={view.providerKeys[id]?.isSet === true}
+              inUse={isKeyInUse(id, view)}
               disabled={!view.secureStorageAvailable}
               onSave={(value) => apply({ providerKeys: { [id]: value } })}
             />
@@ -130,9 +144,45 @@ export function SettingsView({ view, onChange, onClose }: Props): React.JSX.Elem
   );
 }
 
+/**
+ * Which speech service captions come from. Every provider of the contract is
+ * listed; whether one needs a key comes from the contract too, never from its name.
+ */
+function SpeechProviderField(props: { id: string; view: SettingsData; onChange: (provider: (typeof STT_PROVIDER_IDS)[number]) => void }): React.JSX.Element {
+  const { id, view, onChange } = props;
+  const current = view.settings.sttProvider;
+  const info = isSttProviderId(current) ? STT_PROVIDERS[current] : null;
+  const missingKey = info?.needsKey === true && view.providerKeys[sttProviderKeyId(current)]?.isSet !== true;
+  return (
+    <div className="field">
+      <label htmlFor={id}>Speech service</label>
+      <select
+        id={id}
+        value={current}
+        onChange={(e) => {
+          if (isSttProviderId(e.target.value)) onChange(e.target.value);
+        }}
+      >
+        {!info && <option value={current}>{current}</option>}
+        {STT_PROVIDER_IDS.map((provider) => (
+          <option key={provider} value={provider}>
+            {STT_PROVIDERS[provider].label}
+          </option>
+        ))}
+      </select>
+      <p className="field-help" data-testid="provider-help">
+        {info?.description ?? 'This build does not know this service.'}
+        {missingKey && ' No key is saved for it yet: add one under API keys below.'}
+      </p>
+    </div>
+  );
+}
+
 type KeyFieldProps = {
   id: ProviderKeyId;
   isSet: boolean;
+  /** True for the key of the selected speech service. */
+  inUse: boolean;
   disabled: boolean;
   /** A string stores the key, null removes it. */
   onSave: (value: string | null) => Promise<void>;
@@ -142,9 +192,23 @@ type KeyFieldProps = {
  * Write-only: the input starts empty and is cleared after saving. Nothing
  * here ever receives a stored key, only whether one exists.
  */
-function ProviderKeyField({ id, isSet, disabled, onSave }: KeyFieldProps): React.JSX.Element {
+function ProviderKeyField({ id, isSet, inUse, disabled, onSave }: KeyFieldProps): React.JSX.Element {
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
+  /** Removing a key asks first: it cannot be shown again, so it cannot be put back by hand. */
+  const [confirming, setConfirming] = useState(false);
+  const removeRef = useRef<HTMLButtonElement>(null);
+  const refocusRemove = useRef(false);
+  useEffect(() => {
+    if (!confirming && refocusRemove.current) {
+      refocusRemove.current = false;
+      removeRef.current?.focus();
+    }
+  }, [confirming]);
+  const cancelRemove = (): void => {
+    refocusRemove.current = true;
+    setConfirming(false);
+  };
   const inputId = useId();
   const label = providerKeyLabel(id);
   const purpose = providerKeyPurpose(id);
@@ -168,8 +232,11 @@ function ProviderKeyField({ id, isSet, disabled, onSave }: KeyFieldProps): React
     >
       <label htmlFor={inputId}>
         {label}
-        <span className={`badge ${isSet ? 'badge-ok' : ''}`} data-testid="key-status">
-          {isSet ? 'Key saved' : 'No key'}
+        <span className="key-badges">
+          <span className={`badge ${isSet ? 'badge-ok' : ''}`} data-testid="key-status">
+            {isSet ? 'Key saved' : 'No key'}
+          </span>
+          {inUse && <span className="badge">In use</span>}
         </span>
       </label>
       <div className="key-row">
@@ -187,12 +254,49 @@ function ProviderKeyField({ id, isSet, disabled, onSave }: KeyFieldProps): React
         <button type="submit" className="button button-primary" disabled={disabled || busy || draft.trim() === ''}>
           {isSet ? 'Replace' : 'Save'}
         </button>
-        {isSet && (
-          <button type="button" className="button" disabled={disabled || busy} onClick={() => save(null)} aria-label={`Remove the ${label} key`}>
+        {isSet && !confirming && (
+          <button
+            ref={removeRef}
+            type="button"
+            className="button"
+            disabled={disabled || busy}
+            onClick={() => setConfirming(true)}
+            aria-label={`Remove the ${label} key`}
+          >
             Remove
           </button>
         )}
       </div>
+      {isSet && confirming && (
+        <div
+          className="key-confirm"
+          role="alertdialog"
+          aria-label={`Remove the ${label} key?`}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              // Escape answers the question; it does not also leave Settings.
+              e.preventDefault();
+              e.stopPropagation();
+              cancelRemove();
+            }
+          }}
+        >
+          <p>Remove the saved key? It cannot be shown again; to use this service later you will need to paste the key again.</p>
+          <button type="button" className="button" autoFocus onClick={cancelRemove}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="button button-danger"
+            onClick={() => {
+              setConfirming(false);
+              save(null);
+            }}
+          >
+            Remove key
+          </button>
+        </div>
+      )}
       {purpose && <p className="field-help">{purpose}</p>}
     </form>
   );

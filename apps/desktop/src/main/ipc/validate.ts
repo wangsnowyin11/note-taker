@@ -3,7 +3,14 @@
  * typed, but IPC input is still checked at the boundary: a handler never sees
  * a value of the wrong shape.
  */
-import type { CommandName, CommandReq, RenameSpeakerRequest, StartSessionRequest } from '@shared/commands';
+import {
+  PRIVACY_PANE_IDS,
+  type CommandName,
+  type CommandReq,
+  type PrivacyPaneId,
+  type RenameSpeakerRequest,
+  type StartSessionRequest,
+} from '@shared/commands';
 import { SCENARIOS, type Scenario } from '@shared/domain';
 import { isLangCode } from '@shared/lang';
 import type { SettingsPatch } from '@shared/settings';
@@ -79,6 +86,11 @@ function settingsPatch(value: unknown): SettingsPatch {
   return obj as SettingsPatch;
 }
 
+function privacyPane(value: unknown): PrivacyPaneId {
+  if (!(PRIVACY_PANE_IDS as readonly unknown[]).includes(value)) fail('unknown privacy pane');
+  return value as PrivacyPaneId;
+}
+
 export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> } = {
   'session.start': startSession,
   'session.stop': none,
@@ -89,4 +101,5 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'meetings.delete': (raw) => asId(raw, 'meeting id'),
   'settings.get': none,
   'settings.set': settingsPatch,
+  'system.openPrivacySettings': privacyPane,
 };

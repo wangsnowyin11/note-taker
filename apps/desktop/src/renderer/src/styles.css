@@ -16,7 +16,7 @@
   --border: #dddcd8;
   --text: #1b1b1a;
   --text-muted: #6b6a66;
-  --text-partial: #8f8e89;
+  --text-partial: #72716c; /* 4.8:1 on --bg (WCAG AA for the line being read live); finalized text is 17:1 */
   --accent: #2456d6;
   --accent-text: #ffffff;
   --danger: #c0352b;
@@ -133,6 +133,8 @@ select {
 
 .app {
   display: grid;
+  /* minmax(0, …): the one column is as wide as the window, never as wide as its content. */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   height: 100%;
 }
@@ -148,7 +150,12 @@ select {
 
 .tabs {
   display: flex;
+  flex: none;
   gap: 2px;
+}
+
+.top-bar > .tab {
+  flex: none;
 }
 
 .tab {
@@ -182,6 +189,7 @@ select {
 
 .main {
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
@@ -189,12 +197,14 @@ select {
 .live {
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: flex;
 }
 
 .live-captions {
   flex: 1;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
 }
@@ -205,6 +215,7 @@ select {
   position: relative;
   flex: 1;
   min-height: 0;
+  min-width: 0;
 }
 
 .captions-scroll {
@@ -523,9 +534,11 @@ select {
 /* ------------------------------------------------------------- bottom bar */
 
 .session-bar {
+  position: relative;
   display: flex;
+  flex-wrap: wrap; /* in a narrow window the indicator moves to its own line rather than off-screen */
   align-items: center;
-  gap: 12px;
+  gap: 6px 12px;
   min-height: 46px;
   padding: 7px 12px;
   border-top: 1px solid var(--border);
@@ -586,14 +599,66 @@ select {
 
 .session-bar-slot {
   flex: 1;
+  min-width: 0;
   display: flex;
   gap: 8px;
 }
 
-.indicator {
+.indicator-group {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
+  margin-left: auto;
+  max-width: 100%;
+}
+
+.info-button {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--text-muted);
+  border-radius: 50%;
+  background: none;
+  color: var(--text-muted);
+  font: italic 600 12px/1 Georgia, 'Times New Roman', serif;
+  cursor: pointer;
+}
+
+.info-button:hover,
+.info-button[aria-expanded='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+  border-color: var(--text);
+}
+
+.privacy-popover {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 8px);
+  z-index: 5;
+  width: min(340px, calc(100% - 24px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font-weight: 400;
+  white-space: normal;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 22%);
+}
+
+.privacy-popover[hidden] {
+  display: none;
+}
+
+.indicator {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px 7px;
+  min-width: 0;
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -647,7 +712,11 @@ select {
 
 .error-banner {
   display: flex;
-  align-items: flex-start;
+  /* Never taller than 60% of the view: captions stay readable under a long explanation.
+     The explanation scrolls inside; the action buttons always stay in sight. */
+  max-height: 60%;
+  flex: none;
+  align-items: stretch;
   gap: 16px;
   margin: 12px 16px 0;
   padding: 12px 14px;
@@ -659,6 +728,8 @@ select {
 .error-body {
   flex: 1;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -683,6 +754,8 @@ select {
 }
 
 .error-actions {
+  flex: none;
+  align-self: flex-start;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
@@ -743,6 +816,16 @@ select {
 .transcript-title {
   flex: 1;
   min-width: 0;
+}
+
+.transcript-title h1 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.transcript-head {
+  flex-wrap: wrap;
 }
 
 .transcript-page > .form-error {
@@ -822,6 +905,28 @@ select {
   gap: 6px;
 }
 
+.key-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.key-confirm {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--error-border);
+  border-radius: 6px;
+  background: var(--error-bg);
+}
+
+.key-confirm p {
+  flex: 1 1 100%;
+}
+
 .key-row .text-input {
   flex: 1;
   min-width: 0;
@@ -877,16 +982,31 @@ select {
   font-size: 13px;
 }
 
+.meeting-kind {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  vertical-align: middle;
+}
+
+.meeting-open .meeting-kind {
+  margin-top: 2px;
+}
+
 .meeting-confirm {
   flex: 1;
+  min-width: 0;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 8px 10px;
 }
 
 .meeting-confirm p {
-  flex: 1;
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Narrow windows (minimum width is 480px): drop what is optional. */
@@ -894,11 +1014,19 @@ select {
   .title-input {
     display: none;
   }
+  .error-banner {
+    flex-direction: column;
+    gap: 10px;
+  }
+  .error-body {
+    flex: 0 1 auto;
+  }
   .field,
   .field-check {
     grid-template-columns: minmax(0, 1fr);
   }
   .field-help,
+  .key-confirm,
   .field-check > * {
     grid-column: 1 !important;
     grid-row: auto !important;

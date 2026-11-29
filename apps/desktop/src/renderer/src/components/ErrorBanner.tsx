@@ -1,22 +1,33 @@
-import type { SessionError } from '@shared/index';
+import type { PrivacyPaneId, SessionError } from '@shared/index';
 import { errorCopy, type ErrorAction } from '../lib/errors';
+import { stripTransport } from '../lib/failures';
 
 type Props = {
   error: SessionError;
   onRetry: () => void;
   onOpenSettings: () => void;
+  /** Opens the macOS privacy pane where the missing permission is granted. */
+  onOpenPrivacy: (pane: PrivacyPaneId) => void;
   onDismiss: () => void;
 };
 
 const ACTION_LABEL: Record<ErrorAction, string> = {
   retry: 'Try again',
   'open-settings': 'Open Settings',
+  'open-microphone-privacy': 'Open System Settings',
+  'open-system-audio-privacy': 'Open System Settings',
 };
 
 /** Explains a failed session and offers the next step. Sits above the captions without covering them. */
-export function ErrorBanner({ error, onRetry, onOpenSettings, onDismiss }: Props): React.JSX.Element {
+export function ErrorBanner({ error, onRetry, onOpenSettings, onOpenPrivacy, onDismiss }: Props): React.JSX.Element {
   const copy = errorCopy(error);
-  const run: Record<ErrorAction, () => void> = { retry: onRetry, 'open-settings': onOpenSettings };
+  const run: Record<ErrorAction, () => void> = {
+    retry: onRetry,
+    'open-settings': onOpenSettings,
+    'open-microphone-privacy': () => onOpenPrivacy('microphone'),
+    'open-system-audio-privacy': () => onOpenPrivacy('system-audio'),
+  };
+  const detail = stripTransport(error.message);
   return (
     <section className="error-banner" role="alert" data-testid="session-error" data-error-code={error.code}>
       <div className="error-body">
@@ -29,9 +40,9 @@ export function ErrorBanner({ error, onRetry, onOpenSettings, onDismiss }: Props
             ))}
           </ol>
         )}
-        {error.message && (
+        {detail && (
           <p className="error-detail">
-            Detail: {error.message} <span className="error-code">({error.code})</span>
+            Detail: {detail} <span className="error-code">({error.code})</span>
           </p>
         )}
       </div>

@@ -4,6 +4,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_SETTINGS,
   IDLE_SESSION,
+  STT_PROVIDER_IDS,
+  type MenuAction,
   type AppEvent,
   type MeetingDetail,
   type NoteTakerApi,
@@ -81,17 +83,36 @@ describe('SpeakerLabel', () => {
 
 describe('ErrorBanner', () => {
   it.each(Object.keys(ERROR_COPY) as (keyof typeof ERROR_COPY)[])('explains %s and offers its actions', (code) => {
-    const handlers = { onRetry: vi.fn(), onOpenSettings: vi.fn(), onDismiss: vi.fn() };
-    render(<ErrorBanner error={{ code, message: 'developer detail' }} {...handlers} />);
+    const handlers = { onRetry: vi.fn(), onOpenSettings: vi.fn(), onOpenPrivacy: vi.fn(), onDismiss: vi.fn() };
+    const labels = {
+      retry: 'Try again',
+      'open-settings': 'Open Settings',
+      'open-microphone-privacy': 'Open System Settings',
+      'open-system-audio-privacy': 'Open System Settings',
+    };
+    render(<ErrorBanner error={{ code, message: "Error invoking remote method 'nt:cmd:session.start': Error: developer detail" }} {...handlers} />);
     const banner = screen.getByRole('alert');
     expect(banner.textContent).toContain(ERROR_COPY[code].title);
     expect(ERROR_COPY[code].body.length).toBeGreaterThan(40);
     expect(banner.textContent).toContain('developer detail');
+    expect(banner.textContent).not.toContain('remote method'); // D-12
     for (const action of ERROR_COPY[code].actions) {
-      fireEvent.click(within(banner).getByRole('button', { name: action === 'retry' ? 'Try again' : 'Open Settings' }));
+      fireEvent.click(within(banner).getByRole('button', { name: labels[action] }));
     }
     expect(handlers.onRetry).toHaveBeenCalledTimes(ERROR_COPY[code].actions.includes('retry') ? 1 : 0);
     expect(handlers.onOpenSettings).toHaveBeenCalledTimes(ERROR_COPY[code].actions.includes('open-settings') ? 1 : 0);
+  });
+
+  it('opens the matching macOS privacy pane from each permission error', () => {
+    const onOpenPrivacy = vi.fn();
+    const handlers = { onRetry: vi.fn(), onOpenSettings: vi.fn(), onOpenPrivacy, onDismiss: vi.fn() };
+    const { unmount } = render(<ErrorBanner error={{ code: 'mic-permission', message: '' }} {...handlers} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open System Settings' }));
+    expect(onOpenPrivacy).toHaveBeenLastCalledWith('microphone');
+    unmount();
+    render(<ErrorBanner error={{ code: 'system-audio-permission', message: '' }} {...handlers} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open System Settings' }));
+    expect(onOpenPrivacy).toHaveBeenLastCalledWith('system-audio');
   });
 
   it('names the System Settings pane for both permission errors and sends a bad key to Settings', () => {
@@ -148,10 +169,52 @@ describe('SettingsView', () => {
     expect(onChange).toHaveBeenCalledWith({ providerKeys: { 'stt.deepgram': 'secret-123' } });
     expect(input.value).toBe(''); // cleared after saving
 
+    // D-11: removing a key asks first, with the focus on Cancel.
+    fireEvent.click(within(stored).getByRole('button', { name: /Remove/ }));
+    const confirm = within(stored).getByRole('alertdialog');
+    expect(document.activeElement).toBe(within(confirm).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }));
+    expect(onChange).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(stored).getByRole('button', { name: /Remove/ }));
     await act(async () => {
-      fireEvent.click(within(stored).getByRole('button', { name: /Remove/ }));
+      fireEvent.click(within(stored).getByRole('button', { name: 'Remove key' }));
     });
     expect(onChange).toHaveBeenLastCalledWith({ providerKeys: { 'stt.acme': null } });
+  });
+
+  it('offers every speech service, and key fields only for those that need a key (D-04)', () => {
+    const onChange = vi.fn().mockResolvedValue(undefined);
+    const view = settingsView({
+      settings: { ...DEFAULT_SETTINGS, sttProvider: 'mock' },
+      providerKeys: { 'stt.mock': { isSet: false }, 'stt.deepgram': { isSet: false } },
+    });
+    render(<SettingsView view={view} onChange={onChange} onClose={() => {}} />);
+    const select = screen.getByLabelText('Speech service') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual([...STT_PROVIDER_IDS]);
+    expect(select.value).toBe('mock');
+    // The mock needs no key and gets no field; the way back to Deepgram stays.
+    expect(screen.queryByTestId('provider-key-stt.mock')).toBeNull();
+    expect(screen.getByTestId('provider-key-stt.deepgram').textContent).not.toContain('In use');
+    fireEvent.change(select, { target: { value: 'deepgram' } });
+    expect(onChange).toHaveBeenLastCalledWith({ sttProvider: 'deepgram' });
+  });
+
+  it('marks the key of the selected service and says when it is missing', () => {
+    render(<SettingsView view={settingsView()} onChange={vi.fn().mockResolvedValue(undefined)} onClose={() => {}} />);
+    expect(screen.getByTestId('provider-key-stt.deepgram').textContent).toContain('In use');
+    expect(screen.getByTestId('provider-help').textContent).toContain('No key is saved');
+  });
+
+  it('shows a plain message, never the transport text, when a change is rejected (D-12)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const onChange = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'nt:cmd:settings.set': Error: Invalid value for setting \"preferredLang\"."));
+    render(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} />);
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText('My language'), { target: { value: 'ja' } });
+    });
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toBe('Could not save the setting. The app did not accept that value.');
+    warn.mockRestore();
   });
 
   it('offers the default preferred language first and keeps an unlisted stored value selectable', () => {
@@ -189,6 +252,7 @@ const MEETING: MeetingDetail['meeting'] = {
 
 function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | null } = {}) {
   const listeners = new Set<(event: AppEvent) => void>();
+  const menuListeners = new Set<(action: MenuAction) => void>();
   const api = {
     session: {
       start: vi.fn(async () => ({
@@ -213,9 +277,17 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
         return () => listeners.delete(listener);
       },
     },
+    system: { openPrivacySettings: vi.fn(async () => undefined) },
+    menu: {
+      subscribe: (listener: (action: MenuAction) => void) => {
+        menuListeners.add(listener);
+        return () => menuListeners.delete(listener);
+      },
+    },
   } satisfies NoteTakerApi;
   const emit = (event: AppEvent): void => act(() => listeners.forEach((listener) => listener(event)));
-  return { api, emit };
+  const menu = (action: MenuAction): void => act(() => menuListeners.forEach((listener) => listener(action)));
+  return { api, emit, menu };
 }
 
 async function mount(api: NoteTakerApi): Promise<void> {
@@ -316,7 +388,139 @@ describe('App', () => {
   });
 });
 
+describe('App: defects from the M1 test report', () => {
+  const listening: SessionSnapshot = { ...IDLE_SESSION, status: 'listening', mode: 'live', meetingId: 'm1', startedAt: MEETING.startedAt };
+
+  it('leaves Settings on Escape even when a field has the focus (D-10)', async () => {
+    const { api } = fakeApi();
+    await mount(api);
+    await act(async () => {
+      fireEvent.keyDown(window, { key: ',', metaKey: true });
+    });
+    const field = screen.getByLabelText(/Anthropic/, { selector: 'input' });
+    field.focus();
+    await act(async () => {
+      fireEvent.keyDown(field, { key: 'Escape' });
+    });
+    expect(screen.queryByRole('heading', { name: 'Settings' })).toBeNull();
+  });
+
+  it('keeps a half-typed speaker name when Escape is pressed in another field of a transcript', async () => {
+    const detail: MeetingDetail = {
+      meeting: { ...MEETING, endedAt: MEETING.startedAt + 60_000 },
+      speakers: [S1],
+      turns: [
+        {
+          id: 't1', meetingId: 'm1', speakerKey: S1.speakerKey, sourceLang: 'en', startMs: 0, endMs: 900, displayLang: 'source',
+          utterances: [{ id: 'u1', turnId: 't1', startMs: 0, endMs: 900, text: 'Hello there.' }],
+        },
+      ],
+      translations: [],
+    };
+    const { api } = fakeApi({ detail });
+    await mount(api);
+    fireEvent.click(screen.getByRole('button', { name: 'Meetings' }));
+    await act(async () => {});
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /^Weekly sync/ }));
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Speaker 1/ }));
+    const input = screen.getByLabelText(/^Name for Speaker 1/) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'Sar' } });
+    // Escape in the rename field cancels the rename only; the transcript stays open.
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.getByRole('heading', { name: 'Weekly sync' })).toBeTruthy();
+  });
+
+  it('opens Settings from the application menu and changes the caption size from View > Zoom (D-13)', async () => {
+    const { api, menu } = fakeApi();
+    await mount(api);
+    menu('open-settings');
+    expect(screen.getByRole('heading', { name: 'Settings' })).toBeTruthy();
+    const size = (): string => document.documentElement.style.getPropertyValue('--caption-size');
+    menu('caption-zoom-reset');
+    expect(size()).toBe('17px');
+    menu('caption-zoom-in');
+    expect(parseFloat(size())).toBeGreaterThan(17);
+    menu('caption-zoom-out');
+    menu('caption-zoom-out');
+    expect(parseFloat(size())).toBeLessThan(17);
+    menu('caption-zoom-reset');
+    expect(size()).toBe('17px');
+  });
+
+  it('returns the focus to Start after Stop (D-16)', async () => {
+    const { api, emit } = fakeApi({ session: listening });
+    await mount(api);
+    const stop = screen.getByRole('button', { name: 'Stop' });
+    stop.focus();
+    await act(async () => {
+      fireEvent.click(stop);
+    });
+    emit({ type: 'session.state', session: IDLE_SESSION });
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Start' }));
+  });
+
+  it('keeps the participants reminder reachable during a session (PRD 7)', async () => {
+    const { api, emit } = fakeApi({ session: listening });
+    await mount(api);
+    emit({ type: 'turn.started', meetingId: 'm1', turn: { id: 't1', meetingId: 'm1', speakerKey: S1.speakerKey, sourceLang: 'en', startMs: 0, endMs: null, displayLang: 'source' }, speaker: S1 });
+    emit({ type: 'utterance.partial', meetingId: 'm1', turnId: 't1', text: 'Hello', startMs: 0, endMs: 500 });
+    const note = screen.getByTestId('privacy-reminder');
+    expect(note.hidden).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: /Privacy/ }));
+    expect(note.hidden).toBe(false);
+    expect(note.textContent).toContain('tell the other participants');
+  });
+
+  it('lays out a turn with dir="auto" so right-to-left text starts from the right (D-15)', async () => {
+    const { api, emit } = fakeApi({ session: listening });
+    await mount(api);
+    emit({ type: 'turn.started', meetingId: 'm1', turn: { id: 't1', meetingId: 'm1', speakerKey: S1.speakerKey, sourceLang: 'ar', startMs: 0, endMs: null, displayLang: 'source' }, speaker: S1 });
+    emit({ type: 'utterance.partial', meetingId: 'm1', turnId: 't1', text: 'مرحبا بالجميع.', startMs: 0, endMs: 500 });
+    expect(document.querySelector('.turn-text')?.getAttribute('dir')).toBe('auto');
+  });
+
+  it('explains a rejected Start in plain words (D-12)', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { api } = fakeApi();
+    api.session.start.mockRejectedValueOnce(new Error("Error invoking remote method 'nt:cmd:session.start': Error: A session is already running."));
+    await mount(api);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+    });
+    const banner = screen.getByTestId('session-error');
+    expect(banner.textContent).toContain('Could not start the session. A session is already running. Stop it first.');
+    expect(banner.textContent).not.toContain('remote method');
+    warn.mockRestore();
+  });
+});
+
 describe('MeetingsView', () => {
+  it('says what kind of meeting each entry is (D-14)', async () => {
+    const { api } = fakeApi();
+    api.meetings.list.mockResolvedValueOnce([
+      { ...MEETING, id: 'a', title: 'Hybrid with audio', scenario: 'hybrid', endedAt: MEETING.startedAt + 1000, audioDir: '/tmp/a' },
+      { ...MEETING, id: 'b', title: 'A replay', scenario: 'room', endedAt: MEETING.startedAt + 1000, mode: 'replay' },
+      { ...MEETING, id: 'c', title: 'Plain', endedAt: MEETING.startedAt + 1000 },
+    ] as never);
+    await act(async () => {
+      render(
+        <ApiProvider value={api}>
+          <MeetingsView activeMeetingId={null} onOpen={() => {}} />
+        </ApiProvider>,
+      );
+    });
+    const [a, b, c] = screen.getAllByTestId('meeting-item').map((item) => item.textContent ?? '');
+    expect(a).toContain('Hybrid');
+    expect(a).toContain('Audio kept');
+    expect(a).not.toContain('Replay');
+    expect(b).toContain('In room');
+    expect(b).toContain('Replay');
+    expect(c).toContain('Online');
+    expect(c).not.toContain('Audio kept');
+  });
+
   it('lists meetings with duration and deletes only after confirmation', async () => {
     const { api } = fakeApi();
     const onOpen = vi.fn();
@@ -336,6 +540,8 @@ describe('MeetingsView', () => {
 
     fireEvent.click(within(item).getByRole('button', { name: 'Delete Weekly sync' }));
     expect(api.meetings.delete).not.toHaveBeenCalled();
+    // D-11: the confirmation opens with the focus on Cancel, so Enter does not delete.
+    expect(document.activeElement).toBe(within(item).getByRole('button', { name: 'Cancel' }));
     fireEvent.click(within(item).getByRole('button', { name: 'Cancel' }));
     expect(api.meetings.delete).not.toHaveBeenCalled();
 

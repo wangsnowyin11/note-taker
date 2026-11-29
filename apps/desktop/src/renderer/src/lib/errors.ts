@@ -1,6 +1,6 @@
 import type { SessionError } from '@shared/index';
 
-export type ErrorAction = 'retry' | 'open-settings';
+export type ErrorAction = 'retry' | 'open-settings' | 'open-microphone-privacy' | 'open-system-audio-privacy';
 
 export type ErrorCopy = {
   title: string;
@@ -24,18 +24,18 @@ export const ERROR_COPY: Record<SessionError['code'], ErrorCopy> = {
   'mic-permission': {
     title: 'Note Taker is not allowed to use the microphone',
     body: 'Captions need the microphone. Allow it in System Settings, then press Start again.',
-    steps: ['Open System Settings.', 'Go to Privacy & Security > Microphone.', 'Turn on Note Taker.'],
-    actions: ['retry'],
+    steps: ['Open System Settings (the button here goes straight to the right page).', 'Go to Privacy & Security > Microphone.', 'Turn on Note Taker.'],
+    actions: ['open-microphone-privacy', 'retry'],
   },
   'system-audio-permission': {
     title: 'Note Taker is not allowed to capture system audio',
     body: 'To caption the other people in an online meeting, the app needs to hear the sound your Mac plays. Allow it in System Settings, then press Start again. To caption only the room, choose "In room" instead.',
     steps: [
-      'Open System Settings.',
+      'Open System Settings (the button here goes straight to the right page).',
       'Go to Privacy & Security > Screen & System Audio Recording.',
       'Under "System Audio Recording Only", turn on Note Taker.',
     ],
-    actions: ['retry'],
+    actions: ['open-system-audio-privacy', 'retry'],
   },
   'audio-failed': {
     title: 'Audio capture stopped',

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { SCENARIOS, type Scenario, type SessionSnapshot } from '@shared/index';
 import { formatElapsed } from '../lib/format';
 import { isSessionActive } from '../state/app';
@@ -30,6 +30,17 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop }: 
   const active = isSessionActive(session);
   const chosen = scenario ?? defaultScenario;
 
+  // Stop is replaced by Start when the session ends. If Stop had the focus,
+  // Start gets it, so a keyboard user is not dropped onto the page body.
+  const startRef = useRef<HTMLButtonElement>(null);
+  const stopHadFocus = useRef(false);
+  useEffect(() => {
+    if (active || busy || !stopHadFocus.current) return;
+    stopHadFocus.current = false;
+    const focused = document.activeElement;
+    if (!focused || focused === document.body) startRef.current?.focus({ preventScroll: true });
+  }, [active, busy]);
+
   return (
     <footer className="session-bar">
       {active ? (
@@ -37,7 +48,10 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop }: 
           <button
             type="button"
             className="button button-stop"
-            onClick={onStop}
+            onClick={(e) => {
+              stopHadFocus.current = document.activeElement === e.currentTarget;
+              onStop();
+            }}
             disabled={busy || session.status === 'stopping'}
           >
             <span className="stop-glyph" aria-hidden="true" />
@@ -54,7 +68,7 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop }: 
             setTitle('');
           }}
         >
-          <button type="submit" className="button button-primary" disabled={busy}>
+          <button ref={startRef} type="submit" className="button button-primary" disabled={busy}>
             Start
           </button>
           <fieldset className="segmented" aria-label="Meeting type">
@@ -86,8 +100,61 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop }: 
       {/* Reserved for M3: "Catch me up" and "Ask…" go here. */}
       <div className="session-bar-slot" data-slot="assist" />
 
-      <ListeningIndicator session={session} />
+      <div className="indicator-group">
+        <ListeningIndicator session={session} />
+        <PrivacyNote />
+      </div>
     </footer>
+  );
+}
+
+export const PRIVACY_REMINDER =
+  "Audio is sent to a cloud speech service to be transcribed; the transcript stays on this Mac. Depending on your company's policy and local law, you may need to tell the other participants.";
+
+/**
+ * PRD 7: the reminder that participants may need to be told stays one click
+ * away at all times, next to the listening indicator, also once captions fill
+ * the view.
+ */
+export function PrivacyNote(): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  const noteId = useId();
+  const rootRef = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (e: PointerEvent): void => {
+      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointer);
+    return () => window.removeEventListener('pointerdown', onPointer);
+  }, [open]);
+  return (
+    <span
+      ref={rootRef}
+      className="privacy-note"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          e.preventDefault();
+          e.stopPropagation();
+          setOpen(false);
+        }
+      }}
+    >
+      <button
+        type="button"
+        className="info-button"
+        aria-expanded={open}
+        aria-controls={noteId}
+        aria-label="Privacy: who may need to be told"
+        title="Privacy: who may need to be told"
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span aria-hidden="true">i</span>
+      </button>
+      <span id={noteId} className="privacy-popover" role="note" hidden={!open} data-testid="privacy-reminder">
+        {PRIVACY_REMINDER}
+      </span>
+    </span>
   );
 }
 

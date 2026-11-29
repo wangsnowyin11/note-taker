@@ -44,6 +44,11 @@ export type Meeting = {
   preferredLang: LangCode;
   /** Directory of kept raw audio (`keepRawAudio`), or null. */
   audioDir: string | null;
+  /**
+   * How the meeting was produced. Optional (added after M1): absent for
+   * meetings saved before the store recorded it.
+   */
+  mode?: SessionMode;
 };
 
 export type Speaker = {

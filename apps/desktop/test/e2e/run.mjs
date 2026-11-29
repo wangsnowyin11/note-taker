@@ -182,11 +182,23 @@ try {
     await page(`await ${api}.settings.set({ sttProvider: 'mock' });`);
     await startLive({ scenario: 'room', title: 'Quarterly planning review with the platform, billing and customer success teams about the launch date and vendor contract' });
     await until(`return document.querySelector('[data-testid=meeting-title]')?.textContent.startsWith('Quarterly');`, 'the title');
-    const m = await page(`return { doc: document.documentElement.scrollWidth, win: innerWidth,
-      indicatorRight: document.querySelector('.indicator').getBoundingClientRect().right };`);
+    await until(`return document.querySelectorAll('.sentence, .partial').length > 0;`, 'a caption', 20000);
+    const measure = () => page(`const right = (el) => Math.ceil(el.getBoundingClientRect().right);
+      const settings = [...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Settings');
+      return { doc: document.documentElement.scrollWidth, win: innerWidth, indicatorRight: right(document.querySelector('.indicator')),
+        settingsRight: right(settings), textRight: Math.max(...[...document.querySelectorAll('.turn-text')].map(right)) };`);
+    const fits = (m) => m.doc <= m.win && m.indicatorRight <= m.win && m.settingsRight <= m.win && m.textRight <= m.win;
+    const wide = await measure();
+    // The same at the 480 px minimum window width.
+    await send('Emulation.setDeviceMetricsOverride', { width: 480, height: 360, deviceScaleFactor: 0, mobile: false });
+    await until(`return innerWidth === 480;`, 'the page to take the minimum window size');
+    await sleep(300);
+    const narrow = await measure();
+    await send('Emulation.clearDeviceMetricsOverride');
     await stop();
-    assert(m.doc <= m.win && m.indicatorRight <= m.win, `page is ${m.doc}px wide in a ${m.win}px window; indicator ends at ${Math.round(m.indicatorRight)}px`);
-  }, 'D-01');
+    assert(fits(wide), `default window: ${JSON.stringify(wide)}`);
+    assert(fits(narrow), `minimum window: ${JSON.stringify(narrow)}`);
+  });
 
   await check('settings survive in settings.json; no provider key material in it', async () => {
     const file = JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8'));

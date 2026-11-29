@@ -21,7 +21,8 @@ src/
     MeetingsView.tsx    past meetings, delete with confirmation
     MeetingTranscript.tsx  a saved meeting, read-only, in the same CaptionList
     KeyPointsPanel.tsx  empty shell of the M3 side panel
-  lib/                  text, time, speaker colours, language lists, error copy, provider key ids
+  lib/                  text, time, speaker colours, language lists, error copy, provider key ids,
+                        captionZoom (View > Zoom), failures (plain messages for rejected commands)
 ```
 
 ## Rules this code keeps
@@ -38,6 +39,14 @@ src/
 - **Idempotent state.** Every reducer action can be applied twice. Text for a turn that has not
   been seen yet (reload mid-session) is held until the turn arrives.
 
+- **The window never grows with its content.** `.app` has one `minmax(0, 1fr)` column; a long
+  title is cut with an ellipsis, the bottom bar wraps, and the listening indicator and Settings
+  stay on screen down to the 480 px minimum (checked by `npm run test:e2e`).
+- **No transport text.** A rejected command is shown through `failureMessage()`: the action that
+  failed plus a reason the user can act on, never "Error invoking remote method …".
+- **Confirmations open with the focus on Cancel**, and Escape answers the question it is in
+  (a rename, a confirmation, the privacy note) before it leaves a page.
+
 ## Where later phases go
 
 | Feature | Place | Today |
@@ -52,5 +61,8 @@ is not acceptable in M3, give the caption column a fixed width instead of `flex:
 
 ## Keyboard
 
-Cmd+, Settings · Escape back from Settings or a saved transcript · End or Cmd+Down jump to live ·
-Enter / Escape in a speaker name save / cancel. Every control is a native button, input or select.
+Cmd+, Settings (app menu "Settings…"; the menu reaches the page through `menu.subscribe`) ·
+Cmd+Plus / Cmd+- / Cmd+0 caption text size (View menu; captions only, remembered) ·
+Escape back from Settings (also from inside a field) or a saved transcript · End or Cmd+Down jump
+to live · Enter / Escape in a speaker name save / cancel. Every control is a native button, input
+or select. After Stop the focus moves to Start.

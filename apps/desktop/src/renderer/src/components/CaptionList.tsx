@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { LangCode, Speaker, SpeakerKey } from '@shared/index';
+import { useCaptionZoom } from '../lib/captionZoom';
 import { estimateTurnHeight } from '../lib/text';
 import type { TurnView } from '../state/transcript';
 import { TurnRow } from './TurnRow';
@@ -50,6 +51,7 @@ export function CaptionList(props: Props): React.JSX.Element {
   const scrollRef = useRef<HTMLDivElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
+  const zoom = useCaptionZoom();
 
   // `following` is mirrored in a ref: scroll handlers and observers must read the current value.
   const [following, setFollowingState] = useState(live);
@@ -76,7 +78,7 @@ export function CaptionList(props: Props): React.JSX.Element {
       if (!view) return 72;
       const texts = view.utterances.map((u) => u.text);
       if (view.partial) texts.push(view.partial);
-      return estimateTurnHeight(texts, width - ROW_GUTTER_PX);
+      return estimateTurnHeight(texts, width - ROW_GUTTER_PX, zoom);
     },
     overscan: 6,
     paddingStart: 12,
@@ -98,6 +100,14 @@ export function CaptionList(props: Props): React.JSX.Element {
     setFollowingState(live);
     setCountAtPause(turnsRef.current.length);
   }, [meetingKey, live]);
+
+  // A new caption size invalidates every measured row height.
+  const measuredZoom = useRef(zoom);
+  useLayoutEffect(() => {
+    if (measuredZoom.current === zoom) return;
+    measuredZoom.current = zoom;
+    virtualizer.measure();
+  }, [zoom, virtualizer]);
 
   // Keep the newest text in view. Runs after every render, before paint.
   useLayoutEffect(() => {
