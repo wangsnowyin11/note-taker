@@ -1,49 +1,105 @@
 # Note Taker — desktop app
 
-Electron + React + TypeScript app for the meeting note-taker. This directory is the M1 skeleton
-(workstream C in [TECH_DESIGN section 10](../../docs/TECH_DESIGN.md)): the shared contract, typed
-IPC, the store, the session controller with its plug-in seams, and replay mode. The live audio
-pipeline (workstream D) and the caption UI (workstream E) build on it in parallel.
+Electron + React + TypeScript app for the meeting note-taker. State after M1
+([TECH_DESIGN section 10](../../docs/TECH_DESIGN.md)): live captions with speaker labels from the
+microphone and system audio, saved transcripts, and a replay mode for working without a meeting.
 
-## Run, test, replay
+## Set up
 
-Requires Node 22.18 or newer. Everything runs from `apps/desktop`.
+Requires Node 22.18 or newer; the audio helper needs macOS 14.4+ and a Swift toolchain. Everything
+runs from `apps/desktop`.
 
 ```bash
 npm install
 ```
 
 ```bash
-npm run dev
+npm run install:electron
 ```
 
 ```bash
-npm test
+npm run build:helper
 ```
 
-```bash
-npm run typecheck
-```
+- `install:electron` downloads the Electron binary. Electron 45 has no install script of its own,
+  so `npm install` alone leaves `node_modules/electron/dist` empty. It does nothing when the binary
+  is already there.
+- `build:helper` builds `native/audio-helper` (`swift build -c release`). Without it a live session
+  ends in an `audio-failed` error; replay and `NOTE_TAKER_AUDIO_FILE` runs do not need it.
+
+`npm install` reports two things, both reviewed (2026-11-29):
+
+- **Install scripts.** `electron-winstaller` (picks a 7-Zip binary for Windows installers) and
+  `fsevents` (rebuilds a native module that already ships prebuilt) are denied in `allowScripts`:
+  neither is needed to build, run or test on macOS. Revisit `electron-winstaller` when Windows
+  packaging starts.
+- **6 moderate advisories**, all one issue: `minimatch` (GHSA-g3hv-75wg-m249, slow matching of
+  crafted patterns) inside `electron-builder`. Accepted for now: it is a build-time tool that only
+  sees patterns from our own config, nothing of it ships in the app, there is no patched release
+  for the `minimatch` 9 / 10 lines it depends on, and `npm audit fix --force` would downgrade
+  `electron-builder` a major version.
+
+## Run
 
 | Command | What it does |
 |---|---|
-| `npm run dev` | Starts the app with hot reload for the renderer. Data goes to `~/Library/Application Support/Note Taker Dev`. |
-| `npm test` | Unit tests (vitest, Node environment). |
+| `npm run dev:app` | Builds, then opens the dev Electron app the way Finder would. **Use this for live sessions.** |
+| `npm run dev` | Starts the app from the terminal with hot reload for the renderer. Good for UI work and replay; cannot capture system audio (see below). |
+| `npm test` | Unit tests (vitest). No network, microphone or key. |
+| `npm run test:e2e` | Builds and drives the real app over the DevTools protocol: replay, a live session with the mock provider, raw audio, error paths, settings. |
 | `npm run typecheck` | Strict TypeScript over main + preload + shared + tests, then renderer + shared. |
 | `npm run build` | Production bundles in `out/`. |
 | `npm start` | Builds, then runs the production bundles. |
 | `npm run package:dir` | Unsigned `.app` in `dist/` for inspecting the bundle. Signing and notarization are out of scope for M1. |
-| `npm run fixtures:replay` | Regenerates the sample replay logs. |
+| `npm run fixtures:replay` | Regenerates the hand-written sample replay logs. |
+| `npm run replay:record` | Records a run of the real pipeline (mock provider) as a replay log. `-- --script overlap` records the overlapping-speech sample. |
 
-`npm install` downloads the Electron binary through Electron's own install script, which is
-allow-listed in `package.json` (`allowScripts`).
+Dev runs keep their data in `~/Library/Application Support/Note Taker Dev`.
+
+### A live session
+
+1. `npm run dev:app`.
+2. Choose the speech provider. The setting is `sttProvider` in `settings.json`
+   (`deepgram`, the default, or `mock`).
+   - `deepgram` needs an API key, pasted in Settings. Without one, Start ends in an error that
+     links to Settings.
+   - `mock` needs no key and no network. It plays a scripted conversation, paced by the audio that
+     arrives, so the whole pipeline (helper, permissions, levels, raw audio, captions, saving) runs
+     for real, but **the captions do not reflect what was said**. Until the Settings screen offers
+     the choice, select it with `NOTE_TAKER_STT_PROVIDER=mock npm run dev:app`.
+3. Press Start. The first time, macOS asks for Microphone and (Online and Hybrid) System Audio
+   Recording for "Electron".
+
+**Why `dev:app` and not `dev`.** macOS attributes a permission request to the app that launched
+the process. Started from a terminal, that is the terminal, which does not declare the system
+audio usage string: the helper exits with code 11 and no prompt ever appears. `dev:app` opens
+`Electron.app` through `open`, so the dev app itself owns its permissions. In-room mode (microphone
+only) can work from `npm run dev` if the terminal has microphone access.
+
+With `dev:app` there is no terminal output; set `NOTE_TAKER_LOG_FILE` to get the app log, which
+includes the helper's own log lines and a level line per channel every 5 s.
+
+Closing the last window during a session asks "Stop listening and close?"; quitting stops the
+session and saves the meeting without asking.
+
+### Environment overrides (development only)
+
+| Variable | Meaning |
+|---|---|
+| `NOTE_TAKER_USER_DATA` | Use this directory for all app data (throwaway runs). |
+| `NOTE_TAKER_LOG_FILE` | `dev:app` only: write the app's stdout and stderr to this file. |
+| `NOTE_TAKER_STT_PROVIDER` | Overrides the `sttProvider` setting (`deepgram` or `mock`). |
+| `NOTE_TAKER_STT_URL` | Overrides the provider's WebSocket URL (a local fake server in tests). |
+| `NOTE_TAKER_AUDIO_FILE` | Play this recording instead of capturing: a `.wav`, or a directory with `ch0.wav` and optionally `ch1.wav` (16 kHz, 16-bit). No helper and no permission needed. |
+| `NOTE_TAKER_AUDIO_SPEED` | Speed for `NOTE_TAKER_AUDIO_FILE`; 1 = real time. |
+| `NOTE_TAKER_REPLAY`, `NOTE_TAKER_REPLAY_SPEED` | See replay mode. |
 
 ### Replay mode
 
 Replay feeds a saved event log through the same path a live session uses, so the UI can be built
 and tested without a meeting, a microphone or any API key.
 
-- **Menu:** Developer > Replay… (dev runs only). Shortcuts Cmd+Shift+1 to 4 play the two samples
+- **Menu:** Developer > Replay… (dev runs only). Shortcuts Cmd+Shift+1 to 4 play two samples
   at 1x or 4x; "Replay Log File…" opens any `.jsonl` log; Cmd+. stops.
 - **Command line:**
 
@@ -56,7 +112,6 @@ npm run dev -- -- --replay=fixtures/replay/english-3-speakers.jsonl --replay-spe
 | `--replay=<file>` | `NOTE_TAKER_REPLAY` | Log to play once the window has loaded. |
 | `--replay-speed=<n>` | `NOTE_TAKER_REPLAY_SPEED` | 1 = real time (default), 4 = four times faster. |
 | `--replay-no-persist` | | Do not save the replayed meeting to the store. |
-| | `NOTE_TAKER_USER_DATA` | Use this directory for all app data (throwaway runs). |
 
 A replayed meeting is saved like a real one (unless `--replay-no-persist`), so `meetings.list`,
 `meetings.get` and `meetings.delete` have data to work with. Every replay gets fresh ids, so the
@@ -66,13 +121,52 @@ Sample logs in [fixtures/replay](fixtures/replay):
 
 | File | Contents |
 |---|---|
-| `english-3-speakers.jsonl` | About 110 s, "Me" plus two remote speakers, 16 turns, 29 sentences with partials, one interruption where two turns are in progress at once. |
-| `mixed-language.jsonl` | About 26 s, English and Chinese turns, including one speaker who switches language (which starts a new turn). |
+| `english-3-speakers.jsonl` | Hand-written. About 110 s, "Me" plus two remote speakers, 16 turns, 29 sentences with partials. One speaker is cut off by another, but there is never more than one in-progress line at a time. |
+| `mixed-language.jsonl` | Hand-written. About 26 s, English and Chinese turns, including one speaker who switches language (which starts a new turn). |
+| `pipeline-mock.jsonl` | Recorded from the real assembler (mock provider's default script). About 43 s, 10 turns (one left empty), 12 sentences, one Chinese turn. |
+| `overlap-continue.jsonl` | Recorded from the real assembler (overlap script). About 38 s, 9 turns (one left empty), 8 sentences. Two lines in progress at once, and twice a speaker who keeps talking across someone else's finalized sentence and continues in a new turn below it. |
 
-The dialogue is hand-written in [fixtures/replay/build.mjs](fixtures/replay/build.mjs); the script
-only expands each sentence into partial and final events with plausible timing. The log format is
-documented in [src/shared/replay.ts](src/shared/replay.ts): one JSON object per line,
+The hand-written dialogue is in [fixtures/replay/build.mjs](fixtures/replay/build.mjs); the script
+only expands each sentence into partial and final events with plausible timing. The recorded logs
+come from `npm run replay:record`. The log format is documented in
+[src/shared/replay.ts](src/shared/replay.ts): one JSON object per line,
 `{"atMs": <ms from start>, "event": <contract event>}`, with an optional header line.
+
+## The live pipeline
+
+`session.start` runs: audio helper -> speech provider -> `TranscriptAssembler` -> contract events
+-> store and windows. `createPipelineFactory` in
+[src/main/pipeline/index.ts](src/main/pipeline/index.ts) builds the parts; the seams are in
+[src/main/session/seams.ts](src/main/session/seams.ts).
+
+- **Audio** ([src/main/audio](src/main/audio)). `HelperAudioSource` spawns
+  `audio-helper stream --mode <scenario>` and decodes stream protocol v1. Helper exit codes 10 / 11
+  become the `mic-permission` / `system-audio-permission` errors. Error messages are one short
+  sentence for the user; what the helper printed is in the app log only. `FileAudioSource` plays a
+  recording instead. With `keepRawAudio` on, `RawAudioWriter` writes `ch0.wav` / `ch1.wav` into the
+  meeting's audio directory, valid even after a crash.
+- **Speech-to-text** ([src/main/stt](src/main/stt)). A registry keyed by `sttProvider`. An adapter
+  is one file implementing `SttConnector` plus one registry line. `ResilientSttProvider` adds
+  reconnect with backoff, a 30 s replay buffer, the `reconnecting` state, `stt-auth` on a refused
+  key and `stt-failed` after 120 s without a connection. Keys come only from secure storage and are
+  never logged.
+- **Assembler** ([src/main/pipeline/assembler.ts](src/main/pipeline/assembler.ts)). Its rules are
+  at the top of the file. The ones a UI relies on:
+  - a finalized sentence is emitted once and never changes;
+  - a turn has one speaker and one language; a new speaker, a new language or a 2 s pause starts a
+    new turn;
+  - **text is only ever added at the bottom.** Turns are shown in the order they start. Once a
+    sentence is finalized, no earlier turn receives anything more. A speaker who keeps talking
+    across someone else's finalized sentence continues in a new turn below it; their in-progress
+    line is moved there just before the other sentence is emitted. The turn it left can end up
+    with no text at all, which is why empty turns must be hidden;
+  - Online: the microphone is one speaker, the user (`ch0:_`, `isSelf`). In room and Hybrid nobody
+    is marked as the user yet;
+  - Hybrid: microphone text that repeats what was just heard on system audio is dropped, which
+    delays microphone sentences by up to 1.2 s.
+- **Sessions** ([src/main/session](src/main/session)). A Start that fails saves nothing. A running
+  session records a heartbeat every 5 s, so a meeting cut short by a crash is closed at its last
+  heartbeat on the next launch.
 
 ## Layout and ownership
 
@@ -81,6 +175,7 @@ src/shared/      the contract: types, events, commands             frozen, addit
 src/preload/     the bridge that exposes window.noteTaker           C
 src/main/
   index.ts       startup wiring                                     C
+  closeGuard.ts  asks before the last window closes mid-session
   session/       SessionController, seams, LiveSource wiring        C
   replay/        replay log parser and ReplaySource                 C
   store/         SQLite schema, migrations, repository              C
@@ -105,45 +200,9 @@ skeleton lands you may **add** event types, commands and optional fields. You ma
 remove or change the type of anything that exists. `test/ipcContract.test.ts` pins the event and
 command lists; extend it when you add to the contract.
 
-## Where workstream D plugs in (live pipeline)
+## The renderer's contract
 
-One function: `createPipelineFactory` in [src/main/pipeline/index.ts](src/main/pipeline/index.ts).
-It returns `null` today, which makes `session.start` end in the `pipeline-unavailable` error state.
-Return a `PipelineFactory` and live sessions work; nothing else has to change.
-
-The interfaces are in [src/main/session/seams.ts](src/main/session/seams.ts):
-
-| Seam | You implement | Notes |
-|---|---|---|
-| `AudioSource` | in `src/main/audio` | Spawns the helper and decodes stream protocol v1. Binary path: `platform.paths.audioHelperBinary()` (null if not built). Map helper exit codes 10 / 11 to `PipelineError('mic-permission' / 'system-audio-permission')`. |
-| `SttProvider` | in `src/main/stt` | The contract from the bake-off, now in [src/shared/stt.ts](src/shared/stt.ts). Optional `onStatus` / `onError` hooks (`SttProviderHooks`) drive the `reconnecting` state and fatal errors. API key: `settings.getProviderKey(sttProviderKeyId('<provider>'))`. |
-| `TranscriptAssembler` | in `src/main/pipeline` | `push(segment)`, `flush()`, `onEvent(cb)`. Mints turn and utterance ids. Must uphold the rules at the top of [src/shared/events.ts](src/shared/events.ts). |
-
-What the skeleton already does for you ([LiveSource](src/main/session/liveSource.ts) and
-[SessionController](src/main/session/sessionController.ts)):
-
-- Wires frames to `pushAudio`, segments to the assembler, assembler events to the sink.
-- Starts STT before audio; stops audio, then STT, then flushes the assembler. Finals that arrive
-  while stopping are still saved and shown.
-- Creates and ends the meeting row, persists every `turn.started` / `utterance.final` **before**
-  broadcasting it, and emits `session.state`.
-- Passes `SessionContext.rawAudioDir`: a directory when `keepRawAudio` is on, otherwise null.
-  Writing `ch0.wav` / `ch1.wav` there is still to do (marked `TODO(D)` in `liveSource.ts`).
-
-Things to know:
-
-- Speaker keys are `ch<channel>:<providerSpeakerId>`; build them with `makeSpeakerKey`. Set
-  `Speaker.isSelf` for the user's own voice and `ordinal` (1, 2, …) for the others;
-  `displayName` stays null until the user renames.
-- The dev Electron binary already declares both `NSMicrophoneUsageDescription` and
-  `NSAudioCaptureUsageDescription`, so the helper's permission prompts can appear when it is
-  spawned from `npm run dev`. That has not been tried yet.
-- Test your assembler by recording its events to a replay log; the format is the contract itself.
-
-## Where workstream E plugs in (caption UI)
-
-Everything under `src/renderer` is yours; the current `App.tsx` is a throwaway placeholder that
-lists turns as plain text. The renderer is sandboxed with context isolation: no Node, no network.
+The caption UI lives under `src/renderer` (see its own README there). The renderer is sandboxed with context isolation: no Node, no network.
 Its only capability is `window.noteTaker`, typed as `NoteTakerApi` in
 [src/shared/commands.ts](src/shared/commands.ts):
 
@@ -162,15 +221,12 @@ Things to know:
   `utterance.final` appends a sentence and clears it. Two turns can be in progress at once.
 - A turn can exist with no text yet. Hide turns that have neither a sentence nor a partial.
 - On mount, call `session.getState()` and, if it has a `meetingId`, `meetings.get(id)` to catch up
-  (a window can open or reload mid-session). Apply events idempotently, keyed by id. The
-  placeholder shows the pattern.
+  (a window can open or reload mid-session). Apply events idempotently, keyed by id.
 - `Speaker.displayName` is null until renamed; `speakerLabel()` gives the default ("Me",
   "Speaker 2"). Show the translate button when `!sameLang(turn.sourceLang, preferredLang)`, never
   by testing for English.
 - Provider keys are write-only: `settings.set({ providerKeys: { anthropic: '…' } })` stores one,
   `null` deletes it, and `settings.get()` only reports `{ isSet: true }`.
-- Until D lands, `session.start` resolves with `status: 'error'`, code `pipeline-unavailable`.
-  Use replay for captions.
 - `translation.requested`, `translation.delta` and `keypoints.updated` are declared for M2 / M3;
   nothing emits them yet.
 
@@ -198,8 +254,9 @@ the index and fall back to a `LIKE` scan, which is fine at local-transcript size
 
 **Schema** follows TECH_DESIGN 3.7, plus: integer keys on `utterances` / `translations` for the
 search index; `speakers.is_self` and `ordinal` (default labels without storing English strings);
-`meetings.audio_dir`; `keypoints.lang` (the design calls for a second rendering in the meeting's
-language). A database trigger rejects any update of utterance text.
+`meetings.audio_dir`; `meetings.last_alive_at` (session heartbeat); `keypoints.lang` (the design
+calls for a second rendering in the meeting's language). A database trigger rejects any update of
+utterance text.
 
 **Platform module.** [src/main/platform](src/main/platform) is the only place that knows the OS:
 paths, the System Settings privacy panes, secure key storage. Keys are encrypted with Electron
@@ -212,25 +269,35 @@ channel; main validates the sender and the argument shape of every call.
 
 ## Verified and not verified
 
-Verified on macOS 26.7, Node 26.10, Electron 45.5 (2026-11-26):
+State on 2026-11-29, macOS 26.7, Node 26.10, Electron 45.5. The full end-to-end report is
+[docs/m1/test-report.md](../../docs/m1/test-report.md).
 
-- `npm test` (108 tests) and `npm run typecheck` pass.
-- `npm run dev` with `--replay`: both sample logs rendered in the placeholder window, including
-  in-progress lines, the Chinese turns, and catching up after a window reload mid-session.
-- From the renderer, through the bridge: list / get / delete meetings, rename speaker (event
-  received), get settings, a malformed request rejected, `session.start` returning
-  `pipeline-unavailable`. `require` and `process` are undefined in the page.
-- Production bundles (`npm start`) load from `file://` under the CSP with no console errors.
-- `npm run package:dir` produces a bundle whose `Info.plist` has both usage strings.
-- The app quits cleanly on SIGTERM and the replayed meeting has its end time.
+Verified by running the app:
+
+- Live sessions in Online, In room and Hybrid with the **mock** provider, through the real helper
+  (`npm run dev:app`): microphone and system audio both carry signal, captions appear, Stop saves
+  the meeting, kept audio is valid WAV.
+- Replay of every sample log. For `overlap-continue.jsonl` at 1x in a 480 px window, a per-frame
+  monitor recorded no position change and no text change of any finalized sentence.
+- Closing the last window during a session: cancelling keeps the window and the session;
+  confirming stops the session, saves the meeting with its end time and closes the window. The
+  dialog's answer was supplied through the main-process inspector, not by a mouse click.
+- Quitting mid-session stops it cleanly without a question.
+- `npm run test:e2e`: replay, live with the mock provider fed by a recording, raw audio on and off,
+  the missing-key error (which leaves no meeting behind), settings.
+
+Verified in tests only (`npm test`, 292 tests):
+
+- The Deepgram adapter, reconnect and the replay buffer, against a fake WebSocket server.
+- The assembler's rules, including the bottom-only rule on random overlapping speech.
+- Helper exit codes, a corrupt stream, crash-safe WAV writing, the heartbeat end time.
 
 Not verified:
 
-- The Developer menu items were not clicked (replay was started with the flag and the
-  environment variables, which call the same function).
-- Secure storage against the real Keychain: storing a key was tested only with a fake store, to
-  avoid triggering a Keychain prompt. `SafeStorageStore` itself has no test.
-- `openPrivacySettings` deep links were not opened. The system-audio link targets the Screen &
-  System Audio Recording pane and should be checked on a real permission flow.
-- The packaged `.app` was not launched (it is unsigned), and the audio helper is not bundled yet.
-- Nothing ran on Windows.
+- **The real Deepgram service**: no key has been stored, so recognition quality, diarization,
+  caption delay and real reconnects are unknown.
+- Hybrid echo removal with real speech (the mock's captions do not depend on the audio).
+- The permission-denied flows in the real app, and a fresh machine's first prompts.
+- Device changes mid-session, sessions longer than a few minutes.
+- The "Stop listening and close?" dialog clicked by hand; Developer menu items clicked by hand.
+- The packaged `.app` (unsigned; the helper is not bundled yet). Nothing ran on Windows.
