@@ -53,7 +53,8 @@ export function parseReplayLog(text: string): ReplayLog {
       throw new Error(`${where}: "event" is not a known contract event`);
     }
     lastAtMs = atMs;
-    if ((event as { type: string }).type === 'session.state') return;
+    // Not transcript events: only the app itself emits these.
+    if (['session.state', 'meeting.renamed'].includes((event as { type: string }).type)) return;
     records.push({ atMs, event: event as TranscriptEvent });
   });
 

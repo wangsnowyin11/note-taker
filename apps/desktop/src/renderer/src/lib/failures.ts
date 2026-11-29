@@ -15,6 +15,7 @@ export function stripTransport(text: string): string {
 const KNOWN_REASONS: readonly [RegExp, string][] = [
   [/stop the session before deleting/i, 'Stop the session first, then delete the meeting.'],
   [/already running/i, 'A session is already running. Stop it first.'],
+  [/unknown meeting/i, 'That meeting no longer exists.'],
   [/unknown speaker/i, 'That speaker is no longer part of this meeting.'],
   [/secure storage is not available/i, 'This system offers no secure storage, so keys cannot be saved.'],
   [/invalid (request|value|provider key)|must be a non-empty/i, 'The app did not accept that value.'],

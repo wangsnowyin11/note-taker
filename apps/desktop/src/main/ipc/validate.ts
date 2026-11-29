@@ -8,10 +8,11 @@ import {
   type CommandName,
   type CommandReq,
   type PrivacyPaneId,
+  type RenameMeetingRequest,
   type RenameSpeakerRequest,
   type StartSessionRequest,
 } from '@shared/commands';
-import { SCENARIOS, type Scenario } from '@shared/domain';
+import { MEETING_TITLE_MAX, SCENARIOS, type Scenario } from '@shared/domain';
 import { isLangCode } from '@shared/lang';
 import type { SettingsPatch } from '@shared/settings';
 
@@ -86,6 +87,16 @@ function settingsPatch(value: unknown): SettingsPatch {
   return obj as SettingsPatch;
 }
 
+function renameMeeting(value: unknown): RenameMeetingRequest {
+  const obj = asObject(value, 'request');
+  if (typeof obj.title !== 'string') fail('title must be a string');
+  const title = obj.title.trim();
+  // Counted like the Start field's `maxLength` (UTF-16 units), after trimming.
+  if (title.length > MEETING_TITLE_MAX) fail(`title must be at most ${MEETING_TITLE_MAX} characters`);
+  if (/[\u0000-\u001f\u007f]/.test(title)) fail('title must be a single line of text');
+  return { meetingId: asId(obj.meetingId, 'meetingId'), title };
+}
+
 function privacyPane(value: unknown): PrivacyPaneId {
   if (!(PRIVACY_PANE_IDS as readonly unknown[]).includes(value)) fail('unknown privacy pane');
   return value as PrivacyPaneId;
@@ -102,4 +113,5 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'settings.get': none,
   'settings.set': settingsPatch,
   'system.openPrivacySettings': privacyPane,
+  'meetings.rename': renameMeeting,
 };

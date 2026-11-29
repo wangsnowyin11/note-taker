@@ -315,3 +315,39 @@ describe('appReducer', () => {
     expect(active('idle') || active('error')).toBe(false);
   });
 });
+
+describe('meeting.renamed', () => {
+  const detail: MeetingDetail = {
+    meeting: { id: M, title: 'Meeting 2026-11-29 10:00', scenario: 'online', startedAt: 1, endedAt: null, sourceLang: 'en', preferredLang: 'zh-Hans', audioDir: null },
+    speakers: [S1],
+    turns: [],
+    translations: [],
+  };
+  const titled = (title: string, meetingId = M): AppEvent => ({ type: 'meeting.renamed', meetingId, title });
+
+  it('changes the title of the hydrated meeting and nothing else, idempotently', () => {
+    const before = play([started('t1', S1), final('t1', 'u1', 'Hello.')], transcriptReducer(emptyTranscript(M), { kind: 'hydrate', detail }));
+    const after = play([titled('Design review')], before);
+    expect(after.meeting?.title).toBe('Design review');
+    expect(after.turns).toBe(before.turns);
+    expect(after.speakers).toBe(before.speakers);
+    expect(play([titled('Design review')], after)).toBe(after);
+  });
+
+  it('ignores a rename of another meeting, and one that arrives before hydration', () => {
+    const hydrated = transcriptReducer(emptyTranscript(M), { kind: 'hydrate', detail });
+    expect(play([titled('Other', 'm2')], hydrated)).toBe(hydrated);
+    const empty = emptyTranscript(M);
+    expect(play([titled('Early')], empty)).toBe(empty);
+  });
+
+  it('reaches the live transcript through the app reducer, during a session and after it ended', () => {
+    let state: AppState = appReducer(INITIAL_APP_STATE, { kind: 'event', event: sessionState({ status: 'listening', mode: 'live', meetingId: M }) });
+    state = appReducer(state, { kind: 'hydrate', detail });
+    state = appReducer(state, { kind: 'event', event: titled('During') });
+    expect(state.live.meeting?.title).toBe('During');
+    state = appReducer(state, { kind: 'event', event: sessionState({ status: 'idle' }) });
+    state = appReducer(state, { kind: 'event', event: titled('After') });
+    expect(state.live.meeting?.title).toBe('After');
+  });
+});

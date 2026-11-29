@@ -269,6 +269,7 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       list: vi.fn(async () => [{ ...MEETING, endedAt: MEETING.startedAt + 65 * 60_000 }]),
       get: vi.fn(async () => options.detail ?? null),
       delete: vi.fn(async () => undefined),
+      rename: vi.fn(async (req: { meetingId: string; title: string }) => ({ ...MEETING, title: req.title })),
     },
     settings: { get: vi.fn(async () => settingsView()), set: vi.fn(async () => settingsView()) },
     events: {
@@ -429,7 +430,7 @@ describe('App: defects from the M1 test report', () => {
     fireEvent.change(input, { target: { value: 'Sar' } });
     // Escape in the rename field cancels the rename only; the transcript stays open.
     fireEvent.keyDown(input, { key: 'Escape' });
-    expect(screen.getByRole('heading', { name: 'Weekly sync' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /^Weekly sync/ })).toBeTruthy();
   });
 
   it('opens Settings from the application menu and changes the caption size from View > Zoom (D-13)', async () => {
@@ -492,6 +493,101 @@ describe('App: defects from the M1 test report', () => {
     const banner = screen.getByTestId('session-error');
     expect(banner.textContent).toContain('Could not start the session. A session is already running. Stop it first.');
     expect(banner.textContent).not.toContain('remote method');
+    warn.mockRestore();
+  });
+});
+
+describe('meeting title rename', () => {
+  const listening: SessionSnapshot = { ...IDLE_SESSION, status: 'listening', mode: 'live', meetingId: 'm1', startedAt: MEETING.startedAt };
+  const detail: MeetingDetail = { meeting: MEETING, speakers: [S1], turns: [], translations: [] };
+  const renamedTo = (title: string): AppEvent => ({ type: 'meeting.renamed', meetingId: 'm1', title });
+
+  it('renames from the top bar during a session: Enter saves, the event updates, Escape cancels', async () => {
+    const { api, emit } = fakeApi({ session: listening, detail });
+    await mount(api);
+    fireEvent.click(screen.getByRole('button', { name: 'Weekly sync. Rename meeting' }));
+    const input = screen.getByLabelText(/^Meeting title\. Enter/) as HTMLInputElement;
+    expect(input.value).toBe('Weekly sync');
+    expect(input.maxLength).toBe(120);
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: '  Design review ' } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(api.meetings.rename).toHaveBeenCalledExactlyOnceWith({ meetingId: 'm1', title: 'Design review' });
+    // The title shown is the stored one: it changes when the event arrives.
+    expect(screen.getByTestId('meeting-title').textContent).toBe('Weekly sync');
+    emit(renamedTo('Design review'));
+    expect(screen.getByTestId('meeting-title').textContent).toBe('Design review');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Design review. Rename meeting' }));
+    const again = screen.getByLabelText(/^Meeting title\. Enter/) as HTMLInputElement;
+    fireEvent.change(again, { target: { value: 'Half typed' } });
+    fireEvent.keyDown(again, { key: 'Escape' });
+    expect(api.meetings.rename).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('meeting-title').textContent).toBe('Design review');
+    expect(screen.getByRole('button', { name: 'Stop' })).toBeTruthy(); // still the live view
+  });
+
+  it('sends an empty title as a reset, and does nothing when the text is unchanged', async () => {
+    const { api } = fakeApi({ session: listening, detail });
+    await mount(api);
+    fireEvent.click(screen.getByRole('button', { name: 'Weekly sync. Rename meeting' }));
+    fireEvent.keyDown(screen.getByLabelText(/^Meeting title\. Enter/), { key: 'Enter' });
+    expect(api.meetings.rename).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Weekly sync. Rename meeting' }));
+    const input = screen.getByLabelText(/^Meeting title\. Enter/);
+    fireEvent.change(input, { target: { value: '   ' } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(api.meetings.rename).toHaveBeenCalledExactlyOnceWith({ meetingId: 'm1', title: '' });
+  });
+
+  it('renames an ended meeting from the list and from its opened transcript', async () => {
+    const ended: MeetingDetail = { ...detail, meeting: { ...MEETING, endedAt: MEETING.startedAt + 60_000 } };
+    const { api, emit } = fakeApi({ detail: ended });
+    await mount(api);
+    fireEvent.click(screen.getByRole('button', { name: 'Meetings' }));
+    await act(async () => {});
+    const item = screen.getByTestId('meeting-item');
+    fireEvent.click(within(item).getByRole('button', { name: 'Rename Weekly sync' }));
+    const input = within(item).getByLabelText(/^Meeting title\. Enter/);
+    fireEvent.change(input, { target: { value: 'Retro' } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(api.meetings.rename).toHaveBeenLastCalledWith({ meetingId: 'm1', title: 'Retro' });
+    emit(renamedTo('Retro'));
+    expect(within(screen.getByTestId('meeting-item')).getByRole('button', { name: /^Retro/ })).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(within(screen.getByTestId('meeting-item')).getByRole('button', { name: /^Retro/ }));
+    });
+    emit(renamedTo('Retro')); // the transcript was loaded from the fake's old detail; the event brings the title
+    fireEvent.click(screen.getByRole('button', { name: 'Retro. Rename meeting' }));
+    const header = screen.getByLabelText(/^Meeting title\. Enter/);
+    fireEvent.change(header, { target: { value: 'Retro 2' } });
+    await act(async () => {
+      fireEvent.keyDown(header, { key: 'Enter' });
+    });
+    expect(api.meetings.rename).toHaveBeenLastCalledWith({ meetingId: 'm1', title: 'Retro 2' });
+    emit(renamedTo('Retro 2'));
+    expect(screen.getByRole('heading', { name: /^Retro 2/ })).toBeTruthy();
+  });
+
+  it('says so in plain words when the rename is rejected', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { api } = fakeApi({ session: listening, detail });
+    api.meetings.rename.mockRejectedValueOnce(new Error('Unknown meeting.'));
+    await mount(api);
+    fireEvent.click(screen.getByRole('button', { name: 'Weekly sync. Rename meeting' }));
+    const input = screen.getByLabelText(/^Meeting title\. Enter/);
+    fireEvent.change(input, { target: { value: 'X' } });
+    await act(async () => {
+      fireEvent.keyDown(input, { key: 'Enter' });
+    });
+    expect(screen.getByTestId('session-error').textContent).toContain('Could not rename the meeting. That meeting no longer exists.');
     warn.mockRestore();
   });
 });

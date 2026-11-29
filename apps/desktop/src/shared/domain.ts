@@ -31,6 +31,19 @@ export function makeSpeakerKey(channel: number, providerSpeakerId: string | null
   return `ch${channel}:${providerSpeakerId ?? '_'}`;
 }
 
+/** Longest meeting title the app accepts (the Start field and `meetings.rename`). */
+export const MEETING_TITLE_MAX = 120;
+
+/**
+ * Title of a meeting the user did not name. ISO date and 24h time: unambiguous
+ * in every locale. Also what an emptied title is reset to.
+ */
+export function defaultMeetingTitle(startedAt: number): string {
+  const d = new Date(startedAt);
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  return `Meeting ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export type Meeting = {
   id: MeetingId;
   title: string;

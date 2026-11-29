@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { SCENARIOS, type Scenario, type SessionSnapshot } from '@shared/index';
+import { MEETING_TITLE_MAX, SCENARIOS, type Scenario, type SessionSnapshot } from '@shared/index';
 import { formatElapsed } from '../lib/format';
 import { isSessionActive } from '../state/app';
 
@@ -92,7 +92,7 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop }: 
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Meeting title (optional)"
             aria-label="Meeting title (optional)"
-            maxLength={120}
+            maxLength={MEETING_TITLE_MAX}
           />
         </form>
       )}

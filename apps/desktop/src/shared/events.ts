@@ -71,6 +71,17 @@ export type SpeakerRenamedEvent = {
   displayName: string | null;
 };
 
+/**
+ * A meeting's title was changed (`meetings.rename`). Added after M1. Emitted by
+ * the command, never by a pipeline or a replay log (see `TranscriptEvent`).
+ */
+export type MeetingRenamedEvent = {
+  type: 'meeting.renamed';
+  meetingId: MeetingId;
+  /** The complete new title, already trimmed; never empty. */
+  title: string;
+};
+
 /* ---- Later phases (M2/M3). Declared now so the contract is stable. ---- */
 
 /** A translation of some sentences of a turn was requested (M2). */
@@ -112,6 +123,7 @@ export type AppEvent =
   | UtterancePartialEvent
   | UtteranceFinalEvent
   | SpeakerRenamedEvent
+  | MeetingRenamedEvent
   | TranslationRequestedEvent
   | TranslationDeltaEvent
   | KeypointsUpdatedEvent;
@@ -126,6 +138,7 @@ export const APP_EVENT_TYPES = [
   'utterance.partial',
   'utterance.final',
   'speaker.renamed',
+  'meeting.renamed',
   'translation.requested',
   'translation.delta',
   'keypoints.updated',
@@ -134,8 +147,9 @@ export const APP_EVENT_TYPES = [
 /**
  * Events a transcript pipeline (live assembler or replay log) produces.
  * `session.state` is excluded: only the SessionController emits it.
+ * `meeting.renamed` is excluded: only the `meetings.rename` command emits it.
  */
-export type TranscriptEvent = Exclude<AppEvent, SessionStateEvent>;
+export type TranscriptEvent = Exclude<AppEvent, SessionStateEvent | MeetingRenamedEvent>;
 
 export function isAppEventType(value: unknown): value is AppEventType {
   return typeof value === 'string' && (APP_EVENT_TYPES as readonly string[]).includes(value);

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { LangCode, MeetingId, SpeakerKey } from '@shared/index';
+import { defaultMeetingTitle, type LangCode, type MeetingId, type SpeakerKey } from '@shared/index';
 import { useApi } from '../api';
 import { failureMessage } from '../lib/failures';
 import { formatDateTime } from '../lib/format';
 import { emptyTranscript, transcriptReducer, visibleTurns } from '../state/transcript';
 import { CaptionList } from './CaptionList';
+import { EditableTitle } from './EditableTitle';
 import { MeetingKind, meetingDuration } from './MeetingsView';
 
 type Props = {
@@ -48,6 +49,12 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): 
       .rename({ meetingId, speakerKey, displayName })
       .catch((err: unknown) => setError(failureMessage('Could not rename the speaker.', err)));
   };
+  const renameMeeting = (title: string): void => {
+    api.meetings.rename({ meetingId, title }).then(
+      () => setError(null),
+      (err: unknown) => setError(failureMessage('Could not rename the meeting.', err)),
+    );
+  };
   const remove = (): void => {
     api.meetings.delete(meetingId).then(onBack, (err: unknown) => {
       setConfirming(false);
@@ -68,7 +75,15 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): 
           ‹ Meetings
         </button>
         <div className="transcript-title">
-          <h1 id="transcript-title">{meeting?.title ?? (status === 'missing' ? 'Meeting not found' : 'Loading…')}</h1>
+          <h1 id="transcript-title">
+            {meeting ? (
+              <EditableTitle title={meeting.title} defaultTitle={defaultMeetingTitle(meeting.startedAt)} onRename={renameMeeting} />
+            ) : status === 'missing' ? (
+              'Meeting not found'
+            ) : (
+              'Loading…'
+            )}
+          </h1>
           {meeting && (
             <p className="muted">
               {formatDateTime(meeting.startedAt)} · {meetingDuration(meeting, false)} · Saved transcript{' '}

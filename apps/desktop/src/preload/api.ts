@@ -47,6 +47,7 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
       list: () => call('meetings.list'),
       get: (id) => call('meetings.get', id),
       delete: (id) => call('meetings.delete', id),
+      rename: (req) => call('meetings.rename', req),
     },
     settings: {
       get: () => call('settings.get'),

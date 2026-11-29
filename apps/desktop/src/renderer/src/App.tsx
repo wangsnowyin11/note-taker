@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import {
   DEFAULT_PREFERRED_LANG,
   DEFAULT_SETTINGS,
+  defaultMeetingTitle,
   type MeetingId,
   type PrivacyPaneId,
   type Scenario,
@@ -12,6 +13,7 @@ import {
 } from '@shared/index';
 import { useApi } from './api';
 import { CaptionList } from './components/CaptionList';
+import { EditableTitle } from './components/EditableTitle';
 import { ErrorBanner } from './components/ErrorBanner';
 import { KeyPointsPanel } from './components/KeyPointsPanel';
 import { MeetingsView } from './components/MeetingsView';
@@ -157,6 +159,17 @@ export function App(): React.JSX.Element {
     [api, liveMeetingId],
   );
 
+  const renameMeeting = useCallback(
+    (title: string) => {
+      if (!liveMeetingId) return;
+      // The new title is applied when `meeting.renamed` comes back, the same way for every window.
+      api.meetings.rename({ meetingId: liveMeetingId, title }).catch((err: unknown) => {
+        setCommandError({ code: 'internal', message: failureMessage('Could not rename the meeting.', err) });
+      });
+    },
+    [api, liveMeetingId],
+  );
+
   const changeSettings = useCallback(
     async (patch: SettingsPatch) => {
       setSettings(await api.settings.set(patch));
@@ -204,7 +217,13 @@ export function App(): React.JSX.Element {
           </button>
         </nav>
         <p className="top-title" data-testid="meeting-title">
-          {view.name === 'live' && live.meeting ? live.meeting.title : ''}
+          {view.name === 'live' && live.meeting && (
+            <EditableTitle
+              title={live.meeting.title}
+              defaultTitle={defaultMeetingTitle(live.meeting.startedAt)}
+              onRename={renameMeeting}
+            />
+          )}
         </p>
         <button
           type="button"

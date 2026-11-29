@@ -35,6 +35,13 @@ export type RenameSpeakerRequest = {
 export type PrivacyPaneId = 'microphone' | 'system-audio';
 export const PRIVACY_PANE_IDS = ['microphone', 'system-audio'] as const satisfies readonly PrivacyPaneId[];
 
+/** Added after M1. */
+export type RenameMeetingRequest = {
+  meetingId: MeetingId;
+  /** Trimmed by main; at most `MEETING_TITLE_MAX` characters. Empty resets to the default title. */
+  title: string;
+};
+
 export type CommandMap = {
   /** Starts a live session. Resolves once the session is `starting`; progress arrives as `session.state`. */
   'session.start': { req: StartSessionRequest; res: SessionSnapshot };
@@ -53,6 +60,12 @@ export type CommandMap = {
   'settings.get': { req: void; res: SettingsView };
   /** Applies a patch and returns the new view. */
   'settings.set': { req: SettingsPatch; res: SettingsView };
+  /**
+   * Renames a meeting, running or ended; emits `meeting.renamed`. Resolves to the
+   * updated meeting (its title is the default one when the request's was empty).
+   * Added after M1.
+   */
+  'meetings.rename': { req: RenameMeetingRequest; res: Meeting };
   /** Opens the OS settings page where the user grants the given permission. Added after M1. */
   'system.openPrivacySettings': { req: PrivacyPaneId; res: void };
 };
@@ -73,6 +86,7 @@ export const COMMAND_NAMES = [
   'settings.get',
   'settings.set',
   'system.openPrivacySettings',
+  'meetings.rename',
 ] as const satisfies readonly CommandName[];
 
 /** IPC channel names. Internal to preload and main; the renderer never sees them. */
@@ -111,6 +125,7 @@ export type NoteTakerApi = {
     list(): Promise<Meeting[]>;
     get(id: MeetingId): Promise<MeetingDetail | null>;
     delete(id: MeetingId): Promise<void>;
+    rename(req: RenameMeetingRequest): Promise<Meeting>;
   };
   settings: {
     get(): Promise<SettingsView>;
