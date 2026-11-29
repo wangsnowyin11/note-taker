@@ -16,6 +16,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "electron-vite build && node test/e2e/run.mjs",
     "fixtures:replay": "node fixtures/replay/build.mjs",
     "build:helper": "node scripts/build-helper.mjs",
     "replay:record": "node scripts/record-replay.mjs",
