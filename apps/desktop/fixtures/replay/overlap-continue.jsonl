@@ -1,0 +1,42 @@
+{"replay":1,"title":"Sample: overlapping speech (assembler output)","scenario":"online","sourceLang":"en"}
+{"atMs":2100,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t1","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":1000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":2100,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"So the plan","startMs":1000,"endMs":1750}}
+{"atMs":3520,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t1","utterance":{"id":"u1","turnId":"t1","startMs":1000,"endMs":2910,"text":"So the plan has three parts."}}}
+{"atMs":4220,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"First we move","startMs":2970,"endMs":3860}}
+{"atMs":5300,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"First we move the database to","startMs":2970,"endMs":4950}}
+{"atMs":6400,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"First we move the database to the new region,","startMs":2970,"endMs":6040}}
+{"atMs":7020,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t2","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":6000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":7020,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"","startMs":2910,"endMs":2910}}
+{"atMs":7020,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t3","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":6000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":7020,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"First we move the database to the new region,","startMs":2970,"endMs":6040}}
+{"atMs":7020,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t2","utterance":{"id":"u2","turnId":"t2","startMs":6000,"endMs":6420,"text":"Right."}}}
+{"atMs":7620,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"First we move the database to the new region, which takes about","startMs":2970,"endMs":7270}}
+{"atMs":8860,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"First we move the database to the new region, which takes about two weeks because","startMs":2970,"endMs":8500}}
+{"atMs":9940,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"First we move the database to the new region, which takes about two weeks because every table has","startMs":2970,"endMs":9590}}
+{"atMs":10820,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"First we move the database to the new region, which takes about two weeks because every table has to be copied","startMs":2970,"endMs":10470}}
+{"atMs":11960,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t3","utterance":{"id":"u3","turnId":"t3","startMs":2970,"endMs":11360,"text":"First we move the database to the new region, which takes about two weeks because every table has to be copied and checked."}}}
+{"atMs":18520,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t4","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":17000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":18520,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Second, we switch","startMs":17000,"endMs":18170}}
+{"atMs":19900,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Second, we switch the billing service","startMs":17000,"endMs":19540}}
+{"atMs":20100,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t5","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":19000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":20100,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"Could we do","startMs":19000,"endMs":19750}}
+{"atMs":20820,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"Could we do that on a","startMs":19000,"endMs":20470}}
+{"atMs":20980,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"Second, we switch the billing service over during the","startMs":17000,"endMs":20630}}
+{"atMs":21860,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t4","utterance":{"id":"u4","turnId":"t4","startMs":17000,"endMs":21250,"text":"Second, we switch the billing service over during the weekend."}}}
+{"atMs":22260,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"Could we do that on a Sunday instead, when","startMs":19000,"endMs":21910}}
+{"atMs":23220,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t5","text":"Could we do that on a Sunday instead, when there is less","startMs":19000,"endMs":22860}}
+{"atMs":24080,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t5","utterance":{"id":"u5","turnId":"t5","startMs":19000,"endMs":23480,"text":"Could we do that on a Sunday instead, when there is less traffic?"}}}
+{"atMs":29040,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t6","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":28000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":29040,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t6","text":"And who is","startMs":28000,"endMs":28680}}
+{"atMs":29980,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t6","text":"And who is going to tell","startMs":28000,"endMs":29630}}
+{"atMs":31140,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t7","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":30000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":31140,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t6","text":"","startMs":28000,"endMs":28000}}
+{"atMs":31140,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t8","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":30000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":31140,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"And who is going to tell","startMs":28000,"endMs":29630}}
+{"atMs":31140,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t7","utterance":{"id":"u6","turnId":"t7","startMs":30000,"endMs":30530,"text":"I will."}}}
+{"atMs":31140,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"And who is going to tell the support team","startMs":28000,"endMs":30790}}
+{"atMs":32760,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t8","utterance":{"id":"u7","turnId":"t8","startMs":28000,"endMs":32160,"text":"And who is going to tell the support team about the downtime?"}}}
+{"atMs":36320,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t9","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":35000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":36320,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"Third, we turn","startMs":35000,"endMs":35960}}
+{"atMs":37120,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"Third, we turn off the old","startMs":35000,"endMs":36770}}
+{"atMs":38000,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t9","utterance":{"id":"u8","turnId":"t9","startMs":35000,"endMs":37390,"text":"Third, we turn off the old cluster."}}}

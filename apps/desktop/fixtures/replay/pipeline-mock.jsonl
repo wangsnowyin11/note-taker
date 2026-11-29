@@ -25,21 +25,24 @@
 {"atMs":24360,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"I can write","startMs":23200,"endMs":24000}}
 {"atMs":25660,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"I can write that today. Great,","startMs":23200,"endMs":25300}}
 {"atMs":26160,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t5","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":25200,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":26160,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"","startMs":23200,"endMs":23200}}
+{"atMs":26160,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t6","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":25200,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":26160,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t6","text":"I can write that today. Great,","startMs":23200,"endMs":25300}}
 {"atMs":26160,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t5","utterance":{"id":"u7","turnId":"t5","startMs":25200,"endMs":25550,"text":"Okay."}}}
-{"atMs":26660,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t4","utterance":{"id":"u8","turnId":"t4","startMs":23200,"endMs":24820,"text":"I can write that today."}}}
-{"atMs":26660,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t6","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":24880,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
-{"atMs":26660,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t6","utterance":{"id":"u9","turnId":"t6","startMs":24880,"endMs":26050,"text":"Great, thank you."}}}
-{"atMs":31820,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t7","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":30500,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
-{"atMs":31820,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"One more thing","startMs":30500,"endMs":31460}}
-{"atMs":32980,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"One more thing about the budget","startMs":30500,"endMs":32620}}
-{"atMs":33780,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t7","utterance":{"id":"u10","turnId":"t7","startMs":30500,"endMs":33170,"text":"One more thing about the budget review."}}}
-{"atMs":35620,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t8","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"zh","startMs":34600,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
-{"atMs":35620,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"我们下","startMs":34600,"endMs":35260}}
-{"atMs":36280,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"我们下周再讨","startMs":34600,"endMs":35920}}
-{"atMs":36940,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"我们下周再讨论预算","startMs":34600,"endMs":36580}}
-{"atMs":37400,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t8","utterance":{"id":"u11","turnId":"t8","startMs":34600,"endMs":36800,"text":"我们下周再讨论预算。"}}}
-{"atMs":40360,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t9","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":39000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
-{"atMs":40360,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"Sounds good, I","startMs":39000,"endMs":40010}}
-{"atMs":41320,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"Sounds good, I will send the","startMs":39000,"endMs":40960}}
-{"atMs":42400,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"Sounds good, I will send the notes after the","startMs":39000,"endMs":42050}}
-{"atMs":43280,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t9","utterance":{"id":"u12","turnId":"t9","startMs":39000,"endMs":42670,"text":"Sounds good, I will send the notes after the meeting."}}}
+{"atMs":26660,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t6","utterance":{"id":"u8","turnId":"t6","startMs":23200,"endMs":24820,"text":"I can write that today."}}}
+{"atMs":26660,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t7","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":25200,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":26660,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t7","utterance":{"id":"u9","turnId":"t7","startMs":24880,"endMs":26050,"text":"Great, thank you."}}}
+{"atMs":31820,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t8","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":30500,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":31820,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"One more thing","startMs":30500,"endMs":31460}}
+{"atMs":32980,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"One more thing about the budget","startMs":30500,"endMs":32620}}
+{"atMs":33780,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t8","utterance":{"id":"u10","turnId":"t8","startMs":30500,"endMs":33170,"text":"One more thing about the budget review."}}}
+{"atMs":35620,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t9","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"zh","startMs":34600,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":35620,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"我们下","startMs":34600,"endMs":35260}}
+{"atMs":36280,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"我们下周再讨","startMs":34600,"endMs":35920}}
+{"atMs":36940,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"我们下周再讨论预算","startMs":34600,"endMs":36580}}
+{"atMs":37400,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t9","utterance":{"id":"u11","turnId":"t9","startMs":34600,"endMs":36800,"text":"我们下周再讨论预算。"}}}
+{"atMs":40360,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t10","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":39000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":40360,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t10","text":"Sounds good, I","startMs":39000,"endMs":40010}}
+{"atMs":41320,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t10","text":"Sounds good, I will send the","startMs":39000,"endMs":40960}}
+{"atMs":42400,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t10","text":"Sounds good, I will send the notes after the","startMs":39000,"endMs":42050}}
+{"atMs":43280,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t10","utterance":{"id":"u12","turnId":"t10","startMs":39000,"endMs":42670,"text":"Sounds good, I will send the notes after the meeting."}}}

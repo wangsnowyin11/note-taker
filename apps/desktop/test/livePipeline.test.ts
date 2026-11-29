@@ -92,8 +92,9 @@ const EXPECTED = [
   ['ch1:0', 'en', ['Good morning everyone, let us review the Kubernetes migration before we talk about the launch date.', 'The staging cluster moved last week.', 'Production is planned for Thursday.']],
   ['ch0:_', 'en', ['Sorry, could you say which Thursday you mean?']],
   ['ch1:1', 'en', ['This Thursday, the twelfth.', 'We need a rollback plan first.']],
-  ['ch1:0', 'en', ['I can write that today.']],
+  // "Okay." finalized while the next line was still being spoken, so that line continues below it.
   ['ch0:_', 'en', ['Okay.']],
+  ['ch1:0', 'en', ['I can write that today.']],
   ['ch1:1', 'en', ['Great, thank you.']],
   ['ch1:1', 'en', ['One more thing about the budget review.']],
   ['ch1:1', 'zh', ['我们下周再讨论预算。']],
@@ -113,22 +114,20 @@ describe('live pipeline end to end (recorded audio, mock provider)', () => {
     expect(detail.meeting).toMatchObject({ title: 'E2E', scenario: 'online', sourceLang: 'en', audioDir: null });
     expect(detail.meeting.endedAt).not.toBeNull();
     const withText = detail.turns.filter((t) => t.utterances.length > 0);
-    // The store orders turns by start time; "Okay." (25.2 s) began after "Great, thank you." (24.4 s).
-    const byStart = [...EXPECTED];
-    [byStart[4], byStart[5]] = [byStart[5]!, byStart[4]!];
-    expect(withText.map((t) => [t.speakerKey, t.sourceLang, t.utterances.map((u) => u.text)])).toEqual(byStart);
-    expect(detail.turns.every((t) => t.utterances.length > 0)).toBe(true);
+    // The store's order (by start time) is the order the turns were shown in.
+    expect(withText.map((t) => [t.speakerKey, t.sourceLang, t.utterances.map((u) => u.text)])).toEqual(EXPECTED);
+    // One empty turn: the one whose in-progress line moved below "Okay.".
+    expect(detail.turns.filter((t) => t.utterances.length === 0).map((t) => t.speakerKey)).toEqual(['ch1:0']);
     expect(detail.speakers.map((s) => [s.speakerKey, s.isSelf, s.ordinal, s.displayName]).sort()).toEqual([
       ['ch0:_', true, 0, null],
       ['ch1:0', false, 1, null],
       ['ch1:1', false, 2, null],
     ]);
     for (const turn of detail.turns) {
-      for (const u of turn.utterances) {
-        expect(u.endMs).toBeGreaterThanOrEqual(u.startMs);
-        expect(u.startMs).toBeGreaterThanOrEqual(turn.startMs);
-      }
+      for (const u of turn.utterances) expect(u.endMs).toBeGreaterThanOrEqual(u.startMs);
     }
+    // Turn start times give the display order (a moved turn starts no earlier than the turn above it).
+    expect(detail.turns.every((t, i) => i === 0 || t.startMs >= detail.turns[i - 1]!.startMs)).toBe(true);
 
     // What the windows were told matches what was saved, in the contract's order.
     const statuses = events.flatMap((e) => (e.type === 'session.state' ? [e.session.status] : []));
@@ -242,7 +241,7 @@ describe('replay log recorded from a pipeline run', () => {
     expect(log.records).toEqual(result.records);
     expect(log.records.every((r, i) => i === 0 || r.atMs >= log.records[i - 1]!.atMs)).toBe(true);
     expect(log.records.filter((r) => r.event.type === 'turn.started').map((r) => r.event.type === 'turn.started' && r.event.turn.id)).toEqual(
-      ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9'],
+      ['t1', 't2', 't3', 't4', 't5', 't6', 't7', 't8', 't9', 't10'],
     );
     // An event is never recorded before the audio that caused it.
     for (const r of log.records) {

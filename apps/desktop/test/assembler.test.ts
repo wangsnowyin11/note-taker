@@ -3,7 +3,10 @@ import type { Scenario, Speaker, TranscriptEvent } from '@shared/index';
 import type { SttSegment, SttWord } from '@shared/stt';
 import { LiveTranscriptAssembler, type AssemblerOptions } from '../src/main/pipeline';
 import { splitSentences } from '../src/main/pipeline/text';
-import { DEFAULT_MOCK_SCRIPT, scriptToEvents } from '../src/main/stt';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseReplayLog } from '../src/main/replay';
+import { DEFAULT_MOCK_SCRIPT, OVERLAP_MOCK_SCRIPT, scriptToEvents } from '../src/main/stt';
 
 /* ------------------------------------------------------------ test bench */
 
@@ -349,11 +352,11 @@ describe('TranscriptAssembler: speakers and channels', () => {
     b.push(partial(1300, 'Sorry to interrupt', { channel: 0 }));
     expect(b.inProgress()).toEqual([['ch1:0', 'So what I was saying is'], ['ch0:_', 'Sorry to interrupt']]);
     b.push(final(1300, 'Sorry to interrupt.', { channel: 0 }));
-    // The other channel's line is untouched by this channel's final.
+    // The other channel's line keeps its text, but now lives in a new turn below the finalized sentence.
     expect(b.inProgress()).toEqual([['ch1:0', 'So what I was saying is']]);
     b.push(final(1000, 'So what I was saying is this.', { channel: 1 }));
-    expect(b.transcript()).toEqual([['ch1:0', ['So what I was saying is this.']], ['ch0:_', ['Sorry to interrupt.']]]);
-    expect(b.turns).toHaveLength(2);
+    expect(b.transcript()).toEqual([['ch0:_', ['Sorry to interrupt.']], ['ch1:0', ['So what I was saying is this.']]]);
+    expect(b.turns.map((t) => [t.speakerKey, t.sentences.length])).toEqual([['ch1:0', 0], ['ch0:_', 1], ['ch1:0', 1]]);
   });
 
   it('a pause on one channel is not broken by speech on the other', () => {
@@ -507,9 +510,9 @@ describe('TranscriptAssembler: flush and invariants', () => {
       ],
       ['ch0:_', 'en', ['Sorry, could you say which Thursday you mean?']],
       ['ch1:1', 'en', ['This Thursday, the twelfth.', 'We need a rollback plan first.']],
-      ['ch1:0', 'en', ['I can write that today.']],
-      // "Okay." was said (and its turn began) while the other channel's segment was still being finalized.
+      // "Okay." finalized while "I can write that today." was still in progress, so that line continued below it.
       ['ch0:_', 'en', ['Okay.']],
+      ['ch1:0', 'en', ['I can write that today.']],
       ['ch1:1', 'en', ['Great, thank you.']],
       ['ch1:1', 'en', ['One more thing about the budget review.']],
       ['ch1:1', 'zh', ['我们下周再讨论预算。']],
@@ -517,7 +520,8 @@ describe('TranscriptAssembler: flush and invariants', () => {
     ]);
     // Nothing is left in progress and no turn is empty in this clean run.
     expect(b.inProgress()).toEqual([]);
-    expect(b.turns.every((t) => t.sentences.length > 0)).toBe(true);
+    // One turn is empty: the one "I can write that today." was moved out of.
+    expect(b.turns.filter((t) => t.sentences.length === 0).map((t) => t.speakerKey)).toEqual(['ch1:0']);
     const speakers = new Map(b.turns.map((t) => [t.speakerKey, t.speaker]));
     expect(speakers.get('ch0:_')).toMatchObject({ isSelf: true, ordinal: 0 });
     expect(speakers.get('ch1:0')).toMatchObject({ isSelf: false, ordinal: 1 });
@@ -552,5 +556,167 @@ describe('sentence splitting', () => {
     ['xx-not-a-real-tag-zzzzzzzzzzz', 'Still works. Fine.', ['Still works.', 'Fine.']],
   ])('%s: %s', (lang, text, expected) => {
     expect(splitSentences(text, lang)).toEqual(expected);
+  });
+});
+
+/* ------------------------------------------------- text only at the bottom */
+
+/**
+ * Lays events out the way the window does (turns in the order they start,
+ * empty turns hidden) and checks after every event that no finalized
+ * sentence changed its place among the finalized sentences and that nothing
+ * was added above one. Returns the largest number of in-progress lines seen
+ * at once.
+ */
+function checkBottomOnly(events: readonly TranscriptEvent[]): { maxInProgress: number; moved: number } {
+  const turns: { id: string; sentences: string[]; inProgress: string }[] = [];
+  let maxInProgress = 0;
+  let moved = 0;
+  const lastFinalized = (): number => turns.findLastIndex((t) => t.sentences.length > 0);
+  for (const event of events) {
+    if (event.type === 'turn.started') {
+      turns.push({ id: event.turn.id, sentences: [], inProgress: '' });
+    } else if (event.type === 'utterance.partial') {
+      const at = turns.findIndex((t) => t.id === event.turnId);
+      const grows = event.text.length > turns[at]!.inProgress.length;
+      // An in-progress line may only appear or grow where no finalized sentence is below it.
+      if (grows) expect(at, `in-progress text "${event.text}" above a finalized sentence`).toBeGreaterThanOrEqual(lastFinalized());
+      if (event.text && !turns[at]!.inProgress && at < lastFinalized()) moved++;
+      turns[at]!.inProgress = event.text;
+    } else if (event.type === 'utterance.final') {
+      const at = turns.findIndex((t) => t.id === event.turnId);
+      // A sentence is only ever added to the lowest turn that has sentences, or below it.
+      expect(at, `"${event.utterance.text}" was finalized above another sentence`).toBeGreaterThanOrEqual(lastFinalized());
+      // And when it appears, nothing still in progress is above it (that line would push it down as it grows).
+      const above = turns.slice(0, at).filter((t) => t.inProgress);
+      expect(above.map((t) => t.inProgress), `in progress above "${event.utterance.text}"`).toEqual([]);
+      turns[at]!.sentences.push(event.utterance.text);
+      turns[at]!.inProgress = '';
+    }
+    maxInProgress = Math.max(maxInProgress, turns.filter((t) => t.inProgress).length);
+  }
+  return { maxInProgress, moved };
+}
+
+describe('TranscriptAssembler: text is only ever added at the bottom', () => {
+  it('continues a speaker in a new turn below a sentence someone else finalized meanwhile', () => {
+    const b = bench('online');
+    b.push(final(1000, 'First point.', { channel: 1 }));
+    b.push(partial(2000, 'And the second point is that', { channel: 1 }));
+    b.push(final(3000, 'Right.', { channel: 0 }));
+    // The remote speaker's line left the first turn before "Right." appeared, and continues below it.
+    expect(b.turns.map((t) => [t.speakerKey, t.sentences, t.inProgress])).toEqual([
+      ['ch1:0', ['First point.'], ''],
+      ['ch0:_', ['Right.'], ''],
+      ['ch1:0', [], 'And the second point is that'],
+    ]);
+    const types = b.events.map((e) => `${e.type}${e.type === 'utterance.partial' && !e.text ? ':clear' : ''}`);
+    expect(types.slice(-5)).toEqual(['turn.started', 'utterance.partial:clear', 'turn.started', 'utterance.partial', 'utterance.final']);
+    b.push(partial(2000, 'And the second point is that we need', { channel: 1 }));
+    b.push(final(2000, 'And the second point is that we need more time.', { channel: 1 }));
+    expect(b.transcript()).toEqual([
+      ['ch1:0', ['First point.']],
+      ['ch0:_', ['Right.']],
+      ['ch1:0', ['And the second point is that we need more time.']],
+    ]);
+    checkBottomOnly(b.events);
+  });
+
+  it('moves held (provider-final) text of an unfinished sentence too', () => {
+    const b = bench('online');
+    b.push(final(1000, 'One. And then we', { channel: 1 }));
+    b.push(final(2500, 'Okay.', { channel: 0 }));
+    b.push(final(3000, 'carry on.', { channel: 1 }));
+    expect(b.transcript()).toEqual([['ch1:0', ['One.']], ['ch0:_', ['Okay.']], ['ch1:0', ['And then we carry on.']]]);
+    checkBottomOnly(b.events);
+  });
+
+  it('starts a new turn for a speaker who had finished speaking when the other sentence was finalized', () => {
+    const b = bench('online');
+    b.push(final(1000, 'Hello there.', { channel: 1 }));
+    b.push(final(1500, 'Hi.', { channel: 0 }));
+    b.push(final(2200, 'How are you?', { channel: 1 }));
+    expect(b.transcript()).toEqual([['ch1:0', ['Hello there.']], ['ch0:_', ['Hi.']], ['ch1:0', ['How are you?']]]);
+    // No empty turn is left behind when there was nothing to move.
+    expect(b.turns).toHaveLength(3);
+    checkBottomOnly(b.events);
+  });
+
+  it('leaves the lower of two in-progress turns where it is when the upper one finalizes', () => {
+    const b = bench('online');
+    b.push(partial(1000, 'I think that we', { channel: 1 }));
+    b.push(partial(1500, 'Could I just', { channel: 0 }));
+    b.push(final(1000, 'I think that we should wait.', { channel: 1 }));
+    b.push(final(1500, 'Could I just add one thing?', { channel: 0 }));
+    expect(b.turns.map((t) => [t.speakerKey, t.sentences])).toEqual([
+      ['ch1:0', ['I think that we should wait.']],
+      ['ch0:_', ['Could I just add one thing?']],
+    ]);
+    checkBottomOnly(b.events);
+  });
+
+  it('keeps turn start times in display order', () => {
+    const b = bench('online');
+    b.push(partial(1000, 'A long remark that', { channel: 1 }));
+    b.push(final(4000, 'Yes.', { channel: 0 }));
+    b.push(final(1000, 'A long remark that ends here.', { channel: 1 }));
+    expect(b.turns.map((t) => t.startMs)).toEqual([1000, 4000, 4000]);
+  });
+
+  it.each([
+    ['default', DEFAULT_MOCK_SCRIPT],
+    ['overlap', OVERLAP_MOCK_SCRIPT],
+  ] as const)('holds for the %s script in every scenario', (_name, script) => {
+    for (const scenario of ['online', 'room', 'hybrid'] as const) {
+      const b = bench(scenario);
+      for (const { atMs, seg } of scriptToEvents(script)) {
+        b.assembler.advance(atMs);
+        b.push(scenario === 'room' ? { ...seg, speaker: `${seg.channel}-${seg.speaker}`, channel: 0, words: seg.words.map((w) => ({ ...w, speaker: `${seg.channel}-${w.speaker}` })) } : seg);
+      }
+      b.assembler.advance(90_000);
+      b.assembler.flush();
+      checkBottomOnly(b.events);
+    }
+  });
+
+  it('holds for random overlapping speech on two channels', () => {
+    let seed = 42;
+    const rand = (n: number): number => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+    for (let round = 0; round < 40; round++) {
+      const lines = Array.from({ length: 12 }, (_, i) => ({
+        channel: rand(2),
+        speaker: String(rand(2)),
+        language: 'en',
+        startMs: 500 + i * (400 + rand(2500)),
+        text: ['Yes.', 'Right, I see.', 'Well I am not sure that this is going to work the way we planned it', 'Let me think. We could try it on Monday. Or not', 'That is a very long explanation of something that goes on and on for a while.'][rand(5)]!,
+        ...(rand(3) === 0 ? { cutAfter: [1] } : {}),
+      }));
+      for (const scenario of ['online', 'hybrid'] as const) {
+        const b = bench(scenario);
+        for (const { atMs, seg } of scriptToEvents(lines)) {
+          b.assembler.advance(atMs);
+          b.push(seg);
+        }
+        b.assembler.flush();
+        checkBottomOnly(b.events);
+      }
+    }
+  });
+
+  it('holds for the committed overlap fixture, which has two lines in progress at once and a speaker who continues below', () => {
+    const log = parseReplayLog(readFileSync(join(__dirname, '../fixtures/replay/overlap-continue.jsonl'), 'utf8'));
+    const events = log.records.map((r) => r.event);
+    const { maxInProgress } = checkBottomOnly(events);
+    expect(maxInProgress).toBe(2);
+    // The fixture is exactly what the assembler produces for the overlap script.
+    const b = bench('online');
+    for (const { atMs, seg } of scriptToEvents(OVERLAP_MOCK_SCRIPT)) {
+      b.assembler.advance(atMs);
+      b.push(seg);
+    }
+    b.assembler.flush();
+    const texts = (list: readonly TranscriptEvent[]): string[] => list.flatMap((e) => (e.type === 'utterance.final' ? [e.utterance.text] : []));
+    expect(texts(events)).toEqual(texts(b.events));
+    expect(events.filter((e) => e.type === 'turn.started')).toHaveLength(b.turns.length);
   });
 });
