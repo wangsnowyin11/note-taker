@@ -190,6 +190,10 @@ describe('live pipeline end to end (recorded audio, mock provider)', () => {
       expect(wav.data.readInt16LE(0)).toBe(value);
       expect(wav.data.readInt16LE(43 * 32_000 - 2)).toBe(value);
     }
+    // The same debug setting keeps what the provider sent, with the speaker id of every word.
+    const logged = readFileSync(join(audioDir, 'stt-segments.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { ch: number; final: boolean; words: [string, number, number, string | null][] });
+    expect(logged.some((l) => !l.final)).toBe(true);
+    expect(new Set(logged.filter((l) => l.final && l.ch === 1).flatMap((l) => l.words.map((w) => w[3])))).toEqual(new Set(['0', '1']));
     // Deleting the meeting deletes its audio.
     await c.deleteMeeting(started.meetingId!);
     expect(existsSync(audioDir)).toBe(false);
