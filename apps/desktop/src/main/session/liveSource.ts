@@ -1,5 +1,6 @@
 import type { SttSegment } from '@shared/stt';
 import { RawAudioWriter } from '../audio/rawAudioWriter';
+import { SegmentLog } from '../stt/segmentLog';
 import { toSessionError, type PipelineFactory, type SessionContext, type TranscriptSink, type TranscriptSource } from './seams';
 
 /**
@@ -13,6 +14,11 @@ import { toSessionError, type PipelineFactory, type SessionContext, type Transcr
  * When `ctx.rawAudioDir` is set (the user turned `keepRawAudio` on), the
  * frames are also written to `ch0.wav` / `ch1.wav` there (TECH_DESIGN 3.7,
  * "Raw audio"). When it is null no audio touches the disk.
+ *
+ * The same debug setting also keeps `stt-segments.jsonl` there: every segment
+ * the provider sent, with the speaker id it gave each word, so "who said
+ * what" can be checked against the audio afterwards. It is deleted with the
+ * meeting, like the audio.
  */
 export class LiveSource implements TranscriptSource {
   private stopFns: (() => Promise<void> | void)[] = [];
@@ -27,7 +33,14 @@ export class LiveSource implements TranscriptSource {
     // Stop order: no new audio first, then let the provider flush its last
     // finals into the assembler, then close the in-progress lines.
     const rawAudio = ctx.rawAudioDir ? new RawAudioWriter(ctx.rawAudioDir) : null;
-    this.stopFns = [() => audio.stop(), () => rawAudio?.close(), () => stt.stop(), () => assembler.flush()];
+    const segmentLog = ctx.rawAudioDir ? new SegmentLog(ctx.rawAudioDir) : null;
+    this.stopFns = [
+      () => audio.stop(),
+      () => rawAudio?.close(),
+      () => stt.stop(),
+      () => assembler.flush(),
+      () => segmentLog?.close(),
+    ];
 
     // Callbacks that must go quiet once stop() was called.
     const guard =
@@ -36,7 +49,10 @@ export class LiveSource implements TranscriptSource {
         if (!this.stopped) fn(...args);
       };
     // Not guarded: segments that arrive while stopping (the provider's final flush) still count.
-    const push = (segment: SttSegment): void => assembler.push(segment);
+    const push = (segment: SttSegment): void => {
+      segmentLog?.write(segment);
+      assembler.push(segment);
+    };
 
     assembler.onEvent((event) => sink.emit(event));
     stt.on('partial', push);

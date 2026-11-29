@@ -232,6 +232,11 @@ export class ResilientSttProvider implements SttProvider, SttProviderHooks {
 
   private handleDrop(reason: Error): void {
     if (this.state !== 'connected') return;
+    if (reason instanceof SttAuthError || reason instanceof SttFatalError) {
+      // The provider said why it hung up, and connecting again would get the same answer.
+      this.fail(toPipelineError(reason));
+      return;
+    }
     this.conn = null;
     this.generation++;
     this.state = 'reconnecting';

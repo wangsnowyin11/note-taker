@@ -31,7 +31,7 @@ export type Settings = {
  * Providers this build can use. The final choice is still open (M0 bake-off),
  * so this list may grow. `mock` needs no key and produces scripted captions.
  */
-export const STT_PROVIDER_IDS = ['deepgram', 'mock'] as const;
+export const STT_PROVIDER_IDS = ['deepgram', 'speechmatics', 'soniox', 'assemblyai', 'mock'] as const;
 export type SttProviderId = (typeof STT_PROVIDER_IDS)[number];
 export const DEFAULT_STT_PROVIDER: SttProviderId = 'deepgram';
 export function isSttProviderId(value: unknown): value is SttProviderId {
@@ -49,7 +49,22 @@ export type SttProviderInfo = {
   needsKey: boolean;
 };
 export const STT_PROVIDERS: Record<SttProviderId, SttProviderInfo> = {
-  deepgram: { label: 'Deepgram', description: 'Cloud speech-to-text. Needs an API key.', needsKey: true },
+  deepgram: { label: 'Deepgram', description: 'Cloud speech-to-text (Nova-3). Needs an API key.', needsKey: true },
+  speechmatics: {
+    label: 'Speechmatics',
+    description: 'Cloud speech-to-text (Enhanced). Needs an API key. Not yet tried on a real meeting.',
+    needsKey: true,
+  },
+  soniox: {
+    label: 'Soniox',
+    description: 'Cloud speech-to-text (stt-rt-v6). Needs an API key. Not yet tried on a real meeting.',
+    needsKey: true,
+  },
+  assemblyai: {
+    label: 'AssemblyAI',
+    description: 'Cloud speech-to-text (STT 3.7 Realtime). Needs an API key. Its live speaker labels are in beta. Not yet tried on a real meeting.',
+    needsKey: true,
+  },
   mock: { label: 'Mock', description: 'Scripted sample captions for testing. Sends no audio anywhere and needs no key.', needsKey: false },
 };
 

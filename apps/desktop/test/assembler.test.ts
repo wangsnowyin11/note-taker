@@ -6,7 +6,7 @@ import { splitSentences } from '../src/main/pipeline/text';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseReplayLog } from '../src/main/replay';
-import { DEFAULT_MOCK_SCRIPT, OVERLAP_MOCK_SCRIPT, scriptToEvents } from '../src/main/stt';
+import { DEFAULT_MOCK_SCRIPT, OVERLAP_MOCK_SCRIPT, parseDeepgramResults, scriptToEvents } from '../src/main/stt';
 
 /* ------------------------------------------------------------ test bench */
 
@@ -718,5 +718,81 @@ describe('TranscriptAssembler: text is only ever added at the bottom', () => {
     const texts = (list: readonly TranscriptEvent[]): string[] => list.flatMap((e) => (e.type === 'utterance.final' ? [e.utterance.text] : []));
     expect(texts(events)).toEqual(texts(b.events));
     expect(events.filter((e) => e.type === 'turn.started')).toHaveLength(b.turns.length);
+  });
+});
+
+/* ------------------------------------- the provider's speakers are kept apart */
+
+describe('TranscriptAssembler: never merges two speaker ids of one channel', () => {
+  it('keeps two remote speakers apart across back-to-back finals with no pause between them', () => {
+    const b = bench('online');
+    b.push(final(1000, 'I think we should wait.', { channel: 1, speaker: '0' }));
+    b.push(final(2500, 'I disagree.', { channel: 1, speaker: '1' }));
+    b.push(final(3300, 'Why?', { channel: 1, speaker: '0' }));
+    expect(b.transcript()).toEqual([['ch1:0', ['I think we should wait.']], ['ch1:1', ['I disagree.']], ['ch1:0', ['Why?']]]);
+    expect(b.turns.map((t) => t.speaker.ordinal)).toEqual([1, 2, 1]);
+  });
+
+  it('does not hand one speaker’s unfinished sentence to the next speaker', () => {
+    const b = bench('online');
+    b.push(final(1000, 'So what I wanted to', { channel: 1, speaker: '0' }));
+    b.push(final(2600, 'Sorry, go on.', { channel: 1, speaker: '1' }));
+    expect(b.transcript()).toEqual([['ch1:0', ['So what I wanted to']], ['ch1:1', ['Sorry, go on.']]]);
+  });
+
+  it('splits one provider segment at every change of the word-level speaker id, in order', () => {
+    const b = bench('online');
+    // What Deepgram sends when two people talk within one final: the ids are on the words.
+    const segment = parseDeepgramResults(
+      {
+        type: 'Results',
+        channel_index: [1, 2],
+        is_final: true,
+        start: 1,
+        duration: 4,
+        channel: {
+          alternatives: [
+            {
+              transcript: 'Are you ready? Yes, I am. Good, let us start.',
+              words: [
+                ['Are', 0], ['you', 0], ['ready?', 0], ['Yes,', 1], ['I', 1], ['am.', 1], ['Good,', 0], ['let', 0], ['us', 0], ['start.', 0],
+              ].map(([w, speaker], i) => ({ word: w, punctuated_word: w, start: 1 + i * 0.4, end: 1.3 + i * 0.4, speaker })),
+            },
+          ],
+        },
+      },
+      'en',
+    )!;
+    b.push(segment);
+    expect(b.transcript()).toEqual([
+      ['ch1:0', ['Are you ready?']],
+      ['ch1:1', ['Yes, I am.']],
+      ['ch1:0', ['Good, let us start.']],
+    ]);
+  });
+
+  it('gives words without a speaker id to the first speaker named in the segment, not to the previous turn', () => {
+    const b = bench('online');
+    b.push(final(1000, 'First speaker here.', { channel: 1, speaker: '0' }));
+    b.push(final(2600, 'And now someone else.', { channel: 1, speaker: '1', wordSpeakers: [undefined, undefined, '1', '1'] }));
+    expect(b.transcript()).toEqual([['ch1:0', ['First speaker here.']], ['ch1:1', ['And now someone else.']]]);
+  });
+
+  it('accepts any provider’s id format as a distinct speaker (S1 / S2, A / B, 1 / 2)', () => {
+    for (const [first, second] of [['S1', 'S2'], ['A', 'B'], ['1', '2']] as const) {
+      const b = bench('online');
+      b.push(final(1000, 'One.', { channel: 1, speaker: first }), final(1800, 'Two.', { channel: 1, speaker: second }));
+      expect(b.turns.map((t) => [t.speakerKey, t.speaker.ordinal])).toEqual([[`ch1:${first}`, 1], [`ch1:${second}`, 2]]);
+    }
+  });
+
+  it('the one deliberate exception: a single mid-sentence word with another id is treated as a labelling slip', () => {
+    const b = bench('online');
+    b.push(final(1000, 'We need a rollback plan first.', { channel: 1, wordSpeakers: ['0', '0', '0', '1', '0', '0'] }));
+    expect(b.transcript()).toEqual([['ch1:0', ['We need a rollback plan first.']]]);
+    // A one-word sentence of its own is a real interjection and stays separate.
+    const c = bench('online');
+    c.push(final(1000, 'Is that okay? Yes. Good.', { channel: 1, wordSpeakers: ['0', '0', '0', '1', '0'] }));
+    expect(c.transcript().map((t) => t[0])).toEqual(['ch1:0', 'ch1:1', 'ch1:0']);
   });
 });

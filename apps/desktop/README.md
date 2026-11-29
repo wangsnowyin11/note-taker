@@ -59,14 +59,20 @@ Dev runs keep their data in `~/Library/Application Support/Note Taker Dev`.
 ### A live session
 
 1. `npm run dev:app`.
-2. Choose the speech provider. The setting is `sttProvider` in `settings.json`
-   (`deepgram`, the default, or `mock`).
-   - `deepgram` needs an API key, pasted in Settings. Without one, Start ends in an error that
-     links to Settings.
+2. Choose the speech provider in Settings (the `sttProvider` setting). Each cloud provider has its
+   own API key field there; without a key, Start ends in an error that links to Settings.
+
+   | Provider | Two-channel meetings (Online, Hybrid) | State |
+   |---|---|---|
+   | `deepgram` (default) | one connection | Used on real meetings. Its live speaker separation is the older of Deepgram's two diarizers and has no tuning options. |
+   | `speechmatics` | one connection | Not yet run against the live service. |
+   | `soniox` | one connection per channel | Not yet run against the live service. |
+   | `assemblyai` | one session per channel, billed by connection time | Not yet run against the live service. Live speaker labels are in beta. |
+   | `mock` | no network | Scripted captions for testing. |
+
    - `mock` needs no key and no network. It plays a scripted conversation, paced by the audio that
      arrives, so the whole pipeline (helper, permissions, levels, raw audio, captions, saving) runs
-     for real, but **the captions do not reflect what was said**. Until the Settings screen offers
-     the choice, select it with `NOTE_TAKER_STT_PROVIDER=mock npm run dev:app`.
+     for real, but **the captions do not reflect what was said**.
 3. Press Start. The first time, macOS asks for Microphone and (Online and Hybrid) System Audio
    Recording for "Electron".
 
@@ -88,7 +94,7 @@ session and saves the meeting without asking.
 |---|---|
 | `NOTE_TAKER_USER_DATA` | Use this directory for all app data (throwaway runs). |
 | `NOTE_TAKER_LOG_FILE` | `dev:app` only: write the app's stdout and stderr to this file. |
-| `NOTE_TAKER_STT_PROVIDER` | Overrides the `sttProvider` setting (`deepgram` or `mock`). |
+| `NOTE_TAKER_STT_PROVIDER` | Overrides the `sttProvider` setting (any provider id from the table above). |
 | `NOTE_TAKER_STT_URL` | Overrides the provider's WebSocket URL (a local fake server in tests). |
 | `NOTE_TAKER_AUDIO_FILE` | Play this recording instead of capturing: a `.wav`, or a directory with `ch0.wav` and optionally `ch1.wav` (16 kHz, 16-bit). No helper and no permission needed. |
 | `NOTE_TAKER_AUDIO_SPEED` | Speed for `NOTE_TAKER_AUDIO_FILE`; 1 = real time. |
@@ -145,11 +151,17 @@ come from `npm run replay:record`. The log format is documented in
   sentence for the user; what the helper printed is in the app log only. `FileAudioSource` plays a
   recording instead. With `keepRawAudio` on, `RawAudioWriter` writes `ch0.wav` / `ch1.wav` into the
   meeting's audio directory, valid even after a crash.
+- **Checking who said what.** With `keepRawAudio` on, the same directory also gets
+  `stt-segments.jsonl`: every segment the provider sent, with the speaker id it gave each word
+  (`[text, startMs, endMs, speaker]`). If two voices carry the same id there, the provider merged
+  them; the app only ever splits by these ids. It is deleted with the meeting.
 - **Speech-to-text** ([src/main/stt](src/main/stt)). A registry keyed by `sttProvider`. An adapter
   is one file implementing `SttConnector` plus one registry line. `ResilientSttProvider` adds
   reconnect with backoff, a 30 s replay buffer, the `reconnecting` state, `stt-auth` on a refused
   key and `stt-failed` after 120 s without a connection. Keys come only from secure storage and are
-  never logged.
+  never logged. Providers without two-channel streaming are wrapped in `perChannelConnector`. Every
+  way out of an AssemblyAI session sends `Terminate`, because it bills for connection time.
+  ElevenLabs is not offered: its documentation says speech-to-text data is retained by default.
 - **Assembler** ([src/main/pipeline/assembler.ts](src/main/pipeline/assembler.ts)). Its rules are
   at the top of the file. The ones a UI relies on:
   - a finalized sentence is emitted once and never changes;
@@ -286,16 +298,18 @@ Verified by running the app:
 - `npm run test:e2e`: replay, live with the mock provider fed by a recording, raw audio on and off,
   the missing-key error (which leaves no meeting behind), settings.
 
-Verified in tests only (`npm test`, 292 tests):
+Verified in tests only (`npm test`, 342 tests):
 
-- The Deepgram adapter, reconnect and the replay buffer, against a fake WebSocket server.
+- The Deepgram, Speechmatics, Soniox and AssemblyAI adapters, reconnect and the replay buffer,
+  against fake WebSocket servers built from each provider's documentation.
 - The assembler's rules, including the bottom-only rule on random overlapping speech.
 - Helper exit codes, a corrupt stream, crash-safe WAV writing, the heartbeat end time.
 
 Not verified:
 
-- **The real Deepgram service**: no key has been stored, so recognition quality, diarization,
-  caption delay and real reconnects are unknown.
+- **Speechmatics, Soniox and AssemblyAI against their live services**: no key was available, so
+  whether they connect at all, and how well they separate speakers, is unknown.
+- The Deepgram adapter has been used on real meetings by the user, not measured by this workstream.
 - Hybrid echo removal with real speech (the mock's captions do not depend on the audio).
 - The permission-denied flows in the real app, and a fresh machine's first prompts.
 - Device changes mid-session, sessions longer than a few minutes.

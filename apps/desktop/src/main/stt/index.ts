@@ -2,6 +2,7 @@ export {
   SttAuthError,
   SttFatalError,
   fallbackLanguage,
+  segmentFromWords,
   type ConnectionHandlers,
   type ProviderConfig,
   type SttConnection,
@@ -28,3 +29,30 @@ export {
   type MockLine,
   type MockProviderOptions,
 } from './providers/mock';
+export { perChannelConnector } from './perChannel';
+export { SegmentLog, segmentLogLine } from './segmentLog';
+export {
+  SPEECHMATICS_URL,
+  createSpeechmaticsConnector,
+  parseSpeechmaticsTranscript,
+  speechmaticsError,
+  speechmaticsProgress,
+  speechmaticsStartMessage,
+} from './providers/speechmatics';
+export {
+  SONIOX_URL,
+  SonioxStream,
+  createSonioxConnector,
+  sonioxError,
+  sonioxStartMessage,
+  sonioxTokensToWords,
+  type SonioxResponse,
+  type SonioxToken,
+} from './providers/soniox';
+export {
+  ASSEMBLYAI_URL,
+  assemblyaiCloseError,
+  assemblyaiUrl,
+  createAssemblyAiConnector,
+  parseAssemblyaiTurn,
+} from './providers/assemblyai';
