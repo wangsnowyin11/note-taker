@@ -145,6 +145,37 @@ describe('meetings', () => {
   });
 });
 
+describe('meeting title', () => {
+  it('renames a running and an ended meeting, and reports an unknown one', () => {
+    meeting('m1');
+    meeting('m2', 2_000);
+    store.endMeeting('m2', 9_000);
+    expect(store.renameMeeting('m1', 'Design review')).toBe(true);
+    expect(store.renameMeeting('m2', '周会')).toBe(true);
+    expect(store.renameMeeting('nope', 'X')).toBe(false);
+    expect(store.getMeeting('m1')?.title).toBe('Design review');
+    expect(store.getMeeting('m1')?.endedAt).toBeNull();
+    expect(store.getMeetingDetail('m2')?.meeting.title).toBe('周会');
+    expect(store.listMeetings().map((m) => m.title)).toEqual(['周会', 'Design review']);
+  });
+
+  it('keeps the new title across a restart (a database file reopened)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nt-store-'));
+    try {
+      const file = join(dir, 'note-taker.sqlite');
+      const first = new Store(file);
+      first.createMeeting({ id: 'm1', title: 'Meeting m1', scenario: 'room', startedAt: 1_000, sourceLang: 'en', preferredLang: 'zh-Hans' });
+      first.renameMeeting('m1', 'Renamed');
+      first.close();
+      const second = new Store(file);
+      expect(second.getMeeting('m1')?.title).toBe('Renamed');
+      second.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('speakers', () => {
   it('renames per meeting and does not overwrite a name when the speaker is seen again', () => {
     meeting('m1');

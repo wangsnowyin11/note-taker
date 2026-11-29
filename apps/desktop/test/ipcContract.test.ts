@@ -51,6 +51,7 @@ assertType<
     | 'utterance.partial'
     | 'utterance.final'
     | 'speaker.renamed'
+    | 'meeting.renamed'
     | 'translation.requested'
     | 'translation.delta'
     | 'keypoints.updated'
@@ -58,7 +59,8 @@ assertType<
 >();
 
 // Only the SessionController emits session.state; pipelines and logs cannot.
-assertType<Equal<Exclude<AppEvent, TranscriptEvent>['type'], 'session.state'>>();
+// meeting.renamed comes only from the meetings.rename command.
+assertType<Equal<Exclude<AppEvent, TranscriptEvent>['type'], 'session.state' | 'meeting.renamed'>>();
 
 // Language is carried per turn and per translation, as LangCode, never assumed.
 assertType<Equal<AppEventOf<'turn.started'>['turn']['sourceLang'], LangCode>>();
@@ -78,6 +80,7 @@ assertType<Equal<NoteTakerApi['speakers']['rename'], Method<'speaker.rename'>>>(
 assertType<Equal<NoteTakerApi['meetings']['list'], Method<'meetings.list'>>>();
 assertType<Equal<NoteTakerApi['meetings']['get'], Method<'meetings.get'>>>();
 assertType<Equal<NoteTakerApi['meetings']['delete'], Method<'meetings.delete'>>>();
+assertType<Equal<NoteTakerApi['meetings']['rename'], Method<'meetings.rename'>>>();
 assertType<Equal<NoteTakerApi['settings']['get'], Method<'settings.get'>>>();
 assertType<Equal<NoteTakerApi['settings']['set'], Method<'settings.set'>>>();
 // session.start may be called with no argument.
@@ -112,6 +115,8 @@ describe('contract types', () => {
           return event.utterance.text;
         case 'speaker.renamed':
           return event.displayName ?? '';
+        case 'meeting.renamed':
+          return event.title;
         case 'translation.requested':
           return event.targetLang;
         case 'translation.delta':
@@ -154,6 +159,7 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.meetings.list();
   void api.meetings.get('m');
   void api.meetings.delete('m');
+  void api.meetings.rename({ meetingId: 'm', title: 'Standup' });
   void api.settings.get();
   void api.settings.set({ keepRawAudio: true });
   void api.system.openPrivacySettings('microphone');
@@ -174,6 +180,7 @@ describe('preload bridge', () => {
         'menu.subscribe',
         'system.openPrivacySettings',
         'meetings.delete',
+        'meetings.rename',
         'meetings.get',
         'meetings.list',
         'session.getState',
@@ -252,6 +259,16 @@ describe('additions after M1', () => {
     expect(STT_PROVIDERS.deepgram.needsKey).toBe(true);
   });
 
+  it('validates meetings.rename: trims, allows empty (reset) and up to 120 characters', () => {
+    const validate = validators['meetings.rename'];
+    expect(validate({ meetingId: 'm', title: '  Weekly sync  ', extra: 'dropped' })).toEqual({ meetingId: 'm', title: 'Weekly sync' });
+    expect(validate({ meetingId: 'm', title: '   ' })).toEqual({ meetingId: 'm', title: '' });
+    expect(validate({ meetingId: 'm', title: `  ${'x'.repeat(120)}  ` }).title).toHaveLength(120);
+    expect(validate({ meetingId: 'm', title: '周会 – Q4 计划' }).title).toBe('周会 – Q4 计划');
+    expect(() => validate({ meetingId: 'm', title: 'x'.repeat(121) })).toThrow('Invalid request');
+    expect(() => validate({ meetingId: '', title: 'ok' })).toThrow('Invalid request');
+  });
+
   it('accepts only the known privacy panes', () => {
     expect(validators['system.openPrivacySettings']('microphone')).toBe('microphone');
     expect(validators['system.openPrivacySettings']('system-audio')).toBe('system-audio');
@@ -315,6 +332,12 @@ describe('main command registration', () => {
     ['settings.set', 'keepRawAudio'],
     ['settings.set', { providerKeys: 'sk-123' }],
     ['system.openPrivacySettings', 'camera'],
+    ['meetings.rename', 'Standup'],
+    ['meetings.rename', { title: 'Standup' }],
+    ['meetings.rename', { meetingId: 'm' }],
+    ['meetings.rename', { meetingId: 'm', title: 42 }],
+    ['meetings.rename', { meetingId: 'm', title: 'x'.repeat(121) }],
+    ['meetings.rename', { meetingId: 'm', title: 'two\nlines' }],
   ])('rejects a malformed %s request (%j) before the handler runs', async (name, raw) => {
     const { invoke, calls } = setup();
     await expect(invoke(name, raw)).rejects.toThrow('Invalid request');

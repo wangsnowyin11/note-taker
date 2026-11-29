@@ -200,6 +200,41 @@ try {
     assert(fits(narrow), `minimum window: ${JSON.stringify(narrow)}`);
   });
 
+  await check('meeting title: renamed in the top bar during a live session and after Stop; the title is persisted', async () => {
+    await page(`await ${api}.settings.set({ sttProvider: 'mock' });`);
+    const s = await startLive({ scenario: 'room', title: 'e2e before rename' });
+    const titleIs = (t) => `return document.querySelector('[data-testid=meeting-title]')?.textContent === ${JSON.stringify(t)};`;
+    await until(titleIs('e2e before rename'), 'the title in the top bar');
+    await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening';`, 'the listening indicator');
+    // Through the UI, as a user does it: click the title, type, Enter.
+    const renameInTopBar = async (title) => {
+      await page(`document.querySelector('[data-testid=meeting-title] button').click();`);
+      await until(`return document.activeElement?.classList.contains('title-edit-input');`, 'the title field');
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: process.platform === 'darwin' ? 4 : 2, commands: ['selectAll'] });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65 });
+      await send('Input.insertText', { text: title });
+      await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' });
+      await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+      await until(titleIs(title.trim()), `the title "${title.trim()}"`);
+    };
+    await renameInTopBar('  e2e renamed live 周会 ');
+    const during = await page(`return { session: (await ${api}.session.getState()).status, title: (await ${api}.meetings.get(${JSON.stringify(s.meetingId)})).meeting.title };`);
+    assert(during.session === 'listening' && during.title === 'e2e renamed live 周会', JSON.stringify(during));
+    await stop();
+    await until(`return (await ${api}.session.getState()).status === 'idle';`, 'the session to stop');
+    await renameInTopBar('e2e renamed after stop');
+    const saved = await page(`const m = (await ${api}.meetings.list()).find((x) => x.id === ${JSON.stringify(s.meetingId)}); return { title: m.title, ended: m.endedAt !== null };`);
+    assert(saved.title === 'e2e renamed after stop' && saved.ended, JSON.stringify(saved));
+    // A reload reads the title back from the store.
+    await send('Page.reload');
+    await until(`return !!window.noteTaker && (await ${api}.meetings.get(${JSON.stringify(s.meetingId)}))?.meeting.title === 'e2e renamed after stop';`, 'the stored title after a reload');
+    // An empty title resets to the default; an over-long one is refused.
+    const reset = await page(`return (await ${api}.meetings.rename({ meetingId: ${JSON.stringify(s.meetingId)}, title: '   ' })).title;`);
+    assert(/^Meeting \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(reset), `reset gave "${reset}"`);
+    const tooLong = await page(`try { await ${api}.meetings.rename({ meetingId: ${JSON.stringify(s.meetingId)}, title: 'x'.repeat(121) }); return 'accepted'; } catch (e) { return e.message; }`);
+    assert(/at most 120/.test(tooLong), `121 characters: ${tooLong}`);
+  });
+
   await check('settings survive in settings.json; no provider key material in it', async () => {
     const file = JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8'));
     assert(file.sttProvider === 'mock' && file.keepRawAudio === false, JSON.stringify(file));

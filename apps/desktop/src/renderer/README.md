@@ -15,6 +15,7 @@ src/
     CaptionList.tsx     virtualized list, follow / pause / jump to live
     TurnRow.tsx         one turn: label, time, translate slot, sentences, in-progress line
     SpeakerLabel.tsx    coloured label with inline rename
+    EditableTitle.tsx   meeting title renamed in place (top bar, meetings list, saved transcript)
     SessionBar.tsx      Start (scenario, title) / Stop, assist slot, listening indicator
     ErrorBanner.tsx     explanation and next step for a SessionError
     SettingsView.tsx    languages, default scenario, keep raw audio, write-only API keys

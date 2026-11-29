@@ -165,8 +165,9 @@ export class Store {
     this.run('UPDATE meetings SET ended_at = ? WHERE id = ?', endedAt, id);
   }
 
-  renameMeeting(id: MeetingId, title: string): void {
-    this.run('UPDATE meetings SET title = ? WHERE id = ?', title, id);
+  /** False when the meeting does not exist. */
+  renameMeeting(id: MeetingId, title: string): boolean {
+    return this.run('UPDATE meetings SET title = ? WHERE id = ?', title, id) > 0;
   }
 
   setMeetingAudioDir(id: MeetingId, audioDir: string | null): void {

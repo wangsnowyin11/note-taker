@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Meeting, MeetingId, SessionMode } from '@shared/index';
+import { defaultMeetingTitle, type Meeting, type MeetingId, type SessionMode } from '@shared/index';
 import { useApi } from '../api';
 import { failureMessage } from '../lib/failures';
 import { formatDateTime, formatDuration } from '../lib/format';
+import { TitleEditor } from './EditableTitle';
 import { SCENARIO_LABELS } from './SessionBar';
 
 type Props = {
@@ -49,6 +50,7 @@ export function MeetingsView({ activeMeetingId, activeMode, onOpen }: Props): Re
   const api = useApi();
   const [meetings, setMeetings] = useState<Meeting[] | null>(null);
   const [confirming, setConfirming] = useState<MeetingId | null>(null);
+  const [renaming, setRenaming] = useState<MeetingId | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(() => {
@@ -56,6 +58,27 @@ export function MeetingsView({ activeMeetingId, activeMode, onOpen }: Props): Re
   }, [api]);
   // Reload when a session starts or ends, so the list and durations stay current.
   useEffect(reload, [reload, activeMeetingId]);
+
+  // A rename, from this window or another, arrives as an event.
+  useEffect(
+    () =>
+      api.events.subscribe((event) => {
+        if (event.type !== 'meeting.renamed') return;
+        setMeetings((list) => list?.map((m) => (m.id === event.meetingId ? { ...m, title: event.title } : m)) ?? null);
+      }),
+    [api],
+  );
+
+  const rename = (id: MeetingId, title: string): void => {
+    api.meetings.rename({ meetingId: id, title }).then(
+      () => setError(null),
+      (err: unknown) => setError(failureMessage('Could not rename the meeting.', err)),
+    );
+  };
+  const closeRename = (id: MeetingId): void => {
+    setRenaming(null);
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-rename-for="${CSS.escape(id)}"]`)?.focus());
+  };
 
   const remove = (id: MeetingId): void => {
     api.meetings.delete(id).then(
@@ -117,6 +140,16 @@ export function MeetingsView({ activeMeetingId, activeMode, onOpen }: Props): Re
                       Delete
                     </button>
                   </div>
+                ) : renaming === meeting.id ? (
+                  <div className="meeting-open meeting-renaming">
+                    <TitleEditor
+                      title={meeting.title}
+                      defaultTitle={defaultMeetingTitle(meeting.startedAt)}
+                      onSave={(title) => rename(meeting.id, title)}
+                      onClose={() => closeRename(meeting.id)}
+                    />
+                    <span className="meeting-meta">Enter saves · Escape cancels · empty resets to the default title</span>
+                  </div>
                 ) : (
                   <>
                     <button type="button" className="meeting-open" onClick={() => onOpen(meeting.id)}>
@@ -125,6 +158,15 @@ export function MeetingsView({ activeMeetingId, activeMode, onOpen }: Props): Re
                         {formatDateTime(meeting.startedAt)} · {meetingDuration(meeting, isActive)}
                       </span>
                       <MeetingKind meeting={meeting} mode={isActive ? activeMode : null} />
+                    </button>
+                    <button
+                      type="button"
+                      className="button button-quiet"
+                      aria-label={`Rename ${meeting.title}`}
+                      data-rename-for={meeting.id}
+                      onClick={() => setRenaming(meeting.id)}
+                    >
+                      Rename
                     </button>
                     <button
                       type="button"

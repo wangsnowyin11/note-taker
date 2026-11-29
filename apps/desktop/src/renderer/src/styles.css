@@ -187,6 +187,57 @@ select {
   text-overflow: ellipsis;
 }
 
+/* A meeting title that can be renamed in place (top bar, saved transcript, meetings list). */
+.title-edit-button,
+.title-edit-input {
+  font: inherit;
+  color: inherit;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+}
+
+.title-edit-button {
+  display: inline-block;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.title-edit-button:hover {
+  background: var(--bg-hover);
+}
+
+.title-edit-input {
+  width: 100%;
+  border-color: var(--accent);
+  background: var(--bg);
+  outline: none;
+  text-align: inherit;
+}
+
+.transcript-title .title-edit-button,
+.transcript-title .title-edit-input {
+  margin-left: -9px;
+}
+
+.meeting-renaming {
+  cursor: default;
+}
+
+.meeting-renaming:hover {
+  background: none;
+}
+
+.meeting-renaming .title-edit-input {
+  font-weight: 600;
+  margin-left: -9px;
+}
+
 .main {
   min-height: 0;
   min-width: 0;

@@ -140,6 +140,11 @@ function applyEvent(state: TranscriptState, event: AppEvent): TranscriptState {
       };
     }
 
+    case 'meeting.renamed': {
+      if (!state.meeting || state.meeting.title === event.title) return state;
+      return { ...state, meeting: { ...state.meeting, title: event.title } };
+    }
+
     default:
       // translation.* and keypoints.updated belong to M2 / M3.
       return state;
