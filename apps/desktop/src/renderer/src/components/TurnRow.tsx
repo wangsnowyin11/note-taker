@@ -49,7 +49,8 @@ export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, 
           )}
         </span>
       </header>
-      <p className="turn-text" lang={turn.sourceLang}>
+      {/* dir="auto": a right-to-left turn (Arabic, Hebrew) is laid out from the right, whatever the UI language. */}
+      <p className="turn-text" lang={turn.sourceLang} dir="auto">
         {utterances.map((utterance, i) => (
           <span key={utterance.id} className="sentence" data-utterance-id={utterance.id}>
             {i > 0 && sentenceSeparator(utterances[i - 1]!.text, utterance.text)}

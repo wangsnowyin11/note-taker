@@ -3,6 +3,7 @@ import {
   DEFAULT_PREFERRED_LANG,
   DEFAULT_SETTINGS,
   type MeetingId,
+  type PrivacyPaneId,
   type Scenario,
   type SessionError,
   type SettingsPatch,
@@ -15,9 +16,11 @@ import { ErrorBanner } from './components/ErrorBanner';
 import { KeyPointsPanel } from './components/KeyPointsPanel';
 import { MeetingsView } from './components/MeetingsView';
 import { MeetingTranscript } from './components/MeetingTranscript';
-import { SessionBar } from './components/SessionBar';
+import { PRIVACY_REMINDER, SessionBar } from './components/SessionBar';
 import { SettingsView } from './components/SettingsView';
 import { FEATURES } from './features';
+import { applyZoomAction } from './lib/captionZoom';
+import { failureMessage } from './lib/failures';
 import { appReducer, INITIAL_APP_STATE, isSessionActive } from './state/app';
 import { visibleTurns } from './state/transcript';
 
@@ -78,27 +81,41 @@ export function App(): React.JSX.Element {
       return next;
     });
   }, []);
-  const back = useCallback(() => {
+  /** `whileTyping`: Escape was pressed in a text field or a select. */
+  const back = useCallback((whileTyping = false) => {
     setView((current) => {
+      // Settings has no half-typed text worth protecting from Escape (a key draft is
+      // never kept anyway), so Escape leaves it from anywhere, focused field included.
       if (current.name === 'settings') return previousView.current;
-      if (current.name === 'meeting') return { name: 'meetings' };
+      if (current.name === 'meeting' && !whileTyping) return { name: 'meetings' };
       return current;
     });
   }, []);
 
-  // Cmd+, opens Settings (the macOS convention); Escape goes back from a sub-page.
+  // Cmd+, opens Settings (also the app menu's "Settings…"); Escape goes back from a sub-page.
+  // An Escape that something else already handled (a speaker rename, a confirmation) never gets here.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if ((e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault();
         go({ name: 'settings' });
-      } else if (e.key === 'Escape' && !e.defaultPrevented && !isTypingTarget(e.target)) {
-        back();
+      } else if (e.key === 'Escape' && !e.defaultPrevented) {
+        back(isTypingTarget(e.target));
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [go, back]);
+
+  // Application menu: "Settings…" and View > Zoom (caption text size).
+  useEffect(
+    () =>
+      api.menu.subscribe((action) => {
+        if (action === 'open-settings') go({ name: 'settings' });
+        else applyZoomAction(action);
+      }),
+    [api, go],
+  );
 
   const start = useCallback(
     (options: StartOptions) => {
@@ -111,7 +128,7 @@ export function App(): React.JSX.Element {
         .start({ scenario: options.scenario, ...(options.title ? { title: options.title } : {}) })
         .then(
           (snapshot) => dispatch({ kind: 'event', event: { type: 'session.state', session: snapshot } }),
-          (err: unknown) => setCommandError({ code: 'internal', message: err instanceof Error ? err.message : String(err) }),
+          (err: unknown) => setCommandError({ code: 'internal', message: failureMessage('Could not start the session.', err) }),
         )
         .finally(() => setBusy(false));
     },
@@ -124,7 +141,7 @@ export function App(): React.JSX.Element {
       .stop()
       .then(
         (snapshot) => dispatch({ kind: 'event', event: { type: 'session.state', session: snapshot } }),
-        (err: unknown) => setCommandError({ code: 'internal', message: err instanceof Error ? err.message : String(err) }),
+        (err: unknown) => setCommandError({ code: 'internal', message: failureMessage('Could not stop the session.', err) }),
       )
       .finally(() => setBusy(false));
   }, [api]);
@@ -134,7 +151,7 @@ export function App(): React.JSX.Element {
       if (!liveMeetingId) return;
       // The new name is applied when `speaker.renamed` comes back, the same way for every window.
       api.speakers.rename({ meetingId: liveMeetingId, speakerKey, displayName }).catch((err: unknown) => {
-        setCommandError({ code: 'internal', message: `Could not rename the speaker. ${err instanceof Error ? err.message : String(err)}` });
+        setCommandError({ code: 'internal', message: failureMessage('Could not rename the speaker.', err) });
       });
     },
     [api, liveMeetingId],
@@ -143,6 +160,16 @@ export function App(): React.JSX.Element {
   const changeSettings = useCallback(
     async (patch: SettingsPatch) => {
       setSettings(await api.settings.set(patch));
+    },
+    [api],
+  );
+
+  const openPrivacy = useCallback(
+    (pane: PrivacyPaneId) => {
+      api.system.openPrivacySettings(pane).catch((err: unknown) => {
+        // The steps stay on screen; say that the shortcut to them did not work.
+        setCommandError({ code: 'internal', message: failureMessage('Could not open System Settings.', err) });
+      });
     },
     [api],
   );
@@ -200,6 +227,7 @@ export function App(): React.JSX.Element {
                   error={shownError}
                   onRetry={() => start(lastStart.current ?? defaultStart)}
                   onOpenSettings={() => go({ name: 'settings' })}
+                  onOpenPrivacy={openPrivacy}
                   onDismiss={() => {
                     setDismissed(shownError);
                     setCommandError(null);
@@ -221,11 +249,11 @@ export function App(): React.JSX.Element {
             {FEATURES.keyPointsPanel && <KeyPointsPanel open={panelOpen} onToggle={() => setPanelOpen((open) => !open)} />}
           </div>
         )}
-        {view.name === 'meetings' && <MeetingsView activeMeetingId={session.meetingId} onOpen={openMeeting} />}
+        {view.name === 'meetings' && <MeetingsView activeMeetingId={session.meetingId} activeMode={session.mode} onOpen={openMeeting} />}
         {view.name === 'meeting' && (
           <MeetingTranscript key={view.id} meetingId={view.id} preferredLang={preferredLang} onBack={() => go({ name: 'meetings' })} />
         )}
-        {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={back} />}
+        {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} />}
       </main>
 
       <SessionBar session={session} defaultScenario={defaultScenario} busy={busy} onStart={start} onStop={stop} />
@@ -240,10 +268,7 @@ function EmptyLive({ active }: { active: boolean }): React.JSX.Element {
   return (
     <>
       <p className="empty-lead">Press Start to caption a meeting.</p>
-      <p className="muted">
-        Audio is sent to a cloud speech service to be transcribed; the transcript stays on this Mac. Depending on your
-        company's policy and local law, you may need to tell the other participants.
-      </p>
+      <p className="muted">{PRIVACY_REMINDER}</p>
     </>
   );
 }

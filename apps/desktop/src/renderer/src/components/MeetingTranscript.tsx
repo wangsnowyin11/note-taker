@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useReducer, useState } from 'react';
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { LangCode, MeetingId, SpeakerKey } from '@shared/index';
 import { useApi } from '../api';
+import { failureMessage } from '../lib/failures';
 import { formatDateTime } from '../lib/format';
 import { emptyTranscript, transcriptReducer, visibleTurns } from '../state/transcript';
 import { CaptionList } from './CaptionList';
-import { meetingDuration } from './MeetingsView';
+import { MeetingKind, meetingDuration } from './MeetingsView';
 
 type Props = {
   meetingId: MeetingId;
@@ -43,13 +44,20 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): 
 
   const turns = useMemo(() => visibleTurns(state.turns), [state.turns]);
   const rename = (speakerKey: SpeakerKey, displayName: string | null): void => {
-    api.speakers.rename({ meetingId, speakerKey, displayName }).catch((err: unknown) => setError(String(err)));
+    api.speakers
+      .rename({ meetingId, speakerKey, displayName })
+      .catch((err: unknown) => setError(failureMessage('Could not rename the speaker.', err)));
   };
   const remove = (): void => {
     api.meetings.delete(meetingId).then(onBack, (err: unknown) => {
       setConfirming(false);
-      setError(err instanceof Error ? err.message : String(err));
+      setError(failureMessage('Could not delete the meeting.', err));
     });
+  };
+  const deleteRef = useRef<HTMLButtonElement>(null);
+  const cancel = (): void => {
+    setConfirming(false);
+    requestAnimationFrame(() => deleteRef.current?.focus());
   };
 
   const meeting = state.meeting;
@@ -63,23 +71,35 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): 
           <h1 id="transcript-title">{meeting?.title ?? (status === 'missing' ? 'Meeting not found' : 'Loading…')}</h1>
           {meeting && (
             <p className="muted">
-              {formatDateTime(meeting.startedAt)} · {meetingDuration(meeting, false)} · Saved transcript
+              {formatDateTime(meeting.startedAt)} · {meetingDuration(meeting, false)} · Saved transcript{' '}
+              <MeetingKind meeting={meeting} />
             </p>
           )}
         </div>
         {meeting &&
           (confirming ? (
-            <div className="inline-confirm" role="alertdialog" aria-label="Delete this meeting?">
+            <div
+              className="inline-confirm"
+              role="alertdialog"
+              aria-label="Delete this meeting?"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  cancel();
+                }
+              }}
+            >
               <span>Delete this meeting for good?</span>
-              <button type="button" className="button button-danger" autoFocus onClick={remove}>
-                Delete
-              </button>
-              <button type="button" className="button" onClick={() => setConfirming(false)}>
+              <button type="button" className="button" autoFocus onClick={cancel}>
                 Cancel
+              </button>
+              <button type="button" className="button button-danger" onClick={remove}>
+                Delete
               </button>
             </div>
           ) : (
-            <button type="button" className="button button-quiet" onClick={() => setConfirming(true)}>
+            <button ref={deleteRef} type="button" className="button button-quiet" onClick={() => setConfirming(true)}>
               Delete
             </button>
           ))}
