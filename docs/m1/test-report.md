@@ -156,3 +156,15 @@ M1: "Start a session in any online or in-person meeting and read live captions w
 | Packaged `.app`, signing, the helper inside a bundle | Out of M1 scope and unsigned. |
 | VoiceOver; Windows | Not run. |
 | Transcript search | The FTS index exists and stays consistent on delete, but no command or UI uses it yet. |
+
+## 6. Triage (master session, 2026-11-29)
+
+| Defect | Decision | Owner |
+|---|---|---|
+| D-01, D-04, D-09, D-10, D-11, D-12 (renderer part), D-13, D-14, D-15, D-16, participant reminder, in-app link to privacy panes | Fix now | caption UI session |
+| D-02 | Fix now: closing the window during a session asks first; confirming stops the session, cancelling keeps the window | pipeline session |
+| D-03 | Fix now: new text only ever appears at the bottom; a speaker who continues after someone else's sentence continues in a new turn | pipeline session |
+| D-05, D-07, D-08, D-12 (helper detail), D-17 | Fix now | pipeline session |
+| D-06 ("Me" in In room / Hybrid) | Deferred to M4: needs a "this is me" action on a speaker label | backlog |
+| No sign of a silent input | Deferred to M4 (input level hint during onboarding and in session) | backlog |
+| Real Deepgram path | Blocked on an API key from the user | user |
