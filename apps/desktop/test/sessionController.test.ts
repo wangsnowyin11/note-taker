@@ -143,8 +143,41 @@ describe('session lifecycle', () => {
     };
     const state = await c.run(failing, { ...RUN, mode: 'live' });
     expect(state).toMatchObject({ status: 'error', error: { code: 'mic-permission', message: 'Microphone access was denied.' } });
-    expect(store.getMeeting(state.meetingId!)!.endedAt).not.toBeNull();
+    // Nothing is saved for a session that never started.
+    expect(state.meetingId).toBeNull();
+    expect(store.listMeetings()).toEqual([]);
     expect((await c.run(manualSource().source, RUN)).status).toBe('listening');
+  });
+
+  it('a failed start with "keep raw audio" on leaves no meeting and no audio directory', async () => {
+    settings = { ...settings, keepRawAudio: true };
+    const c = controller();
+    let dir = '';
+    const failing: TranscriptSource = {
+      start: async (ctx) => {
+        dir = ctx.rawAudioDir!;
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'ch0.wav'), 'x');
+        throw new PipelineError('stt-auth', 'No API key.');
+      },
+      stop: async () => {},
+    };
+    const state = await c.run(failing, { ...RUN, mode: 'live' });
+    expect(state).toMatchObject({ status: 'error', meetingId: null, keepingRawAudio: false });
+    expect(store.listMeetings()).toEqual([]);
+    expect(existsSync(dir)).toBe(false);
+  });
+
+  it('records a heartbeat while listening, so a crash still leaves an end time', async () => {
+    vi.useFakeTimers();
+    const c = controller();
+    const { meetingId } = await c.run(manualSource().source, RUN);
+    vi.advanceTimersByTime(12_000);
+    // The process "dies" here: nothing ends the meeting.
+    expect(store.getMeeting(meetingId!)!.endedAt).toBeNull();
+    expect(store.closeDanglingMeetings()).toBe(1);
+    const meeting = store.getMeeting(meetingId!)!;
+    expect(meeting.endedAt! - meeting.startedAt).toBeGreaterThanOrEqual(2_000);
   });
 
   it('a source failing mid-session ends it with that error and stops the source', async () => {

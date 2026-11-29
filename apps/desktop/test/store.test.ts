@@ -79,6 +79,24 @@ describe('meetings', () => {
     expect(store.closeDanglingMeetings()).toBe(0);
   });
 
+  it('closes a crashed meeting that has no sentence at its last heartbeat', () => {
+    meeting('quiet', 10_000);
+    store.touchMeeting('quiet', 18_000);
+    meeting('never-beat', 50_000);
+    meeting('talked', 100_000);
+    turn('talked', 't1', 0);
+    utter('t1', 'u1', 4_000, 'last words'); // ends at 5000 ms
+    store.touchMeeting('talked', 109_000);
+    expect(store.closeDanglingMeetings()).toBe(3);
+    expect(store.getMeeting('quiet')?.endedAt).toBe(18_000);
+    expect(store.getMeeting('never-beat')?.endedAt).toBe(50_000);
+    expect(store.getMeeting('talked')?.endedAt).toBe(109_000);
+    // A heartbeat never reopens or moves a meeting that has ended.
+    store.touchMeeting('quiet', 99_000);
+    expect(store.closeDanglingMeetings()).toBe(0);
+    expect(store.getMeeting('quiet')?.endedAt).toBe(18_000);
+  });
+
   it('returns the full detail with turns and utterances in order', () => {
     meeting('m1');
     turn('m1', 't2', 5_000, 'en', ME.speakerKey);

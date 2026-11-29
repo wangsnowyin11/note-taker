@@ -5,6 +5,7 @@
 import { join } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain } from 'electron';
 import { replayFromCommandLine } from './cli';
+import { guardClose } from './closeGuard';
 import { installMenu } from './devMenu';
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
@@ -15,7 +16,7 @@ import { startReplay } from './replay';
 import { SessionController } from './session/sessionController';
 import { SettingsStore } from './settings/settingsStore';
 import { Store } from './store';
-import { broadcast, createMainWindow, getWindows, isTrustedSender } from './windows';
+import { broadcast, confirmStopAndClose, createMainWindow, getWindows, isTrustedSender } from './windows';
 
 const log = createLogger('main');
 
@@ -57,7 +58,22 @@ async function main(): Promise<void> {
   registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings }), isTrustedSender);
   installMenu(controller);
 
-  const win = createMainWindow();
+  let quitting = false;
+  /** Opens the main window; closing the last window during a session asks first (see closeGuard). */
+  const openMainWindow = (): BrowserWindow => {
+    const opened = createMainWindow();
+    guardClose(opened, {
+      sessionStatus: () => controller.getState().status,
+      isQuitting: () => quitting,
+      isLastWindow: (w) => getWindows().every((other) => other === w),
+      confirm: confirmStopAndClose,
+      stop: () => controller.stop(),
+      onError: (err) => log.error('closing the window during a session failed', err),
+    });
+    return opened;
+  };
+
+  const win = openMainWindow();
   log.info(`ready (schema v${store.schemaVersion()}, data in ${platform.paths.userData()})`);
 
   const replay = replayFromCommandLine();
@@ -76,14 +92,13 @@ async function main(): Promise<void> {
     }
   });
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+    if (BrowserWindow.getAllWindows().length === 0) openMainWindow();
   });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
 
   // End the session cleanly (meeting gets its end time) before the process exits.
-  let quitting = false;
   app.on('before-quit', (event) => {
     if (quitting) return;
     quitting = true;

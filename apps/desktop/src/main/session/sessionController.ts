@@ -39,7 +39,17 @@ export type SessionControllerDeps = {
   now?: () => number;
 };
 
-type ActiveSession = { source: TranscriptSource; persist: boolean; meetingId: MeetingId };
+type ActiveSession = {
+  source: TranscriptSource;
+  persist: boolean;
+  meetingId: MeetingId;
+  /** The source finished starting: there is a meeting worth keeping. */
+  started: boolean;
+  heartbeat: ReturnType<typeof setInterval> | null;
+};
+
+/** How often a running session notes in the store that it is alive. */
+const HEARTBEAT_MS = 5_000;
 
 export type RunOptions = {
   mode: SessionMode;
@@ -126,7 +136,7 @@ export class SessionController {
       });
     }
 
-    const session = { source, persist, meetingId };
+    const session: ActiveSession = { source, persist, meetingId, started: false, heartbeat: null };
     this.active = session;
     this.setState({
       status: 'starting',
@@ -175,6 +185,20 @@ export class SessionController {
     }
     // The source may already have ended or failed while starting.
     if (isCurrent() && this.snapshot.status === 'starting') {
+      session.started = true;
+      if (persist) {
+        // If the process dies, the meeting is closed at its last heartbeat on the next launch.
+        const beat = (): void => {
+          try {
+            this.deps.store.touchMeeting(meetingId, this.now());
+          } catch (err) {
+            log.warn('could not record the session heartbeat', err);
+          }
+        };
+        beat();
+        session.heartbeat = setInterval(beat, HEARTBEAT_MS);
+        session.heartbeat.unref?.();
+      }
       this.setState({ ...this.snapshot, status: 'listening' });
     }
     return this.snapshot;
@@ -236,6 +260,8 @@ export class SessionController {
     // may only deliver what its source flushes while stopping.
     this.active = null;
     this.draining = session;
+    if (session.heartbeat) clearInterval(session.heartbeat);
+    session.heartbeat = null;
     const base = this.snapshot;
     this.setState({ ...base, status: 'stopping' });
 
@@ -247,10 +273,27 @@ export class SessionController {
       }
       this.draining = null; // late sink calls of this session are ignored from now on
       this.finishing = null;
-      if (session.persist) this.deps.store.endMeeting(session.meetingId, this.now());
+      // A session that never started has nothing to keep: no meeting row, no audio directory.
+      const neverStarted = error !== null && !session.started;
+      if (session.persist && neverStarted) {
+        try {
+          this.deps.store.deleteMeeting(session.meetingId);
+          await rm(this.deps.meetingAudioDir(session.meetingId), { recursive: true, force: true });
+        } catch (err) {
+          log.warn('could not remove the meeting of a session that failed to start', err);
+        }
+      } else if (session.persist) {
+        this.deps.store.endMeeting(session.meetingId, this.now());
+      }
       if (error) {
         log.error(`session ended with error ${error.code}: ${error.message}`);
-        this.setState({ ...base, status: 'error', keepingRawAudio: false, error });
+        this.setState({
+          ...base,
+          status: 'error',
+          meetingId: neverStarted ? null : base.meetingId,
+          keepingRawAudio: false,
+          error,
+        });
       } else {
         this.setState(IDLE_SESSION);
       }

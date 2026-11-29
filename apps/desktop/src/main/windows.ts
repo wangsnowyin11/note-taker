@@ -1,5 +1,5 @@
 import { join } from 'node:path';
-import { BrowserWindow, shell, type IpcMainInvokeEvent } from 'electron';
+import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent } from 'electron';
 import { IPC_EVENT_CHANNEL } from '@shared/commands';
 import type { AppEvent } from '@shared/events';
 
@@ -44,6 +44,21 @@ export function createMainWindow(): BrowserWindow {
   if (devUrl) void win.loadURL(devUrl);
   else void win.loadFile(join(__dirname, '../renderer/index.html'));
   return win;
+}
+
+/** The question asked before the last window closes during a session. True = stop and close. */
+export async function confirmStopAndClose(win: BrowserWindow): Promise<boolean> {
+  if (win.isMinimized()) win.restore();
+  win.show();
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'question',
+    message: 'Stop listening and close?',
+    detail: 'A session is running. Closing the window stops it and saves the meeting.',
+    buttons: ['Stop and Close', 'Cancel'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return response === 0;
 }
 
 export function getWindows(): BrowserWindow[] {

@@ -36,16 +36,18 @@ export function helperArgs(scenario: Scenario): string[] {
   return ['stream', '--mode', scenario];
 }
 
-export function errorForExit(code: number | null, signal: NodeJS.Signals | null, stderrTail: string): PipelineError {
-  const detail = stderrTail ? ` Helper output: ${stderrTail}` : '';
+/**
+ * The error a user sees when the helper exits on its own. One short sentence:
+ * what the helper printed and how it exited are in the app log, not here.
+ */
+export function errorForExit(code: number | null, _signal?: NodeJS.Signals | null): PipelineError {
   if (code === EXIT_MIC_PERMISSION) {
-    return new PipelineError('mic-permission', `Microphone permission is missing.${detail}`);
+    return new PipelineError('mic-permission', 'Microphone permission is missing.');
   }
   if (code === EXIT_SYSTEM_AUDIO_PERMISSION) {
-    return new PipelineError('system-audio-permission', `System audio recording permission is missing.${detail}`);
+    return new PipelineError('system-audio-permission', 'System audio recording permission is missing.');
   }
-  const how = code !== null ? `exit code ${code}` : `signal ${signal ?? 'unknown'}`;
-  return new PipelineError('audio-failed', `The audio helper stopped unexpectedly (${how}).${detail}`);
+  return new PipelineError('audio-failed', 'Audio capture stopped unexpectedly.');
 }
 
 export class HelperAudioSource implements AudioSource {
@@ -91,7 +93,8 @@ export class HelperAudioSource implements AudioSource {
       try {
         child = (this.options.spawn ?? defaultSpawn)(binary, helperArgs(opts.scenario));
       } catch (err) {
-        reject(new PipelineError('audio-failed', `Could not start the audio helper: ${messageOf(err)}`));
+        log.error(`could not start the audio helper: ${messageOf(err)}`);
+        reject(new PipelineError('audio-failed', 'Audio capture could not be started.'));
         return;
       }
       this.child = child;
@@ -120,7 +123,8 @@ export class HelperAudioSource implements AudioSource {
         try {
           items = decoder.push(chunk);
         } catch (err) {
-          fail(new PipelineError('audio-failed', `The audio helper sent a corrupt stream: ${messageOf(err)}`));
+          log.error(`audio helper sent a corrupt stream: ${messageOf(err)}`);
+          fail(new PipelineError('audio-failed', 'Audio capture stopped because of an internal error.'));
           return;
         }
         for (const item of items) {
@@ -160,8 +164,13 @@ export class HelperAudioSource implements AudioSource {
           if (!this.stopping && !this.failed) {
             this.failed = true;
             const err = spawnError
-              ? new PipelineError('audio-failed', `Could not start the audio helper: ${spawnError.message}`)
-              : errorForExit(code, signal, this.stderrTail.join(' | '));
+              ? new PipelineError('audio-failed', 'Audio capture could not be started.')
+              : errorForExit(code, signal);
+            if (spawnError) {
+              log.error(`could not start the audio helper: ${spawnError.message}`);
+            } else {
+              log.error(`audio helper stopped on its own (code ${code ?? '-'}, signal ${signal ?? '-'}); its last output: ${this.stderrTail.join(' | ') || '(none)'}`);
+            }
             if (this.started) this.emitError(err);
             else settle(err);
           }

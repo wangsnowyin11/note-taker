@@ -7,6 +7,8 @@
  *  - `speakers.is_self` / `speakers.ordinal`: default labels without assuming a UI language.
  *  - `meetings.audio_dir`: where kept raw audio lives (`keepRawAudio`).
  *  - `keypoints.lang`: the state is stored per rendering language.
+ *  - `meetings.last_alive_at`: heartbeat of a running session, so a meeting cut
+ *    short by a crash still gets a sensible end time.
  *
  * Full-text search uses FTS5 with the `trigram` tokenizer so that substring
  * search works for languages without word spacing (Chinese, Japanese) as well
@@ -122,5 +124,8 @@ export const MIGRATIONS: readonly string[] = [
   CREATE TRIGGER utterances_text_immutable BEFORE UPDATE OF text ON utterances BEGIN
     SELECT RAISE(ABORT, 'utterance text is immutable');
   END;
+  `,
+  /* 2 */ `
+  ALTER TABLE meetings ADD COLUMN last_alive_at INTEGER;
   `,
 ];

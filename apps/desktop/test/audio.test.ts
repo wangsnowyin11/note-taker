@@ -201,7 +201,8 @@ describe('HelperAudioSource', () => {
     const err = await source.start({ scenario: 'online' }).catch((e: unknown) => e);
     expect(err).toBeInstanceOf(PipelineError);
     expect((err as PipelineError).code).toBe(code);
-    expect((err as PipelineError).message).toContain('permission missing');
+    // One short sentence; what the helper printed stays in the app log.
+    expect((err as PipelineError).message).toMatch(/^[^.|]+ permission is missing\.$/);
     await source.stop();
   });
 
@@ -213,8 +214,8 @@ describe('HelperAudioSource', () => {
     await until(() => errors.length > 0);
     expect(errors).toHaveLength(1);
     expect(errors[0]!.code).toBe('audio-failed');
-    expect(errors[0]!.message).toContain('exit code 13');
-    expect(errors[0]!.message).toContain('tap could not be started');
+    // A short sentence for the user: no exit code, no helper log.
+    expect(errors[0]!.message).toBe('Audio capture stopped unexpectedly.');
     await source.stop();
   });
 
@@ -226,7 +227,7 @@ describe('HelperAudioSource', () => {
     await until(() => errors.length > 0);
     await source.stop();
     expect(errors.map((e) => e.code)).toEqual(['audio-failed']);
-    expect(errors[0]!.message).toContain('corrupt');
+    expect(errors[0]!.message).toBe('Audio capture stopped because of an internal error.');
   });
 
   it('can be stopped before capture started, even if the helper ignores SIGTERM', async () => {
