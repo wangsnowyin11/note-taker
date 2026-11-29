@@ -1,0 +1,45 @@
+{"replay":1,"title":"Pipeline run: mock provider, online","scenario":"online","sourceLang":"en"}
+{"atMs":2880,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t1","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":1000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":2880,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"Good morning everyone,","startMs":1000,"endMs":2520}}
+{"atMs":3820,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"Good morning everyone, let us review","startMs":1000,"endMs":3470}}
+{"atMs":5100,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"Good morning everyone, let us review the Kubernetes","startMs":1000,"endMs":4500}}
+{"atMs":6220,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"Good morning everyone, let us review the Kubernetes migration before we","startMs":1000,"endMs":5870}}
+{"atMs":7240,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"Good morning everyone, let us review the Kubernetes migration before we talk about the","startMs":1000,"endMs":6890}}
+{"atMs":8380,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t1","utterance":{"id":"u1","turnId":"t1","startMs":1000,"endMs":7780,"text":"Good morning everyone, let us review the Kubernetes migration before we talk about the launch date."}}}
+{"atMs":10260,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"The staging cluster","startMs":8600,"endMs":9910}}
+{"atMs":11420,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"The staging cluster moved last week.","startMs":8600,"endMs":11070}}
+{"atMs":12940,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t1","text":"The staging cluster moved last week. Production is planned","startMs":8600,"endMs":12580}}
+{"atMs":14140,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t1","utterance":{"id":"u2","turnId":"t1","startMs":8600,"endMs":11070,"text":"The staging cluster moved last week."}}}
+{"atMs":14140,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t1","utterance":{"id":"u3","turnId":"t1","startMs":11130,"endMs":13540,"text":"Production is planned for Thursday."}}}
+{"atMs":15660,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t2","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":14200,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":15660,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"Sorry, could you","startMs":14200,"endMs":15300}}
+{"atMs":16960,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t2","text":"Sorry, could you say which Thursday","startMs":14200,"endMs":16600}}
+{"atMs":17880,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t2","utterance":{"id":"u4","turnId":"t2","startMs":14200,"endMs":17280,"text":"Sorry, could you say which Thursday you mean?"}}}
+{"atMs":19600,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t3","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":18000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":19600,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"This Thursday, the","startMs":18000,"endMs":19240}}
+{"atMs":20760,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"This Thursday, the twelfth. We need","startMs":18000,"endMs":20400}}
+{"atMs":21900,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t3","text":"This Thursday, the twelfth. We need a rollback plan","startMs":18000,"endMs":21540}}
+{"atMs":22620,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t3","utterance":{"id":"u5","turnId":"t3","startMs":18000,"endMs":19860,"text":"This Thursday, the twelfth."}}}
+{"atMs":22620,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t3","utterance":{"id":"u6","turnId":"t3","startMs":19920,"endMs":22020,"text":"We need a rollback plan first."}}}
+{"atMs":24360,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t4","meetingId":"replay","speakerKey":"ch1:0","sourceLang":"en","startMs":23200,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:0","displayName":null,"isSelf":false,"ordinal":1}}}
+{"atMs":24360,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"I can write","startMs":23200,"endMs":24000}}
+{"atMs":25660,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t4","text":"I can write that today. Great,","startMs":23200,"endMs":25300}}
+{"atMs":26160,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t5","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":25200,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":26160,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t5","utterance":{"id":"u7","turnId":"t5","startMs":25200,"endMs":25550,"text":"Okay."}}}
+{"atMs":26660,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t4","utterance":{"id":"u8","turnId":"t4","startMs":23200,"endMs":24820,"text":"I can write that today."}}}
+{"atMs":26660,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t6","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":24880,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":26660,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t6","utterance":{"id":"u9","turnId":"t6","startMs":24880,"endMs":26050,"text":"Great, thank you."}}}
+{"atMs":31820,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t7","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"en","startMs":30500,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":31820,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"One more thing","startMs":30500,"endMs":31460}}
+{"atMs":32980,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t7","text":"One more thing about the budget","startMs":30500,"endMs":32620}}
+{"atMs":33780,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t7","utterance":{"id":"u10","turnId":"t7","startMs":30500,"endMs":33170,"text":"One more thing about the budget review."}}}
+{"atMs":35620,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t8","meetingId":"replay","speakerKey":"ch1:1","sourceLang":"zh","startMs":34600,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch1:1","displayName":null,"isSelf":false,"ordinal":2}}}
+{"atMs":35620,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"我们下","startMs":34600,"endMs":35260}}
+{"atMs":36280,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"我们下周再讨","startMs":34600,"endMs":35920}}
+{"atMs":36940,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t8","text":"我们下周再讨论预算","startMs":34600,"endMs":36580}}
+{"atMs":37400,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t8","utterance":{"id":"u11","turnId":"t8","startMs":34600,"endMs":36800,"text":"我们下周再讨论预算。"}}}
+{"atMs":40360,"event":{"type":"turn.started","meetingId":"replay","turn":{"id":"t9","meetingId":"replay","speakerKey":"ch0:_","sourceLang":"en","startMs":39000,"endMs":null,"displayLang":"source"},"speaker":{"speakerKey":"ch0:_","displayName":null,"isSelf":true,"ordinal":0}}}
+{"atMs":40360,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"Sounds good, I","startMs":39000,"endMs":40010}}
+{"atMs":41320,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"Sounds good, I will send the","startMs":39000,"endMs":40960}}
+{"atMs":42400,"event":{"type":"utterance.partial","meetingId":"replay","turnId":"t9","text":"Sounds good, I will send the notes after the","startMs":39000,"endMs":42050}}
+{"atMs":43280,"event":{"type":"utterance.final","meetingId":"replay","turnId":"t9","utterance":{"id":"u12","turnId":"t9","startMs":39000,"endMs":42670,"text":"Sounds good, I will send the notes after the meeting."}}}

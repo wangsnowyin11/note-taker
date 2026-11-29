@@ -20,6 +20,8 @@ export type SttWord = {
   /** Milliseconds from the start of the stream. */
   end: number;
   speaker?: string;
+  /** Language of this word, when the provider reports it per word (mixed-language speech). Added in M1-D. */
+  language?: LangCode;
 };
 
 export type SttSegment = {

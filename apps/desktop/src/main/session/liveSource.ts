@@ -1,4 +1,5 @@
 import type { SttSegment } from '@shared/stt';
+import { RawAudioWriter } from '../audio/rawAudioWriter';
 import { toSessionError, type PipelineFactory, type SessionContext, type TranscriptSink, type TranscriptSource } from './seams';
 
 /**
@@ -9,8 +10,9 @@ import { toSessionError, type PipelineFactory, type SessionContext, type Transcr
  * This is only plumbing. The components themselves come from the
  * `PipelineFactory` that workstream D supplies.
  *
- * TODO(D): when `ctx.rawAudioDir` is set, also write the frames to
- * `ch0.wav` / `ch1.wav` there (TECH_DESIGN 3.7, "Raw audio").
+ * When `ctx.rawAudioDir` is set (the user turned `keepRawAudio` on), the
+ * frames are also written to `ch0.wav` / `ch1.wav` there (TECH_DESIGN 3.7,
+ * "Raw audio"). When it is null no audio touches the disk.
  */
 export class LiveSource implements TranscriptSource {
   private stopFns: (() => Promise<void> | void)[] = [];
@@ -24,7 +26,8 @@ export class LiveSource implements TranscriptSource {
     const audio = this.factory.createAudioSource(ctx);
     // Stop order: no new audio first, then let the provider flush its last
     // finals into the assembler, then close the in-progress lines.
-    this.stopFns = [() => audio.stop(), () => stt.stop(), () => assembler.flush()];
+    const rawAudio = ctx.rawAudioDir ? new RawAudioWriter(ctx.rawAudioDir) : null;
+    this.stopFns = [() => audio.stop(), () => rawAudio?.close(), () => stt.stop(), () => assembler.flush()];
 
     // Callbacks that must go quiet once stop() was called.
     const guard =
@@ -41,6 +44,7 @@ export class LiveSource implements TranscriptSource {
     stt.onStatus?.(guard((status) => sink.status(status === 'connected' ? 'listening' : 'reconnecting')));
     stt.onError?.(guard((err) => sink.fail(toSessionError(err, 'stt-failed'))));
     audio.onFrame(guard((frame) => stt.pushAudio(frame.channel, frame.pcm)));
+    if (rawAudio) audio.onFrame(guard((frame) => rawAudio.write(frame)));
     audio.onError(guard((err) => sink.fail(toSessionError(err, 'audio-failed'))));
 
     await stt.start({
