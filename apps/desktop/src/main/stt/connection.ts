@@ -7,7 +7,7 @@
  * To add a provider: write one file in `providers/` exporting an
  * `SttConnector` factory, and add one entry to `registry.ts`.
  */
-import type { LangCode, SttSegment, SttStartOptions } from '@shared/stt';
+import type { LangCode, SttSegment, SttStartOptions, SttWord } from '@shared/stt';
 
 export type ConnectionHandlers = {
   /**
@@ -21,7 +21,11 @@ export type ConnectionHandlers = {
    * replay. Without it, the end of each final segment is used.
    */
   onProgress(channel: number, upToMs: number): void;
-  /** The connection ended without `close()` or `abort()` having been called. */
+  /**
+   * The connection ended without `close()` or `abort()` having been called.
+   * Pass an `SttAuthError` or `SttFatalError` when the provider said why and a
+   * reconnect cannot help; any other error is followed by a reconnect.
+   */
   onClose(reason: Error): void;
 };
 
@@ -71,4 +75,44 @@ export type ProviderConfig = {
 /** Language to stamp on segments when the provider does not report one. */
 export function fallbackLanguage(requested: LangCode | 'auto'): LangCode {
   return requested === 'auto' ? 'und' : requested;
+}
+
+/** Builds a segment from words. Unless given, the speaker is whoever said most of the words. */
+export function segmentFromWords(args: {
+  channel: number;
+  words: SttWord[];
+  isFinal: boolean;
+  language: LangCode;
+  text?: string;
+  speaker?: string | null;
+}): SttSegment {
+  const { words } = args;
+  let speaker = args.speaker ?? null;
+  if (args.speaker === undefined) {
+    const counts = new Map<string, number>();
+    for (const w of words) if (w.speaker !== undefined) counts.set(w.speaker, (counts.get(w.speaker) ?? 0) + 1);
+    let best = 0;
+    for (const [id, n] of counts) {
+      if (n > best) {
+        best = n;
+        speaker = id;
+      }
+    }
+  }
+  return {
+    channel: args.channel,
+    speaker,
+    language: args.language,
+    text: (args.text ?? words.map((w) => w.text).join(' ')).trim(),
+    words,
+    isFinal: args.isFinal,
+    startMs: words[0]?.start ?? 0,
+    endMs: words[words.length - 1]?.end ?? 0,
+  };
+}
+
+/** Most severe first: a refused key, then a failure a retry cannot fix, then anything else. */
+export function worstError(errors: readonly unknown[]): Error {
+  const all = errors.map((e) => (e instanceof Error ? e : new Error(String(e))));
+  return all.find((e) => e instanceof SttAuthError) ?? all.find((e) => e instanceof SttFatalError) ?? all[0] ?? new Error('unknown error');
 }
