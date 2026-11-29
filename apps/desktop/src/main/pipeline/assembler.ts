@@ -9,6 +9,16 @@
  *    different language, or a pause of `pauseMs` starts a new turn.
  *  - Each turn has at most one in-progress line; one turn per channel can be
  *    in progress at the same time.
+ *  - Text is only ever added at the bottom. Turns are displayed in the order
+ *    they start. Once a sentence is finalized, no turn that started before
+ *    that sentence's turn receives anything more: not a sentence, not an
+ *    in-progress line. A speaker who keeps talking across someone else's
+ *    finalized sentence continues in a new turn below it. Their open
+ *    in-progress line is moved there just before the other sentence is
+ *    emitted, so that sentence first appears where it will stay (see
+ *    `sealEarlierTurns`).
+ *  - Turn start times never decrease in emission order, so sorting stored
+ *    turns by start time gives the order they were shown in.
  *
  * How finals become sentences. Providers finalize text in chunks that do not
  * respect sentences: one final may hold two sentences, or stop in the middle
@@ -73,6 +83,13 @@ type TurnState = {
   lastEndMs: number;
   /** The in-progress line consumers currently show for this turn ('' = none). */
   shown: string;
+  /** Position in display order: turns are shown in the order they start. */
+  seq: number;
+  /**
+   * A sentence was finalized in a later turn, so nothing may be added here
+   * any more. The turn is kept only to know who was speaking on the channel.
+   */
+  sealed: boolean;
 };
 
 type Carry = { text: string; words: SttWord[]; startMs: number; endMs: number; sinceMs: number };
@@ -96,6 +113,9 @@ export class LiveTranscriptAssembler implements TranscriptAssembler {
   private readonly speakers = new Map<SpeakerKey, Speaker>();
   private otherSpeakers = 0;
   private nowMs = 0;
+  private turnCount = 0;
+  /** Start time of the newest turn; later turns never start before it. */
+  private lastTurnStartMs = 0;
 
   private readonly meetingId: MeetingId;
   private readonly scenario: Scenario;
@@ -141,6 +161,8 @@ export class LiveTranscriptAssembler implements TranscriptAssembler {
 
   push(segment: SttSegment): void {
     if (segment.endMs > this.nowMs) this.nowMs = segment.endMs;
+    // Microphone text whose wait is over comes first: it was said first.
+    this.releaseHeld();
     if (this.dedupe && segment.channel === CHANNEL_MIC) {
       this.pushMicWithDedupe(segment);
     } else {
@@ -164,10 +186,10 @@ export class LiveTranscriptAssembler implements TranscriptAssembler {
     for (const { segment } of waiting) {
       if (!this.isEcho(segment)) this.processFinal(segment);
     }
-    for (const ch of this.channels.values()) {
-      ch.partial = null;
-      this.closeTurn(ch);
-    }
+    // Display order, so that closing one turn does not have to move another below it.
+    const open = [...this.channels.values()].sort((a, b) => (a.turn?.seq ?? 0) - (b.turn?.seq ?? 0));
+    for (const ch of open) ch.partial = null;
+    for (const ch of open) this.closeTurn(ch);
   }
 
   /* ----------------------------------------------------------- segments */
@@ -315,15 +337,32 @@ export class LiveTranscriptAssembler implements TranscriptAssembler {
     else speakerKey = makeSpeakerKey(channel, speakerId);
 
     const lang = sameLang(language, UNKNOWN_LANG) && current ? current.lang : language;
-    if (current && !paused && current.speakerKey === speakerKey && sameLang(current.lang, lang)) return current;
+    if (current && !current.sealed && !paused && current.speakerKey === speakerKey && sameLang(current.lang, lang)) {
+      return current;
+    }
 
     this.closeTurn(ch);
+    return this.startTurn(ch, speakerKey, lang, startMs, self);
+  }
+
+  /** Starts a new turn on the channel, at the bottom of the transcript. */
+  private startTurn(ch: ChannelState, speakerKey: SpeakerKey, lang: LangCode, speechStartMs: number, self: boolean): TurnState {
     let speaker = this.speakers.get(speakerKey);
     if (!speaker) {
       speaker = { speakerKey, displayName: null, isSelf: self, ordinal: self ? 0 : ++this.otherSpeakers };
       this.speakers.set(speakerKey, speaker);
     }
-    const turn: TurnState = { id: this.newId(), speakerKey, lang, lastEndMs: startMs, shown: '' };
+    const startMs = Math.max(speechStartMs, this.lastTurnStartMs);
+    this.lastTurnStartMs = startMs;
+    const turn: TurnState = {
+      id: this.newId(),
+      speakerKey,
+      lang,
+      lastEndMs: speechStartMs,
+      shown: '',
+      seq: ++this.turnCount,
+      sealed: false,
+    };
     ch.turn = turn;
     this.emit({
       type: 'turn.started',
@@ -351,6 +390,31 @@ export class LiveTranscriptAssembler implements TranscriptAssembler {
     ch.turn = null;
   }
 
+  /**
+   * Called just before a sentence is finalized in `turn`. Every turn that
+   * started earlier is above it on screen; anything added there afterwards
+   * would push the new sentence down. So those turns are sealed, and one that
+   * is still being spoken continues in a new turn at the bottom: its
+   * in-progress line (held text included) is taken out of the old turn and
+   * shown in the new one. Nothing finalized moves: the old turn only loses
+   * its in-progress line, and the sentence about to be emitted is not on
+   * screen yet.
+   */
+  private sealEarlierTurns(turn: TurnState): void {
+    for (const ch of this.channels.values()) {
+      const earlier = ch.turn;
+      if (!earlier || earlier === turn || earlier.sealed || earlier.seq > turn.seq) continue;
+      earlier.sealed = true;
+      if (!ch.carry && !ch.partial && !earlier.shown) continue;
+      if (earlier.shown) this.emitPartial(earlier, '', earlier.lastEndMs, earlier.lastEndMs);
+      const startMs = ch.carry?.startMs ?? ch.partial?.startMs ?? earlier.lastEndMs;
+      const next = this.startTurn(ch, earlier.speakerKey, earlier.lang, startMs, this.speakers.get(earlier.speakerKey)?.isSelf ?? false);
+      // Same stretch of speech: the pause rule keeps counting from the last words.
+      next.lastEndMs = earlier.lastEndMs;
+      this.refresh(ch);
+    }
+  }
+
   private finalizeCarry(ch: ChannelState): void {
     const carry = ch.carry;
     if (!carry || !ch.turn) return;
@@ -370,13 +434,7 @@ export class LiveTranscriptAssembler implements TranscriptAssembler {
   }
 
   private tick(): void {
-    if (this.held.length > 0 && this.held[0]!.releaseAtMs <= this.nowMs) {
-      while (this.held.length > 0 && this.held[0]!.releaseAtMs <= this.nowMs) {
-        const { segment } = this.held.shift()!;
-        if (!this.isEcho(segment)) this.processFinal(segment);
-      }
-      this.showMic();
-    }
+    this.releaseHeld();
     for (const ch of this.channels.values()) {
       if (ch.partial && this.nowMs - ch.partialSinceMs >= this.stalePartialMs) {
         ch.partial = null;
@@ -434,6 +492,16 @@ export class LiveTranscriptAssembler implements TranscriptAssembler {
     });
   }
 
+  /** Hybrid only: microphone finals that waited long enough become sentences. */
+  private releaseHeld(): void {
+    if (this.held.length === 0 || this.held[0]!.releaseAtMs > this.nowMs) return;
+    while (this.held.length > 0 && this.held[0]!.releaseAtMs <= this.nowMs) {
+      const { segment } = this.held.shift()!;
+      if (!this.isEcho(segment)) this.processFinal(segment);
+    }
+    this.showMic();
+  }
+
   private rememberHeard(segment: SttSegment): void {
     for (const word of timedWords(segment.text, segment.words, segment.startMs, segment.endMs)) {
       for (const token of tokenize(word.text)) this.heard.push({ token, start: word.start, end: word.end });
@@ -476,6 +544,7 @@ export class LiveTranscriptAssembler implements TranscriptAssembler {
   }
 
   private emitUtterance(turn: TurnState, text: string, startMs: number, endMs: number): void {
+    this.sealEarlierTurns(turn);
     // Consumers clear the in-progress line when a sentence is appended.
     turn.shown = '';
     this.emit({

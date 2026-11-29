@@ -175,7 +175,8 @@ try {
   await check('a Start that fails leaves no empty meeting behind', async () => {
     const titles = await page(`return (await ${api}.meetings.list()).map((m) => m.title);`);
     assert(!titles.includes('e2e no key'), 'the failed start is listed under Meetings');
-  }, 'D-05');
+    assert((await page(`return await ${api}.session.getState();`)).meetingId === null, 'the error state still names a meeting');
+  });
 
   await check('a long meeting title does not widen the page (indicator and Settings stay visible)', async () => {
     await page(`await ${api}.settings.set({ sttProvider: 'mock' });`);

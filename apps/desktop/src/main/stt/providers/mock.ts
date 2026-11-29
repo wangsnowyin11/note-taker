@@ -120,6 +120,30 @@ export const DEFAULT_MOCK_SCRIPT: readonly MockLine[] = [
   { channel: 0, speaker: '0', language: 'en', startMs: 39000, text: 'Sounds good, I will send the notes after the meeting.' },
 ];
 
+/**
+ * Overlapping speech, for the rule that text is only ever added at the bottom:
+ * a remote speaker who keeps talking across the user's short "Right.", two
+ * people in progress at once where the first to start finishes first, and the
+ * user being answered before their question is over.
+ */
+export const OVERLAP_MOCK_SCRIPT: readonly MockLine[] = [
+  {
+    channel: 1,
+    speaker: '0',
+    language: 'en',
+    startMs: 1000,
+    text: 'So the plan has three parts. First we move the database to the new region, which takes about two weeks because every table has to be copied and checked.',
+    cutAfter: [5],
+  },
+  { channel: 0, speaker: '0', language: 'en', startMs: 6000, text: 'Right.' },
+  { channel: 1, speaker: '0', language: 'en', startMs: 17000, text: 'Second, we switch the billing service over during the weekend.' },
+  { channel: 0, speaker: '0', language: 'en', startMs: 19000, text: 'Could we do that on a Sunday instead, when there is less traffic?' },
+  { channel: 0, speaker: '0', language: 'en', startMs: 28000, text: 'And who is going to tell the support team about the downtime?' },
+  { channel: 1, speaker: '1', language: 'en', startMs: 30000, text: 'I will.' },
+  { channel: 1, speaker: '0', language: 'en', startMs: 35000, text: 'Third, we turn off the old cluster.' },
+];
+export const OVERLAP_MOCK_LOOP_MS = 40_000;
+
 /** Length of one pass of the default script before it repeats. */
 export const DEFAULT_MOCK_LOOP_MS = 46_000;
 

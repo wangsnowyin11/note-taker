@@ -20,6 +20,8 @@ export {
 export {
   DEFAULT_MOCK_LOOP_MS,
   DEFAULT_MOCK_SCRIPT,
+  OVERLAP_MOCK_LOOP_MS,
+  OVERLAP_MOCK_SCRIPT,
   MockSttProvider,
   scriptToEvents,
   type MockEvent,

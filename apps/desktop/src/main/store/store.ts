@@ -193,14 +193,23 @@ export class Store {
     return this.transaction(() => this.run('DELETE FROM meetings WHERE id = ?', id) > 0);
   }
 
+  /** Records that the meeting's session was still running at `at` (see `closeDanglingMeetings`). */
+  touchMeeting(id: MeetingId, at: number): void {
+    this.run('UPDATE meetings SET last_alive_at = ? WHERE id = ? AND ended_at IS NULL', at, id);
+  }
+
   /**
-   * Marks meetings left open by a crash as ended, using the end of their last
-   * utterance. Call once at startup, before any session starts.
+   * Marks meetings left open by a crash as ended. The end time is the latest
+   * moment the session is known to have been running: its last heartbeat
+   * (`touchMeeting`) or the end of its last utterance, whichever is later.
+   * Call once at startup, before any session starts.
    */
   closeDanglingMeetings(): number {
     return this.run(
-      `UPDATE meetings SET ended_at = started_at + COALESCE(
-         (SELECT MAX(u.end_ms) FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE t.meeting_id = meetings.id), 0)
+      `UPDATE meetings SET ended_at = MAX(
+         started_at + COALESCE(
+           (SELECT MAX(u.end_ms) FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE t.meeting_id = meetings.id), 0),
+         COALESCE(last_alive_at, started_at))
        WHERE ended_at IS NULL`,
     );
   }
