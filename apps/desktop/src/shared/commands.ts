@@ -31,6 +31,10 @@ export type RenameSpeakerRequest = {
   displayName: string | null;
 };
 
+/** A macOS privacy pane (or its equivalent on another OS) where the user grants a permission. Added after M1. */
+export type PrivacyPaneId = 'microphone' | 'system-audio';
+export const PRIVACY_PANE_IDS = ['microphone', 'system-audio'] as const satisfies readonly PrivacyPaneId[];
+
 export type CommandMap = {
   /** Starts a live session. Resolves once the session is `starting`; progress arrives as `session.state`. */
   'session.start': { req: StartSessionRequest; res: SessionSnapshot };
@@ -49,6 +53,8 @@ export type CommandMap = {
   'settings.get': { req: void; res: SettingsView };
   /** Applies a patch and returns the new view. */
   'settings.set': { req: SettingsPatch; res: SettingsView };
+  /** Opens the OS settings page where the user grants the given permission. Added after M1. */
+  'system.openPrivacySettings': { req: PrivacyPaneId; res: void };
 };
 
 export type CommandName = keyof CommandMap;
@@ -66,12 +72,24 @@ export const COMMAND_NAMES = [
   'meetings.delete',
   'settings.get',
   'settings.set',
+  'system.openPrivacySettings',
 ] as const satisfies readonly CommandName[];
 
 /** IPC channel names. Internal to preload and main; the renderer never sees them. */
 export const IPC_EVENT_CHANNEL = 'nt:event';
 export function commandChannel(name: CommandName): string {
   return `nt:cmd:${name}`;
+}
+
+/**
+ * Application-menu items that act on a window: main -> renderer, on their own
+ * channel (they are not part of a meeting's event stream). Added after M1.
+ */
+export const IPC_MENU_CHANNEL = 'nt:menu';
+export const MENU_ACTIONS = ['open-settings', 'caption-zoom-in', 'caption-zoom-out', 'caption-zoom-reset'] as const;
+export type MenuAction = (typeof MENU_ACTIONS)[number];
+export function isMenuAction(value: unknown): value is MenuAction {
+  return typeof value === 'string' && (MENU_ACTIONS as readonly string[]).includes(value);
 }
 
 export type Unsubscribe = () => void;
@@ -101,5 +119,12 @@ export type NoteTakerApi = {
   events: {
     /** Subscribes to every event from main. Returns the unsubscribe function. */
     subscribe(listener: (event: AppEvent) => void): Unsubscribe;
+  };
+  system: {
+    openPrivacySettings(pane: PrivacyPaneId): Promise<void>;
+  };
+  menu: {
+    /** Subscribes to application-menu items chosen for this window ("Settings…", caption text size). */
+    subscribe(listener: (action: MenuAction) => void): Unsubscribe;
   };
 };

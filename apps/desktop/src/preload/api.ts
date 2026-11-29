@@ -2,12 +2,26 @@ import type { IpcRenderer, IpcRendererEvent } from 'electron';
 import {
   commandChannel,
   IPC_EVENT_CHANNEL,
+  IPC_MENU_CHANNEL,
+  isMenuAction,
   type CommandName,
   type CommandReq,
   type CommandRes,
+  type MenuAction,
   type NoteTakerApi,
 } from '@shared/commands';
 import type { AppEvent } from '@shared/events';
+
+/**
+ * Electron wraps a rejected handler as "Error invoking remote method
+ * '<channel>': Error: <message>". The channel is internal, so only the
+ * handler's own message is passed on to the page.
+ */
+export function plainCommandError(err: unknown): Error {
+  const raw = err instanceof Error ? err.message : String(err);
+  const message = raw.replace(/^Error invoking remote method '[^']*':\s*/, '').replace(/^(?:(?:[A-Za-z]*Error|InvalidRequest):\s*)+/, '');
+  return new Error(message || 'The command failed.');
+}
 
 /**
  * Builds the object exposed to the renderer. Each method is bound to one fixed
@@ -16,7 +30,9 @@ import type { AppEvent } from '@shared/events';
  */
 export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListener'>): NoteTakerApi {
   const call = <K extends CommandName>(name: K, req?: CommandReq<K>): Promise<CommandRes<K>> =>
-    ipc.invoke(commandChannel(name), req) as Promise<CommandRes<K>>;
+    (ipc.invoke(commandChannel(name), req) as Promise<CommandRes<K>>).catch((err: unknown) => {
+      throw plainCommandError(err);
+    });
 
   return {
     session: {
@@ -43,6 +59,20 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
         ipc.on(IPC_EVENT_CHANNEL, wrapped);
         return () => {
           ipc.removeListener(IPC_EVENT_CHANNEL, wrapped);
+        };
+      },
+    },
+    system: {
+      openPrivacySettings: (pane) => call('system.openPrivacySettings', pane),
+    },
+    menu: {
+      subscribe: (listener) => {
+        const wrapped = (_event: IpcRendererEvent, action: MenuAction): void => {
+          if (isMenuAction(action)) listener(action);
+        };
+        ipc.on(IPC_MENU_CHANNEL, wrapped);
+        return () => {
+          ipc.removeListener(IPC_MENU_CHANNEL, wrapped);
         };
       },
     },

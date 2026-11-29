@@ -4,6 +4,10 @@ import {
   COMMAND_NAMES,
   commandChannel,
   IPC_EVENT_CHANNEL,
+  IPC_MENU_CHANNEL,
+  MENU_ACTIONS,
+  STT_PROVIDER_IDS,
+  STT_PROVIDERS,
   type AppEvent,
   type AppEventOf,
   type AppEventType,
@@ -14,6 +18,7 @@ import {
   type LangCode,
   type Meeting,
   type MeetingDetail,
+  type MenuAction,
   type NoteTakerApi,
   type SessionSnapshot,
   type SettingsView,
@@ -23,7 +28,7 @@ import {
 import type { SttProvider, SttSegment } from '@shared/stt';
 import { registerCommandHandlers, type CommandHandlers } from '../src/main/ipc/register';
 import { validators } from '../src/main/ipc/validate';
-import { createApi } from '../src/preload/api';
+import { createApi, plainCommandError } from '../src/preload/api';
 
 /* ----------------------------------------------------------------------------
  * Type-level contract. These fail `npm run typecheck` (and `npm test`, which
@@ -79,7 +84,9 @@ assertType<Equal<NoteTakerApi['settings']['set'], Method<'settings.set'>>>();
 assertType<Equal<NoteTakerApi['session']['start'], (req?: CommandReq<'session.start'>) => Promise<SessionSnapshot>>>();
 
 // No generic passthrough: the API has these groups and nothing else.
-assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events'>>();
+assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu'>>();
+assertType<Equal<NoteTakerApi['system']['openPrivacySettings'], Method<'system.openPrivacySettings'>>>();
+assertType<Equal<MenuAction, (typeof MENU_ACTIONS)[number]>>();
 
 // Provider key values can be written but never read back.
 assertType<Equal<SettingsView['providerKeys'][string], { isSet: boolean }>>();
@@ -149,10 +156,11 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.meetings.delete('m');
   void api.settings.get();
   void api.settings.set({ keepRawAudio: true });
+  void api.system.openPrivacySettings('microphone');
 }
 
 describe('preload bridge', () => {
-  it('exposes exactly one function per command plus events.subscribe, and nothing generic', () => {
+  it('exposes exactly one function per command plus the two subscriptions, and nothing generic', () => {
     const api = createApi(fakeIpcRenderer() as never);
     const paths = Object.entries(api).flatMap(([group, members]) =>
       Object.entries(members as Record<string, unknown>).map(([name, value]) => {
@@ -163,6 +171,8 @@ describe('preload bridge', () => {
     expect(paths.sort()).toEqual(
       [
         'events.subscribe',
+        'menu.subscribe',
+        'system.openPrivacySettings',
         'meetings.delete',
         'meetings.get',
         'meetings.list',
@@ -174,7 +184,7 @@ describe('preload bridge', () => {
         'speakers.rename',
       ].sort(),
     );
-    expect(paths).toHaveLength(COMMAND_NAMES.length + 1);
+    expect(paths).toHaveLength(COMMAND_NAMES.length + 2);
   });
 
   it('reaches every contract channel and no other', () => {
@@ -211,6 +221,42 @@ describe('preload bridge', () => {
     ipc.send(IPC_EVENT_CHANNEL, event);
     expect(listener).toHaveBeenCalledTimes(1);
     expect(ipc.listenerCount(IPC_EVENT_CHANNEL)).toBe(0);
+  });
+});
+
+describe('additions after M1', () => {
+  it('delivers application-menu actions on their own channel, and only known ones', () => {
+    const ipc = fakeIpcRenderer();
+    const api = createApi(ipc as never);
+    const listener = vi.fn();
+    const unsubscribe = api.menu.subscribe(listener);
+    ipc.send(IPC_MENU_CHANNEL, 'open-settings');
+    ipc.send(IPC_MENU_CHANNEL, 'format-disk');
+    ipc.send(IPC_EVENT_CHANNEL, 'open-settings');
+    expect(listener).toHaveBeenCalledExactlyOnceWith('open-settings');
+    unsubscribe();
+    expect(ipc.listenerCount(IPC_MENU_CHANNEL)).toBe(0);
+  });
+
+  it('never passes the transport text of a rejected command to the page (D-12)', async () => {
+    const ipc = fakeIpcRenderer();
+    ipc.invoke.mockRejectedValueOnce(new Error("Error invoking remote method 'nt:cmd:settings.set': Error: Invalid value for setting \"sttProvider\"."));
+    await expect(createApi(ipc as never).settings.set({})).rejects.toThrow(/^Invalid value for setting "sttProvider"\.$/);
+    expect(plainCommandError(new Error("Error invoking remote method 'nt:cmd:x': InvalidRequest: Invalid request: nope")).message).toBe('Invalid request: nope');
+    expect(plainCommandError('plain').message).toBe('plain');
+  });
+
+  it('describes every speech provider for the settings screen (D-04)', () => {
+    expect(Object.keys(STT_PROVIDERS).sort()).toEqual([...STT_PROVIDER_IDS].sort());
+    expect(STT_PROVIDERS.mock.needsKey).toBe(false);
+    expect(STT_PROVIDERS.deepgram.needsKey).toBe(true);
+  });
+
+  it('accepts only the known privacy panes', () => {
+    expect(validators['system.openPrivacySettings']('microphone')).toBe('microphone');
+    expect(validators['system.openPrivacySettings']('system-audio')).toBe('system-audio');
+    expect(() => validators['system.openPrivacySettings']('x-apple.systempreferences:anything')).toThrow('Invalid request');
+    expect(() => validators['system.openPrivacySettings'](undefined)).toThrow('Invalid request');
   });
 });
 
@@ -268,6 +314,7 @@ describe('main command registration', () => {
     ['speaker.rename', { meetingId: 'm', displayName: 'Sarah' }],
     ['settings.set', 'keepRawAudio'],
     ['settings.set', { providerKeys: 'sk-123' }],
+    ['system.openPrivacySettings', 'camera'],
   ])('rejects a malformed %s request (%j) before the handler runs', async (name, raw) => {
     const { invoke, calls } = setup();
     await expect(invoke(name, raw)).rejects.toThrow('Invalid request');

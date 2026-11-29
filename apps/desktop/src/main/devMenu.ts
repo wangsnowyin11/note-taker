@@ -1,14 +1,37 @@
 import { join } from 'node:path';
-import { app, dialog, Menu, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, Menu, type BaseWindow, type MenuItemConstructorOptions } from 'electron';
+import { IPC_MENU_CHANNEL, type MenuAction } from '@shared/commands';
 import { createLogger } from './log';
 import { startReplay } from './replay';
 import type { SessionController } from './session/sessionController';
+import { createMainWindow, getWindows } from './windows';
 
 const log = createLogger('dev-menu');
 
 export function sampleReplayPath(name: string): string {
   return join(app.getAppPath(), 'fixtures', 'replay', name);
 }
+
+/**
+ * Sends a menu choice to the window it was made in (or the app's window; a
+ * new one if none is open, as "Settings…" must work with no window on macOS).
+ */
+function sendMenuAction(action: MenuAction, from?: BaseWindow): void {
+  const windows = getWindows();
+  const target = windows.find((win) => win === from) ?? BrowserWindow.getFocusedWindow() ?? windows[0];
+  if (target && windows.includes(target)) {
+    if (target.isMinimized()) target.restore();
+    target.webContents.send(IPC_MENU_CHANNEL, action);
+    return;
+  }
+  const created = createMainWindow();
+  created.webContents.once('did-finish-load', () => created.webContents.send(IPC_MENU_CHANNEL, action));
+}
+
+const menuAction =
+  (action: MenuAction) =>
+  (_item: unknown, window: BaseWindow | undefined): void =>
+    sendMenuAction(action, window);
 
 /** Application menu. The Developer submenu exists only in unpackaged (dev) runs. */
 export function installMenu(controller: SessionController): void {
@@ -50,10 +73,49 @@ export function installMenu(controller: SessionController): void {
     ],
   };
 
+  const settingsItem: MenuItemConstructorOptions = {
+    id: 'settings',
+    label: 'Settings…',
+    accelerator: 'CmdOrCtrl+,',
+    click: menuAction('open-settings'),
+  };
+  // The macOS app menu, spelled out (instead of `role: 'appMenu'`) so it can carry "Settings…".
+  const appMenu: MenuItemConstructorOptions = {
+    label: app.name,
+    submenu: [
+      { role: 'about' },
+      { type: 'separator' },
+      settingsItem,
+      { type: 'separator' },
+      { role: 'services' },
+      { type: 'separator' },
+      { role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      { type: 'separator' },
+      { role: 'quit' },
+    ],
+  };
+  // Zoom changes the caption text size only; the rest of the window keeps its size.
+  const view: MenuItemConstructorOptions = {
+    label: 'View',
+    submenu: [
+      { id: 'caption-zoom-in', label: 'Zoom In', accelerator: 'CmdOrCtrl+Plus', click: menuAction('caption-zoom-in') },
+      // Cmd+= is the same key without Shift; both work, as in other Mac apps.
+      { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', visible: false, acceleratorWorksWhenHidden: true, click: menuAction('caption-zoom-in') },
+      { id: 'caption-zoom-out', label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: menuAction('caption-zoom-out') },
+      { id: 'caption-zoom-reset', label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: menuAction('caption-zoom-reset') },
+      { type: 'separator' },
+      { role: 'togglefullscreen' },
+    ],
+  };
+
+  const isMac = process.platform === 'darwin';
   const template: MenuItemConstructorOptions[] = [
-    ...(process.platform === 'darwin' ? [{ role: 'appMenu' } as MenuItemConstructorOptions] : []),
-    { role: 'fileMenu' },
+    ...(isMac ? [appMenu] : []),
+    isMac ? { role: 'fileMenu' } : { label: 'File', submenu: [settingsItem, { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
+    view,
     { role: 'windowMenu' },
     ...(app.isPackaged ? [] : [developer]),
   ];

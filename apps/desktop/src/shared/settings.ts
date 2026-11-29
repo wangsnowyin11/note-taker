@@ -38,6 +38,21 @@ export function isSttProviderId(value: unknown): value is SttProviderId {
   return typeof value === 'string' && (STT_PROVIDER_IDS as readonly string[]).includes(value);
 }
 
+/**
+ * What the UI needs to know about each provider: its name, and whether it
+ * needs an API key (stored as `sttProviderKeyId(id)`). Added after M1.
+ */
+export type SttProviderInfo = {
+  label: string;
+  /** One line for the settings screen. */
+  description: string;
+  needsKey: boolean;
+};
+export const STT_PROVIDERS: Record<SttProviderId, SttProviderInfo> = {
+  deepgram: { label: 'Deepgram', description: 'Cloud speech-to-text. Needs an API key.', needsKey: true },
+  mock: { label: 'Mock', description: 'Scripted sample captions for testing. Sends no audio anywhere and needs no key.', needsKey: false },
+};
+
 export const DEFAULT_SETTINGS: Settings = {
   preferredLang: DEFAULT_PREFERRED_LANG,
   meetingSourceLang: DEFAULT_MEETING_SOURCE_LANG,
