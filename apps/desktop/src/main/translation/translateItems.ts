@@ -35,13 +35,15 @@ export type TranslateItemsOutput = {
   requests: number;
   /** Measurements of the first request. */
   first: LlmResult | null;
+  /** Characters of the first answer that belonged to no sentence. Large means the model wrote something before the translations, which delays the first text. */
+  droppedChars: number;
 };
 
 /** Sentences missing from an answer are asked for one by one up to this many; more than that are asked for together. */
 const RETRY_INDIVIDUALLY_UP_TO = 3;
 
 export async function translateItems(input: TranslateItemsInput): Promise<TranslateItemsOutput> {
-  const out: TranslateItemsOutput = { failed: [], requests: 0, first: null };
+  const out: TranslateItemsOutput = { failed: [], requests: 0, first: null, droppedChars: 0 };
   if (input.items.length === 0) return out;
 
   let missing: TranslationItem[];
@@ -49,6 +51,7 @@ export async function translateItems(input: TranslateItemsInput): Promise<Transl
     const pass = await requestOnce(input, input.items, input.context);
     out.requests++;
     out.first = pass.result;
+    out.droppedChars = pass.droppedChars;
     missing = pass.missing;
   } catch (err) {
     out.requests++;
@@ -99,7 +102,7 @@ async function requestOnce(
   input: TranslateItemsInput,
   items: readonly TranslationItem[],
   context: readonly PromptContextLine[],
-): Promise<{ missing: TranslationItem[]; result: LlmResult }> {
+): Promise<{ missing: TranslationItem[]; result: LlmResult; droppedChars: number }> {
   const parser = new NumberedOutputParser(
     items.length,
     (index, delta) => input.onDelta(items[index]!, delta),
@@ -123,7 +126,7 @@ async function requestOnce(
     for await (const delta of stream) parser.push(delta);
     const result = await stream.result;
     const missing = parser.end().map((index) => items[index]!);
-    return { missing, result };
+    return { missing, result, droppedChars: parser.droppedChars };
   } catch (err) {
     // Sentences that were complete before the failure keep their translation; the one in progress does not.
     throw new PartialFailure(

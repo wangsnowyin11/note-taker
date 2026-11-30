@@ -158,8 +158,8 @@ click. Design: [TECH_DESIGN 3.4](../../docs/TECH_DESIGN.md); findings and measur
   node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude auth login
   ```
 
-  A separately installed Claude Code that is signed in is expected to work as well (same Keychain
-  entry); that has not been tried on this Mac, where Claude Code is not installed.
+  Done on this Mac on 2026-11-29. A separately installed Claude Code that is signed in is
+  expected to work as well (same Keychain entry); that has not been tried.
 - **Claude API key**: the `anthropic` key under Settings > API keys.
 
 "Test connection" makes one tiny real request and shows the time to the first text.
