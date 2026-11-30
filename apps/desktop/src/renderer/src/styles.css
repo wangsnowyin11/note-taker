@@ -1263,6 +1263,10 @@ select {
   letter-spacing: 0.08em;
 }
 
+.hotkey-restore {
+  margin: 8px 0 4px;
+}
+
 .hotkey-problem {
   grid-column: 2;
   margin: 0;

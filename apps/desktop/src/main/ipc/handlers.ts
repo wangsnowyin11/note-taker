@@ -1,4 +1,4 @@
-import type { OverlayState, PrivacyPaneId } from '@shared/commands';
+import type { OverlayState, PrivacyPaneId, MainWindowView } from '@shared/commands';
 import type { HotkeyStatus } from '@shared/hotkeys';
 import type { SettingsView } from '@shared/settings';
 import type { AppEvent } from '@shared/events';
@@ -23,7 +23,9 @@ export type ShellCommands = {
     expand(): OverlayState;
     setInteractive(interactive: boolean): void;
   };
-  hotkeys: { getStatus(): HotkeyStatus[]; setSuspended(suspended: boolean): HotkeyStatus[] };
+  /** `owner`: the calling page, so the suspension ends with it. */
+  hotkeys: { getStatus(): HotkeyStatus[]; setSuspended(suspended: boolean, owner: number): HotkeyStatus[] };
+  showMainWindowAt(view: MainWindowView): void;
   settingsChanged(view: SettingsView): void;
 };
 /* ---- end workstream G ---- */
@@ -68,7 +70,8 @@ export function createCommandHandlers(deps: {
     'overlay.expand': () => shell.overlay.expand(),
     'overlay.setInteractive': (interactive) => shell.overlay.setInteractive(interactive),
     'hotkeys.getStatus': () => shell.hotkeys.getStatus(),
-    'hotkeys.setSuspended': (suspended) => shell.hotkeys.setSuspended(suspended),
+    'hotkeys.setSuspended': (suspended, context) => shell.hotkeys.setSuspended(suspended, context.senderId),
+    'window.showMain': (view) => shell.showMainWindowAt(view),
     /* ---- end workstream G ---- */
     'system.openPrivacySettings': (pane) => (deps.platform ?? getPlatform()).openPrivacySettings(PRIVACY_PANES[pane]),
     'translation.request': (req) => translation.request(req),

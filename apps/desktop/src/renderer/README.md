@@ -39,6 +39,11 @@ src/
   The in-progress line differs from finalized text in colour only (same font, size, weight), so
   finalizing changes no geometry. A `TurnView` keeps its object identity until that turn changes,
   so other rows do not re-render.
+- **A turn that changes height does not move the turns above it**, also at the live edge
+  (`lib/followAnchor.ts`). New caption text scrolls the list; a turn switching between its original
+  and its translation does not: if it got shorter, the room it gave up stays empty under the last
+  line until new text fills it; if it got longer, the turns below it move down. Only the last turn
+  growing is followed, because it is the live edge itself.
 - **Follow / pause.** While following, the list is pinned to the bottom in the same frame as each
   change. Any upward scroll pauses it at once; scrolling back to the bottom, the "Jump to live"
   button, End or Cmd+Down resumes. Focus changes never scroll the list (`preventScroll`).
@@ -63,7 +68,12 @@ One page, two views. The main process opens a second, frameless always-on-top wi
 same way, and both render turns with the same `TurnRow`: whatever a turn row shows (the M2
 translate button) appears in the overlay too. The overlay keeps the last three turns, anchored to
 the bottom, under a slim bar with the listening indicator and its controls. "Pause" freezes the
-lines on screen for reading; it never stops listening. Opacity, click-through and capture
+lines on screen for reading; it never stops listening. A turn that does not fit whole is left out
+rather than cut through its header (`overlay/overlayFit.ts`). "Background opacity" fades only the
+strip's background: the window is transparent, and the bar and each turn keep a backing of at
+least 88 % (`TEXT_BACKING_MIN_ALPHA`), so text contrast does not depend on what is behind it. A
+session that ended in an error says why in the strip, with a button that opens the full window on
+the place to fix it. Opacity, click-through and capture
 exclusion are window properties applied by the main process (`src/main/overlay`); text size is a
 CSS variable set here from the settings.
 

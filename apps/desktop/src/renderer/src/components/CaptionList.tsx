@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { LangCode, Speaker, SpeakerKey } from '@shared/index';
 import { useCaptionZoom } from '../lib/captionZoom';
+import { classifyTurnsChange, resolveAnchor } from '../lib/followAnchor';
 import { estimateTurnHeight } from '../lib/text';
 import type { TurnView } from '../state/transcript';
 import { TurnRow } from './TurnRow';
@@ -85,13 +86,43 @@ export function CaptionList(props: Props): React.JSX.Element {
     paddingEnd: 20,
   });
 
-  const pinToBottom = useCallback(() => {
+  // What stays still when heights change: see lib/followAnchor.ts.
+  const slackRef = useRef<HTMLDivElement>(null);
+  const slack = useRef(0);
+  const anchorMode = useRef<'pin' | 'hold'>('pin');
+  const holdOnLastTurn = useRef(false);
+  const settle = useCallback(() => {
     const el = scrollRef.current;
     if (!el) return;
-    const top = el.scrollHeight - el.clientHeight;
-    if (Math.abs(el.scrollTop - top) > 0.5) el.scrollTop = top;
-    lastTop.current = el.scrollTop;
+    // Exact heights: `scrollHeight` and `clientHeight` are rounded to whole pixels, and a
+    // rounded value fed back on every render would let the position creep.
+    const content = sizerRef.current?.getBoundingClientRect().height ?? el.scrollHeight - slack.current;
+    const maxTop = Math.max(0, content - el.getBoundingClientRect().height);
+    const next = resolveAnchor({
+      following: followingRef.current,
+      mode: anchorMode.current,
+      holdOnLastTurn: holdOnLastTurn.current,
+      lastTop: lastTop.current,
+      maxTop,
+      slack: slack.current,
+    });
+    if (next.slack !== slack.current) {
+      slack.current = next.slack;
+      // One pixel more than needed, so the position is reachable whatever the browser rounds to.
+      if (slackRef.current) slackRef.current.style.height = next.slack > 0 ? `${Math.ceil(next.slack) + 1}px` : '0px';
+    }
+    if (next.top === null) return;
+    if (Math.abs(el.scrollTop - next.top) > 0.5) el.scrollTop = next.top;
+    // What was asked for, not what the browser snapped it to: the next step starts from the same place.
+    lastTop.current = next.top;
   }, []);
+  /** Scrolls to the newest text now, whatever was being held. */
+  const pinToBottom = useCallback(() => {
+    anchorMode.current = 'pin';
+    slack.current = 0;
+    if (slackRef.current) slackRef.current.style.height = '0px';
+    settle();
+  }, [settle]);
 
   // A different meeting, or a session starting or ending: follow if live, otherwise stay put
   // (when a session ends the user may be reading, so the position is kept).
@@ -99,7 +130,20 @@ export function CaptionList(props: Props): React.JSX.Element {
     followingRef.current = live;
     setFollowingState(live);
     setCountAtPause(turnsRef.current.length);
+    anchorMode.current = 'pin';
   }, [meetingKey, live]);
+
+  // Was the last change new caption text, or a turn switching its displayed text?
+  const classified = useRef(turns);
+  useLayoutEffect(() => {
+    const change = classifyTurnsChange(classified.current, turns);
+    classified.current = turns;
+    if (change.kind === 'caption') anchorMode.current = 'pin';
+    else if (change.kind === 'display') {
+      anchorMode.current = 'hold';
+      holdOnLastTurn.current = change.lastTurnChanged;
+    }
+  }, [turns]);
 
   // A new caption size invalidates every measured row height.
   const measuredZoom = useRef(zoom);
@@ -109,9 +153,9 @@ export function CaptionList(props: Props): React.JSX.Element {
     virtualizer.measure();
   }, [zoom, virtualizer]);
 
-  // Keep the newest text in view. Runs after every render, before paint.
+  // Keep the newest text in view, or hold the position (see settle). Runs after every render, before paint.
   useLayoutEffect(() => {
-    if (followingRef.current) pinToBottom();
+    settle();
   });
 
   // Row heights settle after render (measurement) and change with the window width.
@@ -119,14 +163,20 @@ export function CaptionList(props: Props): React.JSX.Element {
     const scroll = scrollRef.current;
     const sizer = sizerRef.current;
     if (!scroll || !sizer || typeof ResizeObserver === 'undefined') return;
+    let knownWidth = scroll.clientWidth;
     const observer = new ResizeObserver(() => {
+      // A new window width re-wraps every turn: nothing can be held still through that.
+      if (scroll.clientWidth !== knownWidth) {
+        knownWidth = scroll.clientWidth;
+        anchorMode.current = 'pin';
+      }
       setWidth(scroll.clientWidth);
-      if (followingRef.current) pinToBottom();
+      settle();
     });
     observer.observe(scroll);
     observer.observe(sizer);
     return () => observer.disconnect();
-  }, [pinToBottom, turns.length === 0]);
+  }, [settle, turns.length === 0]);
 
   const onScroll = (): void => {
     const el = scrollRef.current;
@@ -207,6 +257,8 @@ export function CaptionList(props: Props): React.JSX.Element {
             })}
           </div>
         </div>
+        {/* Empty room kept under the last line after a turn got shorter (lib/followAnchor.ts). */}
+        <div ref={slackRef} className="captions-slack" aria-hidden="true" style={{ height: 0 }} />
       </div>
       {paused && (
         <button

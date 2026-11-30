@@ -76,6 +76,10 @@ export type TranslateAllStarted = {
   total: number;
 };
 /* ---- M2 workstream G: compact overlay, hotkeys ---- */
+/** A view of the full window that another window can ask for. */
+export type MainWindowView = 'live' | 'settings';
+export const MAIN_WINDOW_VIEWS = ['live', 'settings'] as const satisfies readonly MainWindowView[];
+
 /** The compact overlay window, as the other windows need to know it. */
 export type OverlayState = { visible: boolean };
 
@@ -132,6 +136,11 @@ export type CommandMap = {
    * over one of its controls (the window then takes clicks), false when it left.
    */
   'overlay.setInteractive': { req: boolean; res: void };
+  /**
+   * From the overlay: brings the full window to the front on the given view (the
+   * live captions, where a failed start is explained, or Settings). The overlay stays.
+   */
+  'window.showMain': { req: MainWindowView; res: void };
   /** Each hotkey and whether the operating system accepted it. */
   'hotkeys.getStatus': { req: void; res: HotkeyStatus[] };
   /** Switches all global hotkeys off (true) while Settings records a new one, and back on (false). */
@@ -197,6 +206,7 @@ export const COMMAND_NAMES = [
   'overlay.setInteractive',
   'hotkeys.getStatus',
   'hotkeys.setSuspended',
+  'window.showMain',
   /* ---- end workstream G ---- */
 ] as const satisfies readonly CommandName[];
 
@@ -211,7 +221,7 @@ export function commandChannel(name: CommandName): string {
  * channel (they are not part of a meeting's event stream). Added after M1.
  */
 export const IPC_MENU_CHANNEL = 'nt:menu';
-export const MENU_ACTIONS = ['open-settings', 'caption-zoom-in', 'caption-zoom-out', 'caption-zoom-reset'] as const;
+export const MENU_ACTIONS = ['open-settings', 'caption-zoom-in', 'caption-zoom-out', 'caption-zoom-reset', 'open-live'] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 export function isMenuAction(value: unknown): value is MenuAction {
   return typeof value === 'string' && (MENU_ACTIONS as readonly string[]).includes(value);
@@ -271,6 +281,8 @@ export type NoteTakerApi = {
     setVisible(visible: boolean): Promise<OverlayState>;
     expand(): Promise<OverlayState>;
     setInteractive(interactive: boolean): Promise<void>;
+    /** Brings the full window to the front on a view; the overlay stays. */
+    showMainWindow(view: MainWindowView): Promise<void>;
   };
   hotkeys: {
     getStatus(): Promise<HotkeyStatus[]>;

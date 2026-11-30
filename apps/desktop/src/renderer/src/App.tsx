@@ -94,6 +94,7 @@ export function App(): React.JSX.Element {
     () =>
       api.menu.subscribe((action) => {
         if (action === 'open-settings') go({ name: 'settings' });
+        else if (action === 'open-live') go({ name: 'live' });
         else applyZoomAction(action);
       }),
     [api, go],

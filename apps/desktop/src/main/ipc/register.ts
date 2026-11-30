@@ -4,7 +4,13 @@ import { validators } from './validate';
 
 /** One implementation per command. The mapped type makes a missing or extra handler a compile error. */
 export type CommandHandlers = {
-  [K in CommandName]: (req: CommandReq<K>) => CommandRes<K> | Promise<CommandRes<K>>;
+  [K in CommandName]: (req: CommandReq<K>, context: CommandContext) => CommandRes<K> | Promise<CommandRes<K>>;
+};
+
+/** Who sent a command. Most handlers do not care. */
+export type CommandContext = {
+  /** `webContents.id` of the calling window's page. */
+  senderId: number;
 };
 
 /**
@@ -21,7 +27,7 @@ export function registerCommandHandlers(
     ipcMain.handle(commandChannel(name), async (event, raw: unknown) => {
       if (!isTrustedSender(event)) throw new Error('Forbidden.');
       const req = validators[name](raw);
-      return handlers[name](req);
+      return handlers[name](req, { senderId: event.sender.id });
     });
   };
   for (const name of COMMAND_NAMES) register(name);
