@@ -156,4 +156,8 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE meetings ADD COLUMN mode TEXT;
   ALTER TABLE notes ADD COLUMN updated_at INTEGER;
   `,
+  /* 5: M4 glossary. A row with meeting_id belongs to that meeting and goes with it; NULL is the global glossary. */ `
+  ALTER TABLE glossary ADD COLUMN meeting_id TEXT REFERENCES meetings(id) ON DELETE CASCADE;
+  CREATE INDEX glossary_meeting ON glossary(meeting_id);
+  `,
 ];

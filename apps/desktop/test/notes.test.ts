@@ -191,8 +191,8 @@ describe('NotesService', () => {
     expect(req.system).toBe(notesSystemPrompt('zh-Hans'));
     const user = req.messages[0]!.content;
     expect(user).toContain('<meeting title="Launch sync"');
-    expect(user).toContain('<speakers>Sarah, Speaker 2, Me</speakers>');
-    expect(user).toContain('<reader speaker="Me"'); // the notes are for this speaker: first person
+    expect(user).toContain('<speakers>Sarah, 发言人 2, 我</speakers>');
+    expect(user).toContain('<reader speaker="我"'); // the notes are for this speaker: first person
     expect(user).toContain('[s3] 我同意，第2点要先通知销售团队。');
     expect(user).toContain('- 0:14 "pricing" (being said then: s4)');
     expect(user).not.toContain('key_points_so_far'); // none stored

@@ -45,6 +45,8 @@ export type SttStartOptions = {
   /** 'en' in P0. Later: any single language code, or 'auto' for per-segment detection. */
   language: LangCode | 'auto';
   keyterms: string[];
+  /** M4: how some key terms are pronounced (term -> spellings), for providers that can use it. */
+  soundsLike?: Record<string, string[]>;
 };
 
 export type SttEvent = 'partial' | 'final';

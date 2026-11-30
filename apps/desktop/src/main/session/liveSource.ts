@@ -67,6 +67,7 @@ export class LiveSource implements TranscriptSource {
       channels: ctx.scenario === 'room' ? 1 : 2,
       language: ctx.sourceLang,
       keyterms: ctx.keyterms,
+      ...(ctx.keytermSoundsLike && Object.keys(ctx.keytermSoundsLike).length > 0 ? { soundsLike: ctx.keytermSoundsLike } : {}),
     });
     await audio.start({ scenario: ctx.scenario });
   }

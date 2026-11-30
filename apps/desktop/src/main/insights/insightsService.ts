@@ -41,14 +41,18 @@ import { CATCH_UP, INSIGHTS_MODEL, KEY_POINTS } from './config';
 import { buildKeyPointsRequest, keyPointsSystemPrompt, parseKeyPointsPatch, REPAIR_MESSAGE } from './keyPointsPrompt';
 import { applyKeyPointsPatch, emptyKeyPoints, readKeyPoints, type KeyPointsPatch } from './keyPointsState';
 import type { InsightsLatencySink } from './latencyLog';
+import { glossaryWithin, meetingGlossary } from '../llm/promptContext';
 import { wordUnits } from './text';
 
 const log = createLogger('insights');
 
+/** These requests are frequent and small: the glossary gets a smaller share than in a whole-meeting prompt. */
+const INSIGHTS_GLOSSARY_CHARS = 1_500;
+
 export type InsightsDeps = {
   store: Pick<
     Store,
-    'getMeeting' | 'listSpeakers' | 'getKeyPoints' | 'putKeyPoints' | 'listKeyPoints' | 'listTranscriptSince' | 'listTranscriptFrom' | 'lastUtteranceEndMs'
+    'getMeeting' | 'listSpeakers' | 'listGlossary' | 'listMeetingGlossary' | 'getKeyPoints' | 'putKeyPoints' | 'listKeyPoints' | 'listTranscriptSince' | 'listTranscriptFrom' | 'lastUtteranceEndMs'
   >;
   llm: LlmClient;
   /** Sends an event to every window. */
@@ -327,7 +331,8 @@ export class InsightsService {
         if (lines.length === 0) break;
         const chunk = takeWords(lines, KEY_POINTS.maxWordsPerRequest);
         const speakers = store.listSpeakers(meetingId);
-        const patch = await this.askForPatch({ state, lines: chunk, speakers, lang }, signal, measure);
+        const glossary = glossaryWithin(meetingGlossary(store, meetingId), INSIGHTS_GLOSSARY_CHARS); // M4
+        const patch = await this.askForPatch({ state, lines: chunk, speakers, lang, glossary }, signal, measure);
         // The meeting may have been deleted while the model was working.
         if (signal.aborted || !store.getMeeting(meetingId)) throw new LlmFailure('aborted');
         const next = applyKeyPointsPatch(state, patch, chunk.at(-1)!.position);
@@ -484,6 +489,7 @@ export class InsightsService {
         keyPoints: record ? readKeyPoints(record.state) : null,
         lang,
         minutes,
+        glossary: glossaryWithin(meetingGlossary(store, meetingId), INSIGHTS_GLOSSARY_CHARS), // M4
       });
       promptChars = system.length + prompt.user.length;
       const stream = llm.stream({

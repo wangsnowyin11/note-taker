@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import type { RenameSpeakerRequest, StartSessionRequest } from '@shared/commands';
+import type { SetSelfSpeakerRequest } from '@shared/glossary';
 import {
   IDLE_SESSION,
   type MeetingId,
@@ -36,6 +37,12 @@ export type SessionControllerDeps = {
   pipeline: PipelineFactory | null;
   /** Directory for a meeting's kept raw audio. */
   meetingAudioDir: (meetingId: MeetingId) => string;
+  /**
+   * M4 glossary: called when a live session starts, with the terms typed for
+   * this meeting. Saves them as the meeting's own terms (when it is saved) and
+   * returns every key term for speech recognition, highest priority first.
+   */
+  sessionKeyterms?: (meetingId: MeetingId | null, requested: readonly string[]) => { terms: string[]; soundsLike: Record<string, string[]> };
   now?: () => number;
 };
 
@@ -150,12 +157,23 @@ export class SessionController {
       error: null,
     });
 
+    // M4: the meeting's own terms plus the global glossary. Only live sessions recognise speech.
+    let keyterms = { terms: options.keyterms ?? [], soundsLike: {} as Record<string, string[]> };
+    if (options.mode === 'live' && this.deps.sessionKeyterms) {
+      try {
+        keyterms = this.deps.sessionKeyterms(persist ? meetingId : null, options.keyterms ?? []);
+      } catch (err) {
+        // A glossary problem must never keep a meeting from starting.
+        log.warn('could not read the glossary for this session', err);
+      }
+    }
     const ctx: SessionContext = {
       meetingId,
       scenario: options.scenario,
       sourceLang: options.sourceLang,
       preferredLang: settings.preferredLang,
-      keyterms: options.keyterms ?? [],
+      keyterms: keyterms.terms,
+      keytermSoundsLike: keyterms.soundsLike,
       rawAudioDir,
     };
     const isCurrent = (): boolean => this.active === session;
@@ -223,6 +241,23 @@ export class SessionController {
       speakerKey: req.speakerKey,
       displayName,
     });
+  }
+
+  /**
+   * M4 "this is me": marks a speaker as the user for that meeting (taking the
+   * mark from whoever had it), or unmarks them, and tells every window.
+   * In an Online meeting the microphone is always the user and cannot be changed.
+   */
+  setSelfSpeaker(req: SetSelfSpeakerRequest): void {
+    const meeting = this.deps.store.getMeeting(req.meetingId);
+    if (!meeting) throw new Error('Unknown meeting.');
+    if (meeting.scenario === 'online') throw new Error('In an online meeting your microphone is always "Me".');
+    const speakers = this.deps.store.listSpeakers(req.meetingId);
+    const target = speakers.find((s) => s.speakerKey === req.speakerKey);
+    if (!target) throw new Error('Unknown speaker.');
+    if (target.isSelf === req.isSelf) return;
+    this.deps.store.setSelfSpeaker(req.meetingId, req.isSelf ? req.speakerKey : null);
+    this.deps.broadcast({ type: 'speaker.selfChanged', meetingId: req.meetingId, speakerKey: req.isSelf ? req.speakerKey : null });
   }
 
   /** Deletes a meeting, its transcript data and its kept audio in one action. */

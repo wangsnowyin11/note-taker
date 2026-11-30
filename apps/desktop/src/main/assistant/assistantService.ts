@@ -14,7 +14,8 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { AskEntry, AskRequest, ExplainRequest, ExplainStarted } from '@shared/assistant';
-import { speakerLabel, type KeyPointsState, type MeetingId } from '@shared/domain';
+import type { KeyPointsState, MeetingId } from '@shared/domain';
+import { GLOSSARY_PROMPT_CHARS, glossaryIn, glossaryWithin, meetingGlossary, promptSpeakers, readerLine, type PromptSpeakers } from '../llm/promptContext';
 import type { AppEvent } from '@shared/events';
 import { readKeyPoints } from '../insights/keyPointsState';
 import { LlmFailure, toLlmFailure, type LlmClient } from '../llm/types';
@@ -95,11 +96,10 @@ export class AssistantService {
 
     const transcript = store.listTranscript(req.meetingId);
     const at = transcript.findIndex((u) => u.id === req.utteranceId);
-    const labels = this.speakerLabels(req.meetingId);
+    const labels = this.speakers(req.meetingId, req.targetLang).name;
     const around = transcript.slice(Math.max(0, at - EXPLAIN_CONTEXT_BEFORE), at + 1 + EXPLAIN_CONTEXT_AFTER);
     const context = around.map((u) => ({ speaker: labels(u.speakerKey), text: u.text, target: u.id === req.utteranceId }));
-    const haystack = around.map((u) => u.text).join('\n').toLowerCase();
-    const glossary = store.listGlossary().filter((g) => g.term.trim() !== '' && haystack.includes(g.term.trim().toLowerCase())).slice(0, 30);
+    const glossary = glossaryIn(meetingGlossary(store, req.meetingId), [...around.map((u) => u.text), selection], 30);
     const user = explainUserMessage({ context, glossary, sentence: sentence.text, selection });
 
     this.run(req.requestId, req.meetingId, 'explain', req.targetLang, EXPLAIN_MODEL, user.length, async (signal, emit) => {
@@ -139,12 +139,20 @@ export class AssistantService {
     if (!store.getMeeting(req.meetingId)) throw new Error('Unknown meeting.');
     const transcript = store.listTranscript(req.meetingId);
     if (transcript.length === 0) throw new Error('Nothing has been captioned in this meeting yet.');
-    const labels = this.speakerLabels(req.meetingId);
+    const speakers = this.speakers(req.meetingId, req.targetLang);
+    const labels = speakers.name;
     const all: TranscriptLine[] = transcript.map((u, i) => ({ n: i + 1, speaker: labels(u.speakerKey), text: u.text }));
     const byNumber = new Map(transcript.map((u, i) => [i + 1, { utteranceId: u.id, turnId: u.turnId }]));
     const fitted = fitTranscript(all);
     const keyPoints = this.keyPointsText(req.meetingId, req.targetLang, labels);
-    const user = askUserMessage({ question: req.question, lines: fitted.lines, omitted: fitted.omitted, keyPoints });
+    const user = askUserMessage({
+      question: req.question,
+      lines: fitted.lines,
+      omitted: fitted.omitted,
+      keyPoints,
+      reader: readerLine(speakers),
+      glossary: glossaryWithin(meetingGlossary(store, req.meetingId), GLOSSARY_PROMPT_CHARS),
+    });
 
     this.run(
       req.requestId,
@@ -246,9 +254,9 @@ export class AssistantService {
     this.settled.add(task);
   }
 
-  private speakerLabels(meetingId: MeetingId): (speakerKey: string) => string {
-    const labels = new Map(this.deps.store.listSpeakers(meetingId).map((s) => [s.speakerKey, speakerLabel(s)]));
-    return (key) => labels.get(key) ?? 'Speaker';
+  /** Speaker names as the answer's language shows them (shared with every other Claude feature). */
+  private speakers(meetingId: MeetingId, lang: string): PromptSpeakers {
+    return promptSpeakers(this.deps.store.listSpeakers(meetingId), lang);
   }
 
   /** The stored key-points state (written by the summariser, when there is one) as plain lines, read with the summariser's own reader. */
