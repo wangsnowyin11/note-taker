@@ -535,6 +535,7 @@ select {
 
 /* Settings: the Claude connection's status line and its test button. */
 .connection-status {
+  grid-column: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

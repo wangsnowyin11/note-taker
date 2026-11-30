@@ -938,7 +938,7 @@ describe('SettingsView: Claude connection', () => {
     const { unmount } = await act(async () =>
       render(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llmApi(notLoggedIn, { ok: false, backend: 'claude-subscription', error: notLoggedIn.error! })} />),
     );
-    expect(screen.getByTestId('llm-status').textContent).toBe('Claude is not signed in on this Mac.');
+    expect(screen.getByTestId('llm-status').textContent).toBe('Claude Code is not signed in on this Mac.');
     expect(screen.getByTestId('llm-status').className).toContain('badge-warn');
     expect(screen.getByTestId('llm-connection').textContent).toContain('claude auth login');
     unmount();

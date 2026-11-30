@@ -242,18 +242,20 @@ function ClaudeConnectionField(props: {
   };
 
   const info = LLM_BACKENDS[current];
+  const needsSignIn = !testing && status?.backend === current && status.error?.code === 'not-logged-in';
   const line = testing
     ? 'Testing…'
     : status?.backend !== current
       ? ''
-      : status.state === 'error'
-        ? (status.error?.message ?? 'Not working.')
-        : status.state === 'ready'
-          ? (tested ?? 'Working.')
-          : current === 'claude-subscription'
-            ? 'Not tested yet. Press Test connection to check the sign-in.'
-            : 'Not tested yet.';
-  const needsSignIn = !testing && status?.backend === current && status.error?.code === 'not-logged-in';
+      : needsSignIn
+        ? 'Claude Code is not signed in on this Mac.' // the how-to follows; the general message would repeat it
+        : status.state === 'error'
+          ? (status.error?.message ?? 'Not working.')
+          : status.state === 'ready'
+            ? (tested ?? 'Working.')
+            : current === 'claude-subscription'
+              ? 'Not tested yet. Press Test connection to check the sign-in.'
+              : 'Not tested yet.';
 
   return (
     <div className="field" data-testid="llm-connection">
