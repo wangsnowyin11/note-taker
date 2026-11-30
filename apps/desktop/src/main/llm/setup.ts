@@ -55,9 +55,20 @@ function createDevFake(env: NodeJS.ProcessEnv): FakeLlmClient {
   const echo = echoTranslation({ firstDelayMs: Number.isFinite(delay) ? delay : 120, chunkDelayMs: 12 });
   let failOnce = env.NOTE_TAKER_FAKE_LLM_FAIL_ONCE || null;
   const script: FakeScript = (req, index) => {
-    if (failOnce && (req.messages.at(-1)?.content ?? '').includes(failOnce)) {
+    // Translation requests only: an Explain or Ask request that merely quotes that sentence as context is not the target.
+    if (failOnce && /<sentences\b/.test(req.messages.at(-1)?.content ?? '') && (req.messages.at(-1)?.content ?? '').includes(failOnce)) {
       failOnce = null;
       return { firstDelayMs: 60, error: new LlmFailure('overloaded') };
+    }
+    // M3 assistant, for UI checks: an explanation that names what was asked, and an answer with two citations
+    // (or "not in the meeting" for a question about the budget).
+    const user = req.messages.at(-1)?.content ?? '';
+    const explained = /<explain kind="(\w+)">([\s\S]*?)<\/explain>/.exec(user);
+    if (explained) return { chunks: ['⟦explain ', `${explained[1]}⟧ `, explained[2]!], firstDelayMs: Number.isFinite(delay) ? delay : 120, chunkDelayMs: 12 };
+    const question = /<question>([\s\S]*?)<\/question>/.exec(user);
+    if (question) {
+      const missing = /budget/i.test(question[1]!);
+      return { chunks: missing ? ['NOT_', 'FOUND\n', '⟦not mentioned in the meeting⟧'] : ['FOUND\n', '⟦answer⟧ ', question[1]!, ' [1]', '[2]'], firstDelayMs: Number.isFinite(delay) ? delay : 120, chunkDelayMs: 12 };
     }
     return echo(req, index);
   };

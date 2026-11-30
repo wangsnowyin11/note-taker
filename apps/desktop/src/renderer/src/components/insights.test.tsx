@@ -117,6 +117,13 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
         return () => uiListeners.delete(listener);
       },
     },
+    // M3 assistant (Explain and Ask): present in the app, not under test here.
+    assistant: {
+      explain: vi.fn(async (_req: unknown): Promise<{ cached: string | null }> => ({ cached: null })),
+      ask: vi.fn(async (_req: unknown) => undefined),
+      cancel: vi.fn(async (_id: string) => undefined),
+      askHistory: vi.fn(async (_id: string) => []),
+    },
     insights: {
       openKeyPoints: vi.fn(async (_id: string) => options.snapshot ?? null),
       closeKeyPoints: vi.fn(async (_id: string) => undefined),

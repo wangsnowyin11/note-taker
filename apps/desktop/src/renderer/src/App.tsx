@@ -13,6 +13,8 @@ import {
   type UtteranceId,
 } from '@shared/index';
 import { useApi } from './api';
+import { AskPanel } from './components/AskPanel'; // M3 assistant
+import { AssistantLayer } from './components/Assistant'; // M3 assistant
 import { CaptionList } from './components/CaptionList';
 import { CatchUpButton, CatchUpCard } from './components/CatchUp';
 import { EditableTitle } from './components/EditableTitle';
@@ -200,6 +202,12 @@ export function App(): React.JSX.Element {
   const shownError = error && error !== dismissed ? error : null;
   const defaultStart = { scenario: defaultScenario, title: '' };
 
+  /* ---- M3 assistant ---- */
+  // An Ask citation in a saved meeting: that page shows the sentence with its own (M3-H) scroll-to-source.
+  const [meetingFocus, setMeetingFocus] = useState<{ utteranceId: UtteranceId; nonce: number } | null>(null);
+  const askMeetingId = view.name === 'live' ? live.meetingId : view.name === 'meeting' ? view.id : null;
+  /* ---- end M3 assistant ---- */
+
   const openMeeting = (id: MeetingId): void => {
     // The meeting in session is shown live, not as a saved copy.
     go(id === session.meetingId ? { name: 'live' } : { name: 'meeting', id });
@@ -252,6 +260,8 @@ export function App(): React.JSX.Element {
         </button>
       </header>
 
+      {/* M3 assistant: explain popover and cited-sentence marking for everything inside. */}
+      <AssistantLayer preferredLang={preferredLang}>
       <main className="main">
         {view.name === 'live' && (
           <div className="live">
@@ -301,10 +311,11 @@ export function App(): React.JSX.Element {
         )}
         {view.name === 'meetings' && <MeetingsView activeMeetingId={session.meetingId} activeMode={session.mode} onOpen={openMeeting} />}
         {view.name === 'meeting' && (
-          <MeetingTranscript key={view.id} meetingId={view.id} preferredLang={preferredLang} onBack={() => go({ name: 'meetings' })} />
+          <MeetingTranscript key={view.id} meetingId={view.id} preferredLang={preferredLang} onBack={() => go({ name: 'meetings' })} showSentence={meetingFocus} />
         )}
         {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} />}
       </main>
+      </AssistantLayer>
 
       <SessionBar
         session={session}
@@ -320,6 +331,13 @@ export function App(): React.JSX.Element {
               minutes={settings?.settings.catchUpMinutes ?? DEFAULT_SETTINGS.catchUpMinutes}
               shortcut={catchUpShortcut ? formatAccelerator(catchUpShortcut, IS_MAC) : null}
               onClick={catchUp}
+            />
+            {/* M3 assistant: Ask, for the meeting on screen. A citation shows its sentence the way a key point does. */}
+            <AskPanel
+              meetingId={askMeetingId}
+              hasText={view.name === 'meeting' || turns.length > 0}
+              preferredLang={preferredLang}
+              onCite={(citation) => (view.name === 'meeting' ? setMeetingFocus((previous) => ({ utteranceId: citation.utteranceId, nonce: (previous?.nonce ?? 0) + 1 })) : showSource(citation.utteranceId))}
             />
           </>
         }

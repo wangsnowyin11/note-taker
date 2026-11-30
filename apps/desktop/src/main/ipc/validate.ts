@@ -22,6 +22,7 @@ import {
   type TranslateTurnRequest,
   type TranslationReason,
 } from '@shared/commands';
+import { ASK_QUESTION_MAX, EXPLAIN_SELECTION_MAX, type AskRequest, type ExplainRequest } from '@shared/assistant'; // M3 assistant
 import { CATCH_UP_MINUTES_RANGE, MEETING_TITLE_MAX, SCENARIOS, type Scenario } from '@shared/domain';
 import { isLangCode } from '@shared/lang';
 import type { SettingsPatch } from '@shared/settings';
@@ -157,6 +158,31 @@ function flag(value: unknown): boolean {
 }
 /* ---- end workstream G ---- */
 
+/* ---- M3 assistant (Explain and Ask) ---- */
+function explainRequest(value: unknown): ExplainRequest {
+  const obj = asObject(value, 'request');
+  const req: ExplainRequest = {
+    requestId: asId(obj.requestId, 'requestId'),
+    meetingId: asId(obj.meetingId, 'meetingId'),
+    utteranceId: asId(obj.utteranceId, 'utteranceId'),
+    targetLang: asLang(obj.targetLang, 'targetLang'),
+  };
+  if (obj.selection !== undefined && obj.selection !== null) {
+    if (typeof obj.selection !== 'string' || obj.selection.length > EXPLAIN_SELECTION_MAX) fail(`selection must be text of at most ${EXPLAIN_SELECTION_MAX} characters`);
+    const selection = obj.selection.replace(/\s+/g, ' ').trim();
+    if (selection !== '') req.selection = selection;
+  }
+  return req;
+}
+
+function askRequest(value: unknown): AskRequest {
+  const obj = asObject(value, 'request');
+  if (typeof obj.question !== 'string') fail('question must be text');
+  const question = obj.question.replace(/\s+/g, ' ').trim();
+  if (question === '' || question.length > ASK_QUESTION_MAX) fail(`question must be 1 to ${ASK_QUESTION_MAX} characters`);
+  return { requestId: asId(obj.requestId, 'requestId'), meetingId: asId(obj.meetingId, 'meetingId'), question, targetLang: asLang(obj.targetLang, 'targetLang') };
+}
+/* ---- end M3 assistant ---- */
 /* ---- M3-H ---- */
 function catchUp(value: unknown): CatchUpRequest {
   const obj = asObject(value, 'request');
@@ -196,6 +222,12 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'translation.cancelAll': (raw) => asId(raw, 'meeting id'),
   'llm.getStatus': none,
   'llm.test': none,
+  /* ---- M3 assistant ---- */
+  'assistant.explain': explainRequest,
+  'assistant.ask': askRequest,
+  'assistant.cancel': (raw) => asId(raw, 'request id'),
+  'assistant.askHistory': (raw) => asId(raw, 'meeting id'),
+  /* ---- end M3 assistant ---- */
   /* ---- M2 workstream G ---- */
   'overlay.getState': none,
   'overlay.setVisible': flag,

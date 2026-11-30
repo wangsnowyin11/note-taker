@@ -396,6 +396,158 @@ try {
     assert(latency().filter((e) => !e.cached).length === latency().slice(0, entries).filter((e) => !e.cached).length, 'a stored translation was requested again');
   });
 
+  /* ------------------------------------------------- M3 assistant (Explain and Ask) */
+  const assistantLog = join(userData, 'assistant-latency.jsonl');
+  const assistantEntries = () => (existsSync(assistantLog) ? readFileSync(assistantLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  /** A real click (press and release) in the middle of an element's first line. */
+  const clickAt = async (selectorBody) => {
+    const at = await page(`const el = (() => { ${selectorBody} })(); const r = el.getClientRects()[0]; return { x: r.left + Math.min(r.width / 2, 60), y: r.top + r.height / 2 };`);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  };
+  const pressKey = async (key, code, vk) => {
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, ...(key === 'Enter' ? { text: '\r' } : {}) });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+  };
+  const sentenceOf = (piece) => `return [...document.querySelectorAll('.sentence')].find((s) => s.textContent.includes(${JSON.stringify(piece)}));`;
+  const popover = `document.querySelector('[data-testid=explain-popover]')`;
+
+  await check('assistant: explain: a click on a sentence opens a popover with the streamed explanation, moves no caption text, closes with Escape, and is instant the second time', async () => {
+    await until(idle, 'the replay to finish');
+    await until(`return document.querySelectorAll('[data-testid=turn]').length === 6;`, 'the transcript on screen');
+    const piece = 'Sounds good';
+    const layout = () => page(`return { tops: [...document.querySelectorAll('[data-testid=turn]')].map((t) => Math.round(t.getBoundingClientRect().top * 10) / 10), scroll: document.querySelector('.captions-scroll').scrollTop,
+      text: [...document.querySelectorAll('.turn-text')].map((t) => t.textContent).join('|') };`);
+    const before = await layout();
+    const t0 = Date.now();
+    await clickAt(sentenceOf(piece));
+    await until(`return ${popover}?.dataset.status === 'done';`, 'the explanation');
+    const shown = await page(`const p = ${popover}; const r = p.getBoundingClientRect(); const s = (() => { ${sentenceOf(piece)} })().getBoundingClientRect();
+      const bar = document.querySelector('.session-bar').getBoundingClientRect(); const top = document.querySelector('.top-bar').getBoundingClientRect();
+      return { text: p.querySelector('.explain-text').textContent, what: p.querySelector('.explain-what').textContent, role: p.getAttribute('role'), side: p.dataset.side,
+        coversSentence: !(r.bottom <= s.top || r.top >= s.bottom), inside: r.top >= top.bottom && r.bottom <= bar.top && r.left >= 0 && r.right <= innerWidth };`);
+    console.log(`      explanation complete ${Date.now() - t0} ms after the click (fake backend answers after 120 ms; the click waits 220 ms for a double-click)`);
+    assert(shown.text === '⟦explain sentence⟧ Sounds good, talk next week.' && shown.what.startsWith('Sounds good') && shown.role === 'dialog', JSON.stringify(shown));
+    assert(!shown.coversSentence && shown.inside, `the popover covers its sentence or leaves the window: ${JSON.stringify(shown)}`);
+    const during = await layout();
+    assert(JSON.stringify(during) === JSON.stringify(before), `caption text or position changed: ${JSON.stringify([before, during])}`);
+    await pressKey('Escape', 'Escape', 27);
+    await until(`return !${popover};`, 'the popover to close');
+    assert(await page(`return document.querySelectorAll('[data-testid=turn]').length === 6 && !!document.querySelector('.captions-scroll');`), 'Escape left the captions');
+    // Again: served from the store.
+    const requests = assistantEntries().filter((e) => !e.cached).length;
+    await clickAt(sentenceOf(piece));
+    await until(`return ${popover}?.dataset.status === 'done';`, 'the stored explanation');
+    await sleep(200);
+    const log = assistantEntries();
+    assert(log.filter((e) => !e.cached).length === requests && log.at(-1).cached === true && log.at(-1).kind === 'explain', `the explanation was requested again: ${JSON.stringify(log.at(-1))}`);
+    // A click elsewhere closes it.
+    await clickAt(`return document.querySelector('.top-title');`);
+    await until(`return !${popover};`, 'the popover to close on a click elsewhere');
+  });
+
+  await check('assistant: explain: selecting a phrase shows an "Explain" chip and nothing else; the chip explains the phrase; a double-click opens nothing', async () => {
+    await until(idle, 'the replay to finish');
+    const piece = 'Thanks';
+    // A double-click selects a word: no popover, but the chip for the selected word.
+    const at = await page(`const el = (() => { ${sentenceOf(piece)} })(); const r = el.getClientRects()[0]; return { x: r.left + 12, y: r.top + r.height / 2 };`);
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount });
+    await sleep(500);
+    const afterDouble = await page(`return { popover: !!${popover}, chip: !!document.querySelector('[data-testid=explain-chip]'), selected: getSelection().toString() };`);
+    assert(!afterDouble.popover && afterDouble.chip && afterDouble.selected.trim() === 'Thanks', JSON.stringify(afterDouble));
+    const copied = await page(`return getSelection().toString();`);
+    assert(copied.trim() === 'Thanks', 'the selection was lost');
+    await clickAt(`return document.querySelector('[data-testid=explain-chip]');`);
+    await until(`return ${popover}?.dataset.status === 'done';`, 'the explanation of the phrase');
+    const text = await page(`return ${popover}.querySelector('.explain-text').textContent;`);
+    assert(text === '⟦explain phrase⟧ Thanks', text);
+    const d = assistantEntries().at(-1);
+    assert(d.kind === 'explain' && d.outcome === 'ok' && d.firstTextMs >= 100 && d.firstTextMs < 1000, JSON.stringify(d));
+    await pressKey('Escape', 'Escape', 27);
+    await until(`return !${popover};`, 'the popover to close');
+    // The translate button still does its own thing, and opens no explanation.
+    await page(`getSelection().removeAllRanges(); [...document.querySelectorAll('[data-testid=turn]')].find((t) => t.textContent.includes('Thanks')).querySelector('[data-testid=translate-button]').click();`);
+    await until(`return [...document.querySelectorAll('[data-testid=turn]')].find((t) => t.textContent.includes('Thanks')).dataset.display === 'preferred';`, 'the translate button to work');
+    await sleep(400);
+    assert(!(await page(`return !!${popover};`)), 'the translate button opened an explanation');
+    await page(`[...document.querySelectorAll('[data-testid=turn]')].find((t) => t.textContent.includes('Thanks')).querySelector('[data-testid=translate-button]').click();`);
+  });
+
+  await check('assistant: ask: a streamed answer whose citations scroll to and mark the source sentence; "not mentioned" for a question outside the meeting; the history is kept with the meeting', async () => {
+    await until(idle, 'the replay to finish');
+    const input = `document.querySelector('[data-testid=ask] input')`;
+    const askIt = async (question) => {
+      await page(`${input}.focus();`);
+      await send('Input.insertText', { text: question });
+      await pressKey('Enter', 'Enter', 13);
+    };
+    assert(await page(`return !${input}.disabled;`), 'the Ask box is disabled although a meeting is on screen');
+    await askIt('What did they say about the launch?');
+    await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 1 && !document.querySelector('[data-testid=ask-pending]');`, 'the answer');
+    const first = await page(`const e = document.querySelector('[data-testid=ask-entry]'); return { q: e.querySelector('.ask-question').textContent, a: e.querySelector('.ask-answer').textContent, cites: [...e.querySelectorAll('.ask-cite')].map((b) => b.textContent) };`);
+    assert(first.q === 'What did they say about the launch?' && first.a.startsWith('⟦answer⟧ What did they say about the launch?') && first.cites.join() === '1,2', JSON.stringify(first));
+    assert(!first.a.includes('FOUND'), 'the flag line is shown');
+    // The second citation points at the second sentence of the meeting (a Chinese turn); it is brought into view and marked.
+    await page(`document.querySelectorAll('[data-testid=ask-entry] .ask-cite')[1].click();`);
+    await until(`return !!document.querySelector('.sentence-focus');`, 'the cited sentence to be marked');
+    const cited = await page(`const s = document.querySelector('.sentence-focus'); const r = s.getBoundingClientRect(); const list = document.querySelector('.captions-scroll').getBoundingClientRect();
+      return { text: s.textContent, visible: r.top >= list.top && r.bottom <= list.bottom, marked: document.querySelectorAll('.sentence-focus').length, panel: !!document.querySelector('[data-testid=ask-panel]') };`);
+    assert(cited.text.startsWith('我同意') && cited.visible && cited.marked === 1 && cited.panel, JSON.stringify(cited));
+    await until(`return !document.querySelector('.sentence-focus');`, 'the mark to fade', 6000);
+
+    await askIt('What is the budget?');
+    await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 2 && !document.querySelector('[data-testid=ask-pending]');`, 'the second answer');
+    const second = await page(`const e = document.querySelectorAll('[data-testid=ask-entry]')[1]; return { a: e.querySelector('.ask-answer').textContent, flagged: e.dataset.notInMeeting, cites: e.querySelectorAll('.ask-cite').length };`);
+    assert(second.a === '⟦not mentioned in the meeting⟧' && second.flagged === 'true' && second.cites === 0, JSON.stringify(second));
+    const lat = assistantEntries().filter((e) => e.kind === 'ask');
+    assert(lat.length === 2 && lat.every((e) => e.model === 'claude-sonnet-5-5' && e.outcome === 'ok' && e.firstTextMs < 1000), JSON.stringify(lat));
+    assert(!/launch\?|budget|answer⟧|explain /.test(readFileSync(assistantLog, 'utf8')) && !/What did they say|What is the budget|⟦answer⟧|⟦explain/.test(appLog), 'a question, an answer or an explanation is in a log');
+
+    // With "Catch me up" next to it, the Ask box still fits at the minimum window width, panel included.
+    await page(`${input}.focus();`);
+    await send('Emulation.setDeviceMetricsOverride', { width: 480, height: 360, deviceScaleFactor: 0, mobile: false });
+    await until(`return innerWidth === 480;`, 'the minimum window size');
+    await clickAt(`return ${input};`);
+    await sleep(300);
+    const narrow = await page(`const box = (el) => { const r = el.getBoundingClientRect(); return { left: Math.floor(r.left), right: Math.ceil(r.right), width: Math.round(r.width) }; };
+      const slot = document.querySelector('[data-slot=assist]');
+      return { doc: document.documentElement.scrollWidth, win: innerWidth, input: box(${input}), ask: box([...slot.querySelectorAll('button')].find((b) => b.textContent === 'Ask')),
+        catchUp: box([...slot.querySelectorAll('button')].find((b) => /Catch me up/.test(b.textContent))), indicator: box(document.querySelector('.indicator')),
+        panel: document.querySelector('[data-testid=ask-panel]') ? box(document.querySelector('[data-testid=ask-panel]')) : null };`);
+    await send('Emulation.clearDeviceMetricsOverride');
+    const inside = (b) => b && b.left >= 0 && b.right <= narrow.win;
+    assert(narrow.doc <= narrow.win && inside(narrow.input) && inside(narrow.ask) && inside(narrow.catchUp) && inside(narrow.indicator) && inside(narrow.panel), `at 480 px: ${JSON.stringify(narrow)}`);
+    assert(narrow.input.width >= 120, `the Ask box is only ${narrow.input.width} px wide at 480 px`);
+    // At the default width everything in the bar is on one line (the assist area does not wrap under itself).
+    const barHeight = await page(`return Math.round(document.querySelector('.session-bar').getBoundingClientRect().height);`);
+    assert(barHeight <= 56, `the bottom bar is ${barHeight} px tall at the default width`);
+
+    // Escape closes the panel and stays on the page; the saved meeting has the same history.
+    await page(`${input}.focus();`);
+    await pressKey('Escape', 'Escape', 27);
+    await until(`return !document.querySelector('[data-testid=ask-panel]');`, 'the panel to close');
+    const id = await page(`return (await ${api}.meetings.list()).find((m) => m.title.startsWith('Sample: mixed')).id;`);
+    const stored = await page(`return await ${api}.assistant.askHistory(${JSON.stringify(id)});`);
+    assert(stored.length === 2 && stored[0].citations.length === 2 && stored[1].notInMeeting === true, JSON.stringify(stored));
+    await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
+    await until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Sample: mixed'));`, 'the meetings list');
+    assert(await page(`return ${input}.disabled;`), 'the Ask box is enabled with no meeting on screen');
+    await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Sample: mixed')).click();`);
+    await until(`return document.querySelectorAll('[data-testid=turn]').length === 6 && !${input}.disabled;`, 'the saved transcript');
+    await clickAt(`return ${input};`);
+    await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 2;`, 'the history in the saved meeting');
+    // Explain works on a saved transcript too.
+    await pressKey('Escape', 'Escape', 27);
+    await page(`(() => { ${sentenceOf('Sounds good')} })().scrollIntoView({ block: 'center' });`);
+    await sleep(300);
+    await clickAt(sentenceOf('Sounds good'));
+    await until(`return ${popover}?.dataset.status === 'done';`, 'an explanation in the saved transcript');
+    await pressKey('Escape', 'Escape', 27);
+    await until(`return !${popover};`, 'the popover to close');
+    assert(await page(`return document.querySelectorAll('[data-testid=turn]').length === 6;`), 'Escape left the saved transcript while a popover was open');
+    await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Live').click();`);
+  });
+  /* ------------------------------------------------- end M3 assistant */
+
   await check('saved transcript: "Translate all" runs with progress, translates every other-language turn and leaves the rest; "Show original" goes back', async () => {
     await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
     await until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Sample: mixed'));`, 'the meetings list');

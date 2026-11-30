@@ -15,14 +15,15 @@ import { MeetingKind, meetingDuration } from './MeetingsView';
 type Props = {
   meetingId: MeetingId;
   preferredLang: LangCode;
-  onBack: () => void;
+  onBack: () => void;  /** M3 assistant: a sentence to bring into view and highlight (an Ask citation); a new `nonce` asks again. */
+  showSentence?: { utteranceId: UtteranceId; nonce: number } | null;
 };
 
 /**
  * A saved meeting, read-only, in the same caption view as a live one. Speaker
  * names can still be corrected; the text cannot change.
  */
-export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): React.JSX.Element {
+export function MeetingTranscript({ meetingId, preferredLang, onBack, showSentence }: Props): React.JSX.Element {
   const api = useApi();
   const [state, dispatch] = useReducer(transcriptReducer, meetingId, emptyTranscript);
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading');
@@ -35,6 +36,12 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): 
   const [focus, setFocus] = useState<{ utteranceId: UtteranceId; nonce: number } | null>(null);
   const showSource = (utteranceId: UtteranceId): void => setFocus((previous) => ({ utteranceId, nonce: (previous?.nonce ?? 0) + 1 }));
   /* ---- end M3-H ---- */
+  // M3 assistant: an Ask citation uses the same scroll-to-source as a key point.
+  const showSentenceNonce = showSentence?.nonce;
+  useEffect(() => {
+    if (showSentence) showSource(showSentence.utteranceId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new request is the only trigger
+  }, [showSentenceNonce]);
 
   useEffect(() => {
     let cancelled = false;

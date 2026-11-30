@@ -3,6 +3,7 @@ import type { HotkeyStatus } from '@shared/hotkeys';
 import type { SettingsView } from '@shared/settings';
 import type { AppEvent } from '@shared/events';
 import { sameLang } from '@shared/lang';
+import type { AssistantService } from '../assistant'; // M3 assistant
 import type { InsightsService } from '../insights';
 import type { LlmService } from '../llm';
 import { getPlatform, type Platform, type PrivacyPane } from '../platform';
@@ -40,6 +41,8 @@ export function createCommandHandlers(deps: {
   settings: SettingsStore;
   translation: Pick<TranslationService, 'request' | 'setDisplayLang' | 'translateAll' | 'cancelAll' | 'cancelMeeting' | 'preferredLangChanged'>;
   llm: Pick<LlmService, 'status' | 'test'>;
+  /** M3 assistant (Explain and Ask). */
+  assistant: Pick<AssistantService, 'explain' | 'ask' | 'cancel'>;
   /** M3-H: key points and "Catch me up". */
   insights: Pick<
     InsightsService,
@@ -97,6 +100,12 @@ export function createCommandHandlers(deps: {
     'translation.cancelAll': (id) => translation.cancelAll(id),
     'llm.getStatus': () => llm.status(),
     'llm.test': () => llm.test(),
+    /* ---- M3 assistant ---- */
+    'assistant.explain': (req) => deps.assistant.explain(req),
+    'assistant.ask': (req) => deps.assistant.ask(req),
+    'assistant.cancel': (requestId) => deps.assistant.cancel(requestId),
+    'assistant.askHistory': (meetingId) => store.listAsks(meetingId),
+    /* ---- end M3 assistant ---- */
     /* ---- M3-H ---- */
     'keypoints.open': (id, context) => insights.openKeyPoints(id, context.senderId),
     'keypoints.close': (id, context) => insights.closeKeyPoints(id, context.senderId),

@@ -170,6 +170,21 @@ text once. Below 860 px the panel is a sheet over the captions and nothing re-wr
   the scroll position: turns above stay put, turns below move by the turn's change in height.
   While following a live session the list stays pinned to the newest line, as for any new text.
 
+## Explain and Ask (M3)
+
+- `components/Assistant.tsx` (`AssistantLayer`) wraps the main area of the full window. It owns
+  the explain popover and the selection chip and provides `lib/assistantContext`: a turn row
+  inside it reports plain clicks on sentences.
+  A window without the layer (the compact overlay) has neither; its rows are unchanged.
+- A click explains after `CLICK_SETTLE_MS` unless a double-click or a selection follows; a
+  selection inside one sentence shows the "Explain" chip. The popover is `position: fixed`, so
+  caption text never moves; Escape and a click elsewhere close it.
+- `components/AskPanel.tsx` is the Ask box in the bottom bar's assist slot and its panel. A
+  citation calls `onCite`, which uses the same "showing a source sentence" mechanism as key points
+  (`focus` on `CaptionList`; in a saved meeting `MeetingTranscript`'s `showSentence` prop).
+- `state/assistant.ts` has both pure reducers (`explainReducer`, `askReducer`); `lib/askText.ts`
+  splits an answer into text and citations.
+
 ## Keyboard
 
 Cmd+, Settings (app menu "Settings…"; the menu reaches the page through `menu.subscribe`) ·

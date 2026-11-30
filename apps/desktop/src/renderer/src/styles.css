@@ -1563,3 +1563,204 @@ select {
   }
 }
 /* ---- end M3-H ---- */
+
+/* ------------------------------------------------ M3 assistant (Explain and Ask) */
+
+/* A finished sentence can be clicked for an explanation: a dotted underline on hover, no layout change. */
+.turn-text-explainable .sentence:not(.sentence-waiting):hover {
+  text-decoration: underline dotted color-mix(in srgb, var(--text-muted) 70%, transparent);
+  text-underline-offset: 4px;
+}
+
+.explain-chip {
+  position: fixed;
+  z-index: 40;
+  transform: translateX(-50%);
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 22px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 18%);
+  cursor: pointer;
+}
+
+.explain-chip:hover {
+  background: var(--bg-hover);
+}
+
+.explain-popover {
+  position: fixed;
+  z-index: 41;
+  width: min(380px, calc(100vw - 24px));
+  max-height: min(260px, 50vh);
+  overflow-y: auto;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 22%);
+}
+
+.explain-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.explain-what {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.explain-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.explain-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.explain-text {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.explain-loading {
+  color: var(--text-muted);
+}
+
+.explain-error {
+  color: var(--danger);
+}
+
+/* Ask: the box in the bottom bar and the panel above it. */
+/*
+ * Not positioned itself: the panel is placed against the bar (which is `position: relative`), so
+ * it stays inside the window however narrow the box gets. The box keeps a usable width; when the
+ * bar is too full for it (the 480 px minimum window), the assist area wraps to a line of its own.
+ */
+.ask {
+  flex: 1 1 170px;
+  min-width: 150px;
+  max-width: 420px;
+}
+
+.session-bar-slot {
+  flex: 1 1 270px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.ask-form {
+  display: flex;
+  gap: 6px;
+}
+
+.ask-input {
+  flex: 1;
+  min-width: 80px;
+}
+
+.ask-panel {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 6px);
+  z-index: 30;
+  width: min(440px, calc(100% - 24px));
+  max-height: min(420px, 60vh);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-raised);
+  box-shadow: 0 6px 24px rgb(0 0 0 / 22%);
+}
+
+.ask-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ask-scroll {
+  overflow-y: auto;
+  padding: 4px 12px 10px;
+}
+
+.ask-entry + .ask-entry {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.ask-question {
+  margin: 6px 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.ask-answer {
+  margin: 0;
+  font-size: 14px;
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.ask-cite {
+  display: inline-block;
+  min-width: 18px;
+  height: 16px;
+  margin: 0 1px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  vertical-align: 2px;
+  cursor: pointer;
+}
+
+.ask-cite:hover {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.ask-cite-pending {
+  cursor: default;
+  opacity: 0.6;
+}
+/* ------------------------------------------------ end M3 assistant */
