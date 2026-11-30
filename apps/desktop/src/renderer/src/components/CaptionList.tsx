@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { LangCode, Speaker, SpeakerKey } from '@shared/index';
+import { formatTimelinePosition, nearestTurnId, type LangCode, type Speaker, type SpeakerKey, type StoredBookmark } from '@shared/index';
 import { useCaptionZoom } from '../lib/captionZoom';
 import { classifyTurnsChange, resolveAnchor } from '../lib/followAnchor';
 import { estimateTurnHeight } from '../lib/text';
@@ -25,10 +25,13 @@ type Props = {
   label: string;
   /** Shown instead of the list when there are no turns. */
   empty: React.ReactNode;
+  /** M3: moments the user marked; each shows as a thin marker above the turn it falls in. */
+  bookmarks?: readonly StoredBookmark[];
   /**
    * M3-H: a sentence to show. The list scrolls to it (and stops following the
    * live edge, like any scroll up) and the sentence is highlighted briefly.
-   * A new `nonce` shows the same sentence again.
+   * A new `nonce` shows the same sentence again. Search results, note citations
+   * and bookmarks use the same mechanism.
    */
   focus?: { utteranceId: string; nonce: number } | null;
 };
@@ -59,7 +62,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
  *    are added below and counted on the "Jump to live" button.
  */
 export function CaptionList(props: Props): React.JSX.Element {
-  const { turns, speakers, meetingStartedAt, preferredLang, live, meetingKey, onRename, label, empty } = props;
+  const { turns, speakers, meetingStartedAt, preferredLang, live, meetingKey, onRename, label, empty, bookmarks } = props;
   const focus = props.focus ?? null;
   const scrollRef = useRef<HTMLDivElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
@@ -207,6 +210,20 @@ export function CaptionList(props: Props): React.JSX.Element {
     return () => observer.disconnect();
   }, [settle, turns.length === 0]);
 
+  /* ---- M3 "After the meeting": bookmark markers (going to a sentence uses H's `focus`, below) ---- */
+  const marksByTurn = useMemo(() => {
+    const map = new Map<string, StoredBookmark[]>();
+    if (!bookmarks || bookmarks.length === 0) return map;
+    const spans = turns.map((view) => view.turn);
+    for (const bookmark of bookmarks) {
+      const turnId = nearestTurnId(bookmark.atMs, spans);
+      if (turnId) map.set(turnId, [...(map.get(turnId) ?? []), bookmark]);
+    }
+    return map;
+  }, [bookmarks, turns]);
+
+  /* ---- end "After the meeting" ---- */
+
   const onScroll = (): void => {
     const el = scrollRef.current;
     if (!el) return;
@@ -313,6 +330,12 @@ export function CaptionList(props: Props): React.JSX.Element {
               if (!view) return null;
               return (
                 <div key={item.key} data-index={item.index} ref={virtualizer.measureElement} className="captions-row">
+                  {marksByTurn.get(view.turn.id)?.map((bookmark) => (
+                    <div key={bookmark.id} className="bookmark-marker" data-testid="bookmark-marker" title="You bookmarked this moment">
+                      <span aria-hidden="true">★</span> {formatTimelinePosition(bookmark.atMs)}
+                      {bookmark.label && <span className="bookmark-marker-label">{bookmark.label}</span>}
+                    </div>
+                  ))}
                   <TurnRow
                     view={view}
                     speaker={speakers[view.turn.speakerKey]}

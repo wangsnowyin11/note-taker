@@ -19,6 +19,8 @@ type Props = {
   onStop: () => void;
   /** M3: what goes in the assist area between the session controls and the indicator ("Catch me up", "Ask…"). */
   assist?: React.ReactNode;
+  /** M3: something to show next to Stop while a session runs (the bookmark button). */
+  whileRunning?: React.ReactNode;
 };
 
 /**
@@ -26,7 +28,7 @@ type Props = {
  * area for the M3 "Catch me up" and "Ask" buttons, and the persistent
  * listening indicator on the right.
  */
-export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist }: Props): React.JSX.Element {
+export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist, whileRunning }: Props): React.JSX.Element {
   const [scenario, setScenario] = useState<Scenario | null>(null);
   const [title, setTitle] = useState('');
   const active = isSessionActive(session);
@@ -59,6 +61,7 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
             <span className="stop-glyph" aria-hidden="true" />
             Stop
           </button>
+          {whileRunning}
         </div>
       ) : (
         <form

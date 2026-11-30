@@ -78,8 +78,8 @@ describe('accelerators', () => {
 describe('hotkey table validation', () => {
   it('accepts the defaults, which are valid, distinct and not reserved', () => {
     expect(validateHotkeys(DEFAULT_HOTKEYS)).toEqual({ ok: true, hotkeys: DEFAULT_HOTKEYS });
-    expect(DEFAULT_HOTKEYS.bookmark).toBeNull(); // reserved for M3
-    expect(HOTKEY_INFO.bookmark.available).toBe(false);
+    expect(DEFAULT_HOTKEYS.bookmark).toBe('Control+Alt+B'); // available since M3
+    expect(HOTKEY_ACTIONS.every((action) => HOTKEY_INFO[action].available)).toBe(true);
   });
 
   it('fills a missing action with its default and keeps an explicit null', () => {
@@ -91,7 +91,7 @@ describe('hotkey table validation', () => {
     const result = validateHotkeys({ ...DEFAULT_HOTKEYS, toggleOverlay: 'alt+control+s' }, true);
     expect(result).toEqual({ ok: false, reason: 'Shortcut ⌃⌥S is already used for "Start or stop listening".' });
     const reserved = validateHotkeys({ ...DEFAULT_HOTKEYS, bookmark: 'Control+Alt+T' });
-    expect(reserved.ok).toBe(false); // also against the action reserved for later
+    expect(reserved.ok).toBe(false); // the bookmark shortcut counts like any other
   });
 
   it('refuses a reserved or malformed shortcut with a sentence', () => {
@@ -119,7 +119,7 @@ describe('HotkeyService', () => {
       { action: 'toggleSession', accelerator: 'Control+Alt+S', state: 'registered' },
       { action: 'toggleOverlay', accelerator: 'Control+Alt+O', state: 'registered' },
       { action: 'translateLatest', accelerator: 'Control+Alt+T', state: 'registered' },
-      { action: 'bookmark', accelerator: null, state: 'reserved' },
+      { action: 'bookmark', accelerator: 'Control+Alt+B', state: 'registered' },
       { action: 'catchUp', accelerator: 'Control+Alt+C', state: 'registered' }, // M3-H
     ]);
     registry.press('Control+Alt+O');
@@ -127,10 +127,12 @@ describe('HotkeyService', () => {
     expect(run.mock.calls).toEqual([['toggleOverlay'], ['translateLatest']]);
   });
 
-  it('never registers the reserved action, even with a shortcut set', () => {
-    const { registry, service } = setup();
-    const status = service.apply({ ...DEFAULT_HOTKEYS, bookmark: 'Control+Alt+B' });
-    expect(status.find((s) => s.action === 'bookmark')).toEqual({ action: 'bookmark', accelerator: 'Control+Alt+B', state: 'reserved' });
+  it('registers the bookmark shortcut (M3) and runs it', () => {
+    const { registry, run, service } = setup();
+    service.apply(DEFAULT_HOTKEYS);
+    registry.press('Control+Alt+B');
+    expect(run).toHaveBeenCalledExactlyOnceWith('bookmark');
+    expect(service.apply({ ...DEFAULT_HOTKEYS, bookmark: null }).find((s) => s.action === 'bookmark')).toEqual({ action: 'bookmark', accelerator: null, state: 'disabled' });
     expect([...registry.callbacks.keys()]).not.toContain('Control+Alt+B');
   });
 
@@ -138,7 +140,7 @@ describe('HotkeyService', () => {
     const { registry, run, service } = setup(['Control+Alt+O']);
     const status = service.apply(DEFAULT_HOTKEYS);
     expect(status.find((s) => s.action === 'toggleOverlay')?.state).toBe('unavailable');
-    expect(status.filter((s) => s.state === 'registered').map((s) => s.action)).toEqual(['toggleSession', 'translateLatest', 'catchUp']);
+    expect(status.filter((s) => s.state === 'registered').map((s) => s.action)).toEqual(['toggleSession', 'translateLatest', 'bookmark', 'catchUp']);
     registry.press('Control+Alt+S');
     expect(run).toHaveBeenCalledExactlyOnceWith('toggleSession');
   });
@@ -155,7 +157,7 @@ describe('HotkeyService', () => {
     const { registry, run, service } = setup();
     service.apply(DEFAULT_HOTKEYS);
     service.apply({ ...DEFAULT_HOTKEYS, toggleOverlay: 'Control+Alt+P', translateLatest: null });
-    expect([...registry.callbacks.keys()].sort()).toEqual(['Control+Alt+C', 'Control+Alt+P', 'Control+Alt+S']);
+    expect([...registry.callbacks.keys()].sort()).toEqual(['Control+Alt+B', 'Control+Alt+C', 'Control+Alt+P', 'Control+Alt+S']);
     registry.press('Control+Alt+O');
     registry.press('Control+Alt+P');
     expect(run.mock.calls).toEqual([['toggleOverlay']]);
@@ -214,7 +216,7 @@ describe('HotkeyService', () => {
     service.apply(DEFAULT_HOTKEYS);
     service.dispose();
     expect(registry.callbacks.size).toBe(0);
-    expect(service.status().map((s) => s.state)).toEqual(['disabled', 'disabled', 'disabled', 'reserved', 'disabled']);
+    expect(service.status().map((s) => s.state)).toEqual(['disabled', 'disabled', 'disabled', 'disabled', 'disabled']);
     expect(HOTKEY_ACTIONS).toHaveLength(5);
   });
 });

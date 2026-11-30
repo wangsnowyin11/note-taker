@@ -96,7 +96,7 @@ describe('overlay and hotkey settings (workstream G)', () => {
       overlayTextScale: 1,
       overlayClickThrough: false,
       overlayHideFromCapture: true,
-      hotkeys: { toggleSession: 'Control+Alt+S', toggleOverlay: 'Control+Alt+O', translateLatest: 'Control+Alt+T', bookmark: null },
+      hotkeys: { toggleSession: 'Control+Alt+S', toggleOverlay: 'Control+Alt+O', translateLatest: 'Control+Alt+T', bookmark: 'Control+Alt+B' },
     });
   });
 
@@ -116,7 +116,7 @@ describe('overlay and hotkey settings (workstream G)', () => {
     store.apply({ hotkeys: { ...store.get().hotkeys, toggleOverlay: 'cmd+shift+o', translateLatest: null } });
     const reread = new SettingsStore(file, secrets).get();
     expect(reread).toMatchObject({ overlayOpacity: 0.5, overlayTextScale: 1.4, overlayClickThrough: true, overlayHideFromCapture: false });
-    expect(reread.hotkeys).toEqual({ toggleSession: 'Control+Alt+S', toggleOverlay: 'Shift+Command+O', translateLatest: null, bookmark: null, catchUp: 'Control+Alt+C' });
+    expect(reread.hotkeys).toEqual({ toggleSession: 'Control+Alt+S', toggleOverlay: 'Shift+Command+O', translateLatest: null, bookmark: 'Control+Alt+B', catchUp: 'Control+Alt+C' });
   });
 
   it.each([
@@ -148,5 +148,15 @@ describe('overlay and hotkey settings (workstream G)', () => {
     expect(store.get().hotkeys).toEqual(DEFAULT_SETTINGS.hotkeys);
     expect(store.get().overlayOpacity).toBe(DEFAULT_SETTINGS.overlayOpacity);
     expect(store.get().keepRawAudio).toBe(true);
+  });
+});
+
+describe('notes settings (M3 "After the meeting")', () => {
+  it('writes notes automatically by default, in my language only, and persists a change', () => {
+    const store = new SettingsStore(file, secrets);
+    expect(store.get()).toMatchObject({ autoNotes: true, notesAlsoInMeetingLang: false });
+    store.apply({ autoNotes: false, notesAlsoInMeetingLang: true });
+    expect(new SettingsStore(file, secrets).get()).toMatchObject({ autoNotes: false, notesAlsoInMeetingLang: true });
+    expect(() => store.apply({ autoNotes: 'yes' } as never)).toThrow('autoNotes');
   });
 });

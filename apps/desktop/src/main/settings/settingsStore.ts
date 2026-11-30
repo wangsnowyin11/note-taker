@@ -129,6 +129,10 @@ function sanitize(input: Record<string, unknown>, onInvalid: 'default' | 'throw'
     keyPointsBackground: pick('keyPointsBackground', (v) => typeof v === 'boolean'),
     catchUpMinutes: pick('catchUpMinutes', (v) => Number.isInteger(v) && isInRange(v, CATCH_UP_MINUTES_RANGE)),
     /* ---- end M3-H ---- */
+    /* ---- M3 "After the meeting" ---- */
+    autoNotes: pick('autoNotes', (v) => typeof v === 'boolean'),
+    notesAlsoInMeetingLang: pick('notesAlsoInMeetingLang', (v) => typeof v === 'boolean'),
+    /* ---- end "After the meeting" ---- */
   };
 }
 

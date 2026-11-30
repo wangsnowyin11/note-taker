@@ -857,6 +857,7 @@ describe('TranslationService: changing "My language" (M2-D-05)', () => {
     let preferredLang = 'zh-Hans';
     const view = () => ({ settings: { preferredLang }, providerKeys: {}, secureStorageAvailable: true });
     const handlers = createCommandHandlers({
+      afterMeeting: {} as never,
       controller: {} as never,
       store: {} as never,
       settings: {

@@ -19,7 +19,8 @@ import { SettingsStore } from './settings/settingsStore';
 import { createShell, type Shell } from './shell';
 import { Store } from './store';
 import { LATENCY_FILE_NAME, LatencyLog, TranslationService } from './translation';
-import { broadcast, isTrustedSender, onPageGone } from './windows';
+import { createAfterMeeting } from './notes/setup';
+import { broadcast, broadcastUi, getMainWindow, isTrustedSender, onPageGone } from './windows';
 
 const log = createLogger('main');
 
@@ -76,6 +77,16 @@ async function main(): Promise<void> {
   /* ---- end M3-H ---- */
   let shell: Shell | null = null;
   let quitting = false;
+  /* ---- M3 "After the meeting": notes, bookmarks, history search, export ---- */
+  const afterMeeting = createAfterMeeting({
+    store,
+    llm,
+    settings,
+    getSession: () => controller.getState(),
+    broadcast: broadcastUi,
+    getDialogParent: getMainWindow,
+  });
+  /* ---- end "After the meeting" ---- */
   const controller = new SessionController({
     store,
     getSettings: () => settings.get(),
@@ -85,6 +96,8 @@ async function main(): Promise<void> {
       insights.onEvent(event); // M3-H
       // The menu-bar item follows the session state.
       if (event.type === 'session.state') shell?.sessionChanged(event.session);
+      // M3 "After the meeting": notes are written when a live meeting ends.
+      if (event.type === 'session.state') afterMeeting.sessionChanged(event.session);
     },
     pipeline: createPipelineFactory({ platform, settings, store }),
     meetingAudioDir: platform.paths.meetingAudioDir,
@@ -115,7 +128,14 @@ async function main(): Promise<void> {
     }
   });
 
-  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm, assistant, shell: ui, insights }), isTrustedSender);
+  // M3 "After the meeting": the global bookmark hotkey marks "now" in the meeting in session.
+  ui.hotkeys.setHandler('bookmark', () => afterMeeting.bookmarkNow());
+
+  registerCommandHandlers(
+    ipcMain,
+    createCommandHandlers({ controller, store, settings, translation, llm, assistant, shell: ui, insights, afterMeeting: afterMeeting.commands }),
+    isTrustedSender,
+  );
   installMenu(controller, ui);
 
   const win = ui.openMainWindow();
@@ -146,6 +166,7 @@ async function main(): Promise<void> {
     translation.dispose();
     assistant.dispose(); // M3 assistant
     insights.dispose(); // M3-H
+    afterMeeting.dispose();
     void llm.dispose();
     void controller
       .stop()

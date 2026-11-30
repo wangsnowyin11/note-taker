@@ -80,6 +80,25 @@ the place to fix it. Opacity, click-through and capture
 exclusion are window properties applied by the main process (`src/main/overlay`); text size is a
 CSS variable set here from the settings.
 
+## After the meeting (M3)
+
+- **Bookmarks.** `BookmarkButton` (bottom bar while a session runs, and the overlay's bar) and the
+  global hotkey both go through `bookmarks.add`; the list comes back as `bookmarks.changed` on the
+  `ui` channel, so every window shows the same markers. `CaptionList` draws a marker above the turn
+  a bookmark falls in (`nearestTurnId`), without touching `TurnRow`. Labels are edited in the
+  meeting's Bookmarks tab.
+- **Notes.** `NotesPanel` shows a meeting's notes per language: written on request, or by
+  themselves when a live meeting ends (Settings > Notes). Text streams in through `notes.progress`
+  (each event carries the complete text so far, so applying one twice changes nothing).
+  `lib/markdown.ts` reads the Markdown into a tree and `Markdown.tsx` renders it: no HTML is ever
+  produced from the model's text. A citation is a link `[12:34](#u-<sentence>)`; it renders as a
+  button that switches to the transcript and points at that sentence (`CaptionList`'s `focus` prop).
+- **Search.** The box on the Meetings page calls `meetings.search`; results are grouped by meeting
+  with the places to highlight already computed in the main process (`makeSnippet`), and a result
+  opens the saved transcript at its sentence.
+- State is in `state/afterMeeting.ts` (two small pure reducers and their hooks), apart from the
+  transcript reducer.
+
 ## Where later phases go
 
 | Feature | Place | Today |

@@ -124,6 +124,20 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       cancel: vi.fn(async (_id: string) => undefined),
       askHistory: vi.fn(async (_id: string) => []),
     },
+    // M3 "After the meeting": bookmarks, notes and search exist on the API; these tests do not use them.
+    bookmarks: {
+      add: vi.fn(async () => ({ meetingId: 'm1', atMs: 0, label: '', id: 1 })),
+      update: vi.fn(async (req: { meetingId: string; id: number; label: string }) => ({ meetingId: req.meetingId, atMs: 0, label: req.label, id: req.id })),
+      remove: vi.fn(async () => undefined),
+    },
+    notes: {
+      get: vi.fn(async (meetingId: string) => ({ meetingId, entries: [] })),
+      generate: vi.fn(async () => undefined),
+      cancel: vi.fn(async () => undefined),
+      copy: vi.fn(async () => undefined),
+      export: vi.fn(async () => ({ saved: false })),
+    },
+    search: { meetings: vi.fn(async (req: { query: string }) => ({ query: req.query, groups: [], truncated: false })) },
     insights: {
       openKeyPoints: vi.fn(async (_id: string) => options.snapshot ?? null),
       closeKeyPoints: vi.fn(async (_id: string) => undefined),

@@ -26,7 +26,9 @@ import type {
   TurnWithUtterances,
   Utterance,
   UtteranceId,
+  SessionMode,
 } from '@shared/domain';
+import type { StoredBookmark } from '@shared/afterMeeting';
 import type { LangCode, SourceLangSetting } from '@shared/lang';
 import type { AskEntry } from '@shared/assistant'; // M3 assistant
 import { MIGRATIONS } from './migrations';
@@ -41,6 +43,8 @@ export type NewMeeting = {
   sourceLang: SourceLangSetting;
   preferredLang: LangCode;
   audioDir?: string | null;
+  /** How the meeting is produced. Recorded since M3. */
+  mode?: SessionMode;
 };
 
 export type SearchOptions = {
@@ -65,6 +69,13 @@ export type SearchHit = {
 };
 
 /** A sentence waiting for translation, with its turn's speaker and language. */
+/** A sentence found by `searchMeetings`, with who said it. */
+export type MeetingSearchHit = SearchHit & { speakerKey: SpeakerKey };
+export type MeetingSearchResult = {
+  groups: { meeting: Meeting; titleMatch: boolean; hits: MeetingSearchHit[]; totalHits: number; speakers: Map<SpeakerKey, Speaker> }[];
+  truncated: boolean;
+};
+
 export type UntranslatedUtterance = Utterance & { speakerKey: SpeakerKey; sourceLang: LangCode };
 
 export type KeyPointsRecord = { meetingId: MeetingId; lang: LangCode; state: KeyPointsState; updatedAt: number };
@@ -153,10 +164,11 @@ export class Store {
       sourceLang: input.sourceLang,
       preferredLang: input.preferredLang,
       audioDir: input.audioDir ?? null,
+      ...(input.mode ? { mode: input.mode } : {}),
     };
     this.run(
-      `INSERT INTO meetings (id, title, scenario, started_at, ended_at, source_lang, preferred_lang, audio_dir)
-       VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`,
+      `INSERT INTO meetings (id, title, scenario, started_at, ended_at, source_lang, preferred_lang, audio_dir, mode)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
       meeting.id,
       meeting.title,
       meeting.scenario,
@@ -164,6 +176,7 @@ export class Store {
       meeting.sourceLang,
       meeting.preferredLang,
       meeting.audioDir,
+      input.mode ?? null,
     );
     return meeting;
   }
@@ -228,7 +241,7 @@ export class Store {
     const turns: TurnWithUtterances[] = this.listTurns(id).map((turn) => ({ ...turn, utterances: [] }));
     const byId = new Map(turns.map((turn) => [turn.id, turn]));
     for (const utterance of this.listUtterances(id)) byId.get(utterance.turnId)?.utterances.push(utterance);
-    return { meeting, speakers: this.listSpeakers(id), turns, translations: this.listTranslations(id) };
+    return { meeting, speakers: this.listSpeakers(id), turns, translations: this.listTranslations(id), bookmarks: this.listBookmarks(id) };
   }
 
   /* ---------------------------------------------------------------- speakers */
@@ -500,13 +513,14 @@ export class Store {
     };
   }
 
-  putNotes(notes: MeetingNotes): void {
+  putNotes(notes: MeetingNotes, updatedAt: number = Date.now()): void {
     this.run(
-      `INSERT INTO notes (meeting_id, lang, markdown) VALUES (?, ?, ?)
-       ON CONFLICT (meeting_id, lang) DO UPDATE SET markdown = excluded.markdown`,
+      `INSERT INTO notes (meeting_id, lang, markdown, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (meeting_id, lang) DO UPDATE SET markdown = excluded.markdown, updated_at = excluded.updated_at`,
       notes.meetingId,
       notes.lang,
       notes.markdown,
+      updatedAt,
     );
   }
 
@@ -517,20 +531,39 @@ export class Store {
       : null;
   }
 
-  addBookmark(bookmark: Bookmark): void {
-    this.run(
-      'INSERT INTO bookmarks (meeting_id, at_ms, label) VALUES (?, ?, ?)',
-      bookmark.meetingId,
-      bookmark.atMs,
-      bookmark.label,
-    );
+  /** Notes in every language they were written in, with when. */
+  listNotes(meetingId: MeetingId): (MeetingNotes & { updatedAt: number | null })[] {
+    return this.all('SELECT * FROM notes WHERE meeting_id = ? ORDER BY lang', meetingId).map((row) => ({
+      meetingId: row.meeting_id as string,
+      lang: row.lang as string,
+      markdown: row.markdown as string,
+      updatedAt: (row.updated_at as number | null) ?? null,
+    }));
   }
 
-  listBookmarks(meetingId: MeetingId): Bookmark[] {
+  /** Returns the bookmark as stored, with its id. */
+  addBookmark(bookmark: Bookmark): StoredBookmark {
+    const result = this.db
+      .prepare('INSERT INTO bookmarks (meeting_id, at_ms, label) VALUES (?, ?, ?)')
+      .run(bookmark.meetingId, Math.max(0, Math.round(bookmark.atMs)), bookmark.label);
+    return { meetingId: bookmark.meetingId, atMs: Math.max(0, Math.round(bookmark.atMs)), label: bookmark.label, id: Number(result.lastInsertRowid) };
+  }
+
+  /** False when the meeting has no such bookmark. */
+  updateBookmarkLabel(meetingId: MeetingId, id: number, label: string): boolean {
+    return this.run('UPDATE bookmarks SET label = ? WHERE pk = ? AND meeting_id = ?', label, id, meetingId) > 0;
+  }
+
+  removeBookmark(meetingId: MeetingId, id: number): boolean {
+    return this.run('DELETE FROM bookmarks WHERE pk = ? AND meeting_id = ?', id, meetingId) > 0;
+  }
+
+  listBookmarks(meetingId: MeetingId): StoredBookmark[] {
     return this.all('SELECT * FROM bookmarks WHERE meeting_id = ? ORDER BY at_ms, pk', meetingId).map((row) => ({
       meetingId: row.meeting_id as string,
       atMs: row.at_ms as number,
       label: row.label as string,
+      id: row.pk as number,
     }));
   }
 
@@ -740,6 +773,96 @@ export class Store {
     }));
   }
   /* ---- end M3-H ---- */
+  /**
+   * Search for the history view: the same matching as `search`, over every
+   * meeting, returned per meeting (newest first) with the first few matching
+   * sentences and the total number of matches. Titles are matched too.
+   * One statement with window functions, so a common word in hundreds of
+   * meetings does not mean hundreds of round trips.
+   */
+  searchMeetings(query: string, options: { maxMeetings?: number; hitsPerMeeting?: number } = {}): MeetingSearchResult {
+    const terms = query.split(/\s+/u).filter((term) => term.length > 0);
+    if (terms.length === 0) return { groups: [], truncated: false };
+    const maxMeetings = Math.max(1, Math.min(options.maxMeetings ?? 50, 200));
+    const hitsPerMeeting = Math.max(1, Math.min(options.hitsPerMeeting ?? 5, 50));
+    const useFts = terms.every((term) => [...term].length >= TRIGRAM_MIN_CHARS);
+
+    const params: SQLInputValue[] = [];
+    const textMatch = (ftsTable: string, textColumn: string): string => {
+      if (useFts) {
+        params.push(terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(' AND '));
+        return `${ftsTable} MATCH ?`;
+      }
+      return terms
+        .map((term) => {
+          params.push(`%${term.replace(/[\\%_]/g, '\\$&')}%`);
+          return `${textColumn} LIKE ? ESCAPE '\\'`;
+        })
+        .join(' AND ');
+    };
+    const utteranceSql = `
+      SELECT 'utterance' AS kind, t.meeting_id, u.turn_id, u.id AS utterance_id, t.source_lang AS lang,
+             u.text, u.start_ms, t.speaker_key, u.pk
+      FROM ${useFts ? 'utterances_fts f JOIN utterances u ON u.pk = f.rowid' : 'utterances u'}
+      JOIN turns t ON t.id = u.turn_id
+      WHERE ${textMatch('utterances_fts', 'u.text')}`;
+    const translationSql = `
+      SELECT 'translation' AS kind, t.meeting_id, u.turn_id, u.id AS utterance_id, x.lang AS lang,
+             x.text, u.start_ms, t.speaker_key, u.pk
+      FROM ${useFts ? 'translations_fts f JOIN translations x ON x.pk = f.rowid' : 'translations x'}
+      JOIN utterances u ON u.id = x.utterance_id
+      JOIN turns t ON t.id = u.turn_id
+      WHERE ${textMatch('translations_fts', 'x.text')}`;
+    params.push(hitsPerMeeting);
+    const hitRows = this.all(
+      `WITH hits AS (${utteranceSql} UNION ALL ${translationSql}),
+       ranked AS (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY meeting_id ORDER BY start_ms, pk, kind DESC, lang) AS rn,
+                COUNT(*) OVER (PARTITION BY meeting_id) AS total
+         FROM hits)
+       SELECT * FROM ranked WHERE rn <= ? ORDER BY meeting_id, rn`,
+      ...params,
+    );
+
+    // Titles: every term must occur (LIKE; there are only as many titles as meetings).
+    const titleParams = terms.map((term) => `%${term.replace(/[\\%_]/g, '\\$&')}%`);
+    const titleIds = new Set(
+      this.all(`SELECT id FROM meetings WHERE ${terms.map(() => `title LIKE ? ESCAPE '\\'`).join(' AND ')}`, ...titleParams).map((row) => row.id as string),
+    );
+
+    const byMeeting = new Map<MeetingId, { hits: MeetingSearchHit[]; totalHits: number }>();
+    for (const row of hitRows) {
+      const id = row.meeting_id as string;
+      let entry = byMeeting.get(id);
+      if (!entry) byMeeting.set(id, (entry = { hits: [], totalHits: row.total as number }));
+      entry.hits.push({
+        kind: row.kind as SearchHit['kind'],
+        meetingId: id,
+        turnId: row.turn_id as string,
+        utteranceId: row.utterance_id as string,
+        lang: row.lang as string,
+        text: row.text as string,
+        startMs: row.start_ms as number,
+        speakerKey: row.speaker_key as string,
+      });
+    }
+    const ids = new Set<MeetingId>([...byMeeting.keys(), ...titleIds]);
+    if (ids.size === 0) return { groups: [], truncated: false };
+    // Meetings are few (hundreds); reading them all is cheaper than a statement with hundreds of parameters.
+    const meetings = this.listMeetings().filter((m) => ids.has(m.id));
+    const speakersOf = (meetingId: MeetingId): Map<SpeakerKey, Speaker> => new Map(this.listSpeakers(meetingId).map((s) => [s.speakerKey, s]));
+    const groups = meetings.slice(0, maxMeetings).map((meeting) => {
+      const entry = byMeeting.get(meeting.id);
+      return {
+        meeting,
+        titleMatch: titleIds.has(meeting.id),
+        hits: entry?.hits ?? [],
+        totalHits: entry?.totalHits ?? 0,
+        speakers: entry ? speakersOf(meeting.id) : new Map<SpeakerKey, Speaker>(),
+      };
+    });
+    return { groups, truncated: meetings.length > maxMeetings };
+  }
 }
 
 /* ---- M3-H ---- */
@@ -758,6 +881,7 @@ function toMeeting(row: Row): Meeting {
     sourceLang: row.source_lang as string,
     preferredLang: row.preferred_lang as string,
     audioDir: row.audio_dir as string | null,
+    ...(row.mode === 'live' || row.mode === 'replay' ? { mode: row.mode } : {}),
   };
 }
 

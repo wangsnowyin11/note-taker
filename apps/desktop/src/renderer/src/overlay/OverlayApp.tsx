@@ -11,6 +11,8 @@ import { visibleTurns, type TurnView } from '../state/transcript';
 import { useInsights } from '../state/useInsights';
 import { useLiveSession, useSettings } from '../state/useLiveSession';
 import { NO_FIT, planOverlayFit, type OverlayFit } from './overlayFit';
+import { BookmarkButton } from '../components/Bookmarks';
+import { useBookmarks } from '../state/afterMeeting';
 import './overlay.css';
 
 /**
@@ -73,6 +75,7 @@ export function OverlayApp(): React.JSX.Element {
   const [settings] = useSettings(api);
   const { session, live } = state;
   const active = isSessionActive(session);
+  const bookmarks = useBookmarks(api, live.meetingId);
 
   const latest = useMemo(() => visibleTurns(live.turns).slice(-OVERLAY_TURNS), [live.turns]);
   // M3-H: the catch-up card; no key-points subscription from here.
@@ -189,6 +192,8 @@ export function OverlayApp(): React.JSX.Element {
           />
         </span>
         <div className="overlay-controls">
+          {/* M3 "After the meeting": mark this moment. */}
+          {active && <BookmarkButton compact count={bookmarks.length} onAdd={() => void api.bookmarks.add().catch(() => undefined)} />}
           <button
             type="button"
             className="overlay-button"

@@ -132,5 +132,22 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
       setOverlayCardHeight: (height) => call('overlay.setCardHeight', height),
     },
     /* ---- end M3-H ---- */
+    /* ---- M3 "After the meeting" ---- */
+    bookmarks: {
+      add: (req) => call('bookmarks.add', req ?? {}),
+      update: (req) => call('bookmarks.update', req),
+      remove: (req) => call('bookmarks.remove', req),
+    },
+    notes: {
+      get: (meetingId) => call('notes.get', meetingId),
+      generate: (req) => call('notes.generate', req),
+      cancel: (req) => call('notes.cancel', req),
+      copy: (req) => call('notes.copy', req),
+      export: (req) => call('notes.export', req),
+    },
+    search: {
+      meetings: (req) => call('meetings.search', req),
+    },
+    /* ---- end "After the meeting" ---- */
   };
 }

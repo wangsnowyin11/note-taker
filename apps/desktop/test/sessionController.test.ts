@@ -93,6 +93,9 @@ describe('session lifecycle', () => {
     expect(started).toMatchObject({ status: 'listening', mode: 'replay', scenario: 'online', sourceLang: 'en', error: null });
     const meeting = store.getMeeting(started.meetingId!)!;
     expect(meeting).toMatchObject({ title: 'Test', endedAt: null, sourceLang: 'en', preferredLang: 'zh-Hans' });
+    // M3: how the meeting was produced is recorded with it (live or replay), for the history list.
+    expect(meeting.mode).toBe('replay');
+    expect(store.listMeetings()[0]!.mode).toBe('replay');
 
     const stopped = await c.stop();
     expect(stopped.status).toBe('idle');

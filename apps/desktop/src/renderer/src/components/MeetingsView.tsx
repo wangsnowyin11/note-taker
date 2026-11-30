@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { defaultMeetingTitle, type Meeting, type MeetingId, type SessionMode } from '@shared/index';
+import { defaultMeetingTitle, formatTimelinePosition, SEARCH_QUERY_MAX, type Meeting, type MeetingId, type SearchResults, type SessionMode } from '@shared/index';
 import { useApi } from '../api';
 import { failureMessage } from '../lib/failures';
 import { formatDateTime, formatDuration } from '../lib/format';
@@ -11,7 +11,8 @@ type Props = {
   activeMeetingId: MeetingId | null;
   /** Mode of the session in progress, which says whether the active meeting is a replay. */
   activeMode?: SessionMode | null;
-  onOpen: (id: MeetingId) => void;
+  /** `target`: a sentence to open the transcript at (a search result). */
+  onOpen: (id: MeetingId, target?: { utteranceId: string }) => void;
 };
 
 export function meetingDuration(meeting: Meeting, isActive: boolean): string {
@@ -52,6 +53,30 @@ export function MeetingsView({ activeMeetingId, activeMode, onOpen }: Props): Re
   const [confirming, setConfirming] = useState<MeetingId | null>(null);
   const [renaming, setRenaming] = useState<MeetingId | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /* ---- M3 "After the meeting": search across every meeting ---- */
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<SearchResults | null>(null);
+  const searching = query.trim() !== '';
+  useEffect(() => {
+    const text = query.trim();
+    if (text === '') {
+      setResults(null);
+      return;
+    }
+    let cancelled = false;
+    // A short pause, so typing a word is one search, not one per letter.
+    const timer = setTimeout(() => {
+      api.search.meetings({ query: text }).then(
+        (found) => !cancelled && setResults(found),
+        (err: unknown) => !cancelled && setError(failureMessage('Could not search.', err)),
+      );
+    }, 160);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [api, query]);
+  /* ---- end "After the meeting" ---- */
 
   const reload = useCallback(() => {
     api.meetings.list().then(setMeetings, (err: unknown) => setError(failureMessage('Could not load the meetings.', err)));
@@ -100,13 +125,32 @@ export function MeetingsView({ activeMeetingId, activeMode, onOpen }: Props): Re
     <section className="page" aria-labelledby="meetings-title">
       <header className="page-head">
         <h1 id="meetings-title">Meetings</h1>
+        <input
+          className="text-input meeting-search"
+          type="search"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search in all meetings"
+          aria-label="Search in all meetings"
+          maxLength={SEARCH_QUERY_MAX}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && query !== '') {
+              // Escape clears the search first.
+              e.preventDefault();
+              e.stopPropagation();
+              setQuery('');
+            }
+          }}
+        />
       </header>
       {error && (
         <p className="form-error" role="alert">
           {error}
         </p>
       )}
-      {meetings === null ? (
+      {searching ? (
+        <SearchResultsList results={results} query={query.trim()} activeMeetingId={activeMeetingId} activeMode={activeMode} onOpen={onOpen} />
+      ) : meetings === null ? (
         <p className="muted">Loading…</p>
       ) : meetings.length === 0 ? (
         <p className="muted">No meetings yet. A meeting is saved here when you press Start.</p>
@@ -187,5 +231,83 @@ export function MeetingsView({ activeMeetingId, activeMode, onOpen }: Props): Re
         </ul>
       )}
     </section>
+  );
+}
+
+/* ---- M3 "After the meeting": search results ---- */
+
+/** Text with the matched places marked. */
+export function Highlighted({ text, ranges }: { text: string; ranges: readonly [number, number][] }): React.JSX.Element {
+  const parts: React.ReactNode[] = [];
+  let at = 0;
+  ranges.forEach(([start, end], i) => {
+    if (start > at) parts.push(text.slice(at, start));
+    parts.push(<mark key={i}>{text.slice(start, end)}</mark>);
+    at = end;
+  });
+  if (at < text.length) parts.push(text.slice(at));
+  return <>{parts}</>;
+}
+
+type SearchListProps = {
+  results: SearchResults | null;
+  query: string;
+  activeMeetingId: MeetingId | null;
+  activeMode?: SessionMode | null;
+  onOpen: Props['onOpen'];
+};
+
+/** Matches grouped by meeting, newest first; a sentence opens the transcript at that sentence. */
+function SearchResultsList({ results, query, activeMeetingId, activeMode, onOpen }: SearchListProps): React.JSX.Element {
+  if (!results || results.query !== query) return <p className="muted">Searching…</p>;
+  if (results.groups.length === 0) return <p className="muted" data-testid="search-empty">No meeting mentions “{query}”.</p>;
+  const total = results.groups.reduce((n, g) => n + g.totalHits, 0);
+  return (
+    <div data-testid="search-results">
+      <p className="muted search-summary" role="status">
+        {total} {total === 1 ? 'sentence' : 'sentences'} in {results.groups.length} {results.groups.length === 1 ? 'meeting' : 'meetings'}
+        {results.truncated ? ' (the newest meetings are shown)' : ''}
+      </p>
+      <ul className="meeting-list search-list">
+        {results.groups.map((group) => {
+          const isActive = group.meeting.id === activeMeetingId;
+          return (
+            <li key={group.meeting.id} className="search-group" data-testid="search-group">
+              <button type="button" className="meeting-open" onClick={() => onOpen(group.meeting.id)}>
+                <span className="meeting-title">
+                  <Highlighted text={group.meeting.title} ranges={group.titleRanges} />
+                </span>
+                <span className="meeting-meta">
+                  {formatDateTime(group.meeting.startedAt)} · {meetingDuration(group.meeting, isActive)}
+                </span>
+                <MeetingKind meeting={group.meeting} mode={isActive ? activeMode : null} />
+              </button>
+              {group.snippets.map((snippet) => (
+                <button
+                  key={`${snippet.utteranceId}:${snippet.kind}:${snippet.lang}`}
+                  type="button"
+                  className="search-snippet"
+                  data-testid="search-snippet"
+                  onClick={() => onOpen(group.meeting.id, { utteranceId: snippet.utteranceId })}
+                >
+                  <span className="search-snippet-meta">
+                    {snippet.speaker} · {formatTimelinePosition(snippet.startMs)}
+                    {snippet.kind === 'translation' ? ` · translation (${snippet.lang})` : ''}
+                  </span>
+                  <span className="search-snippet-text" lang={snippet.lang}>
+                    <Highlighted text={snippet.text} ranges={snippet.ranges} />
+                  </span>
+                </button>
+              ))}
+              {group.totalHits > group.snippets.length && (
+                <p className="muted search-more">
+                  and {group.totalHits - group.snippets.length} more in this meeting
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

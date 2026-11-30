@@ -147,7 +147,8 @@ export const CATCH_UP_MINUTES_RANGE = { min: 1, max: 5, step: 1 } as const;
 export const DEFAULT_CATCH_UP_MINUTES = 2;
 /* ---- end M3-H ---- */
 
-export type Bookmark = { meetingId: MeetingId; atMs: number; label: string };
+/** `id` is set on every bookmark read from the store (added in M3, to edit and remove one). */
+export type Bookmark = { meetingId: MeetingId; atMs: number; label: string; id?: number };
 export type GlossaryEntry = { id: string; term: string; note: string };
 export type MeetingNotes = { meetingId: MeetingId; lang: LangCode; markdown: string };
 
@@ -167,6 +168,8 @@ export type MeetingDetail = {
    * Absent from details built before M3.
    */
   keyPoints?: KeyPointsSnapshot | null;
+  /** The meeting's bookmarks, in time order. Added in M3; absent from older producers. */
+  bookmarks?: Bookmark[];
 };
 
 /**

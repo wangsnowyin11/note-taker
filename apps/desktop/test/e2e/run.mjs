@@ -201,6 +201,9 @@ try {
   await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer');
   // Part of the launch, not of one check: every check below starts from the finished launch replay.
   await until(idle, 'the launch replay to finish');
+  // Automatic notes (M3) are off for the run, so a check that ends a live session does not also start a
+  // notes request it knows nothing about. The "after the meeting" checks switch them on for their own session.
+  await page(`await ${api}.settings.set({ autoNotes: false });`);
 
   await check('replay: meeting is saved complete, with an end time', async () => {
     const d = await page(`const [m] = await ${api}.meetings.list(); return await ${api}.meetings.get(m.id);`);
@@ -837,10 +840,10 @@ try {
     const status = await page(`return await ${api}.hotkeys.getStatus();`);
     const registered = status.filter((s) => s.state === 'registered').map((s) => s.action);
     // Another running app may already hold a default; that is reported, not an error.
-    // Five actions since M3-H added "Catch me up"; "bookmark" is still reserved.
-    assert(status.length === 5 && status.find((s) => s.action === 'bookmark').state === 'reserved', JSON.stringify(status));
-    assert(status.filter((s) => s.action !== 'bookmark').every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
-    assert((await main.page(`return ${JSON.stringify(registered)}.length === [${"'Control+Alt+S','Control+Alt+O','Control+Alt+T','Control+Alt+C'"}].filter((a) => E.globalShortcut.isRegistered(a)).length;`)), 'globalShortcut disagrees with the reported status');
+    // Five actions since M3: "Catch me up" (H) and the bookmark shortcut (After the meeting) are both available.
+    assert(status.length === 5 && status.some((s) => s.action === 'bookmark') && status.some((s) => s.action === 'catchUp'), JSON.stringify(status));
+    assert(status.every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
+    assert((await main.page(`return ${JSON.stringify(registered)}.length === [${"'Control+Alt+S','Control+Alt+O','Control+Alt+T','Control+Alt+C','Control+Alt+B'"}].filter((a) => E.globalShortcut.isRegistered(a)).length;`)), 'globalShortcut disagrees with the reported status');
     const conflict = await page(`const h = (await ${api}.settings.get()).settings.hotkeys;
       try { await ${api}.settings.set({ hotkeys: { ...h, toggleOverlay: h.toggleSession } }); return 'accepted'; } catch (e) { return e.message; }`);
     assert(/^Shortcut .+ is already used for "Start or stop listening"\.$/.test(conflict), conflict);
@@ -928,6 +931,109 @@ try {
     main = await mainProcess();
     await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer after a relaunch');
   };
+
+  /* ------------------------------------------------- after the meeting (M3) */
+  // Self-sufficient: `--only "after the meeting"` runs these four alone. Notes come from the fake
+  // Claude backend (deterministic Markdown that cites sentences of the request).
+  const inPage = `const $ = (s, r = document) => r.querySelector(s); const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+    const button = (name, r = document) => $$('button', r).find((b) => (b.getAttribute('aria-label') ?? b.textContent).trim() === name || b.textContent.trim() === name);
+    const type = (el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', { bubbles: true })); };
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));`;
+  const ui = (body) => page(inPage + body);
+  let afterId = null;
+
+  await check('after the meeting: bookmarks are set by the button and the hotkey during a session, marked in the transcript and stored', async () => {
+    await page(`await ${api}.settings.set({ sttProvider: 'mock', keepRawAudio: false, autoNotes: true, notesAlsoInMeetingLang: false });`);
+    await ui(`button('Live').click();`);
+    const started = await startLive({ scenario: 'room', title: 'e2e after the meeting' });
+    afterId = started.meetingId;
+    await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening' && document.querySelectorAll('.sentence').length >= 1;`, 'a finished sentence', 30000);
+    await ui(`$('[data-testid=bookmark-button]').click();`);
+    await until(`return document.querySelectorAll('[data-testid=bookmark-marker]').length === 1;`, 'the marker of the first bookmark');
+    await sleep(1200);
+    await main.page(`T.simulate({ hotkey: 'bookmark' }); return true;`); // what the global shortcut runs
+    await until(`return (await ${api}.meetings.get(${JSON.stringify(afterId)})).bookmarks.length === 2;`, 'the bookmark from the hotkey');
+    const seen = await ui(`return { count: $('[data-testid=bookmark-button] .bookmark-count')?.textContent, markers: $$('[data-testid=bookmark-marker]').length,
+      stored: (await ${api}.meetings.get(${JSON.stringify(afterId)})).bookmarks, status: (await ${api}.session.getState()).status };`);
+    assert(seen.count === '2' && seen.markers >= 1 && seen.status === 'listening', JSON.stringify(seen));
+    assert(seen.stored.every((b) => Number.isInteger(b.id) && b.atMs > 0 && b.label === '') && seen.stored[1].atMs > seen.stored[0].atMs, JSON.stringify(seen.stored));
+  });
+
+  await check('after the meeting: on Stop the notes are written by themselves, streamed into the notes view, with citations that lead to the transcript', async () => {
+    assert(afterId, 'the session of the previous check is missing');
+    await stop();
+    // The live view says so and leads to the notes.
+    await until(`return ['generating', 'done'].includes(document.querySelector('[data-testid=notes-bar]')?.dataset.state);`, 'the notes bar after Stop');
+    await ui(`button('Open notes', $('[data-testid=notes-bar]')).click();`);
+    await until(`return document.querySelector('[data-testid=notes]')?.dataset.state === 'done';`, 'the finished notes', 20000);
+    await page(`await ${api}.settings.set({ autoNotes: false });`); // back to how the run started
+    const shown = await ui(`const n = $('[data-testid=notes]'); return { headings: $$('h3, h4', n).map((h) => h.textContent), citations: $$('.citation', n).length, text: n.textContent,
+      tab: $('[data-testid=meeting-tab-notes]').getAttribute('aria-current') };`);
+    assert(shown.tab === 'page' && shown.headings[0].startsWith('Summary ⟦zh-Hans⟧') && shown.headings.includes('Action items') && shown.headings.includes('Bookmarked moments'), JSON.stringify(shown.headings));
+    assert(shown.citations >= 3 && !/\[s\d+\]/.test(shown.text), `citations: ${shown.citations}; text: ${shown.text.slice(0, 200)}`);
+    const stored = await page(`return { view: await ${api}.notes.get(${JSON.stringify(afterId)}), meeting: (await ${api}.meetings.get(${JSON.stringify(afterId)})).meeting };`);
+    const entry = stored.view.entries.find((e) => e.lang === 'zh-Hans');
+    assert(stored.view.entries.length === 1 && entry.state === 'done' && entry.updatedAt > stored.meeting.startedAt, JSON.stringify(stored.view));
+    assert(/\]\(#u-[^)]+\)/.test(entry.markdown) && !entry.markdown.includes('s99999'), 'the stored notes have no citation links, or kept an invented reference');
+    assert(stored.meeting.mode === 'live' && stored.meeting.endedAt, JSON.stringify(stored.meeting));
+    // A citation opens the transcript at that sentence.
+    const cited = await ui(`const c = $('.citation', $('[data-testid=notes]')); const id = c.dataset.utteranceId; c.click(); await wait(600);
+      return { id, tab: $('[data-testid=meeting-tab-transcript]').getAttribute('aria-current'), pointed: $('.sentence-focus')?.dataset.utteranceId ?? null, markers: $$('[data-testid=bookmark-marker]').length };`);
+    assert(cited.tab === 'page' && cited.pointed === cited.id && cited.markers >= 1, JSON.stringify(cited));
+    // A bookmark gets its label afterwards.
+    await ui(`$('[data-testid=meeting-tab-bookmarks]').click(); await wait(100); const input = $('[data-testid=bookmark-item] input'); type(input, 'pricing risk'); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));`); // leaving the field saves
+    await until(`return (await ${api}.meetings.get(${JSON.stringify(afterId)})).bookmarks[0].label === 'pricing risk';`, 'the stored label');
+  });
+
+  await check('after the meeting: notes are copied and exported as Markdown, with the transcript, bookmarks and stored translations when asked', async () => {
+    assert(afterId, 'the session of the earlier check is missing');
+    const target = join(work, 'exported notes.md');
+    // The save dialog and the clipboard are replaced: nothing of the person at this Mac is touched.
+    await main.page(`globalThis.__copied = null; E.clipboard.writeText = (text) => { globalThis.__copied = text; };
+      E.dialog.showSaveDialog = async (...args) => { globalThis.__saveOptions = args.at(-1); return { canceled: false, filePath: ${JSON.stringify(target)} }; }; return true;`);
+    await ui(`$('[data-testid=meeting-tab-notes]').click(); await wait(200); button('Copy').click();`);
+    await main.until(`return typeof globalThis.__copied === 'string';`, 'the copy');
+    const copied = await main.page(`return globalThis.__copied;`);
+    assert(copied.startsWith('# e2e after the meeting\n') && copied.includes('## Summary ⟦zh-Hans⟧') && !copied.includes('## Transcript') && !copied.includes('#u-'), copied.slice(0, 300));
+    await ui(`$$('.notes-option input')[0].click(); await wait(100); button('Export…').click();`);
+    await until(`return [...document.querySelectorAll('.notes-info')].some((p) => p.textContent === 'Saved.');`, 'the export to finish');
+    const file = readFileSync(target, 'utf8');
+    const suggested = await main.page(`return globalThis.__saveOptions.defaultPath;`);
+    assert(suggested === 'e2e after the meeting.md', `suggested name: ${suggested}`);
+    assert(file.includes('## Transcript') && /\*\*[^*]+\*\* · \d+:\d\d/.test(file) && file.includes('> ★ Bookmark') && file.includes('pricing risk'), file.slice(0, 600));
+    // Regenerating on demand replaces the stored notes (one more request to the fake).
+    const before = await page(`return (await ${api}.notes.get(${JSON.stringify(afterId)})).entries[0].updatedAt;`);
+    await ui(`button('Write again').click();`);
+    await until(`const e = (await ${api}.notes.get(${JSON.stringify(afterId)})).entries[0]; return e.state === 'done' && e.updatedAt > ${before};`, 'the rewritten notes', 20000);
+    // This check's own meeting goes again: the checks after it find the meetings they expect.
+    await ui(`button('Live').click();`);
+    await page(`await ${api}.meetings.delete(${JSON.stringify(afterId)});`);
+    assert((await page(`return (await ${api}.meetings.list()).every((m) => m.id !== ${JSON.stringify(afterId)});`)), 'the meeting of these checks was not removed');
+  });
+
+  await check('after the meeting: search finds sentences across meetings (also by two Chinese characters), highlights them and opens the transcript there', async () => {
+    // Read-only: it searches the sample meetings and opens one; nothing is changed.
+    await page(`await ${api}.settings.set({ autoNotes: false });`);
+    await ui(`button('Meetings').click(); await wait(300); type($('input[type=search]'), '合同');`);
+    await until(`return !!document.querySelector('[data-testid=search-group]');`, 'search results');
+    const zh = await ui(`const groups = $$('[data-testid=search-group]'); return { titles: groups.map((g) => $('.meeting-title', g).textContent), marks: $$('mark').map((m) => m.textContent),
+      first: $('[data-testid=search-snippet]').textContent, summary: $('.search-summary').textContent, replayBadge: groups.some((g) => /Replay/.test(g.textContent)) };`);
+    assert(zh.titles.some((t) => t.startsWith('Sample: mixed')) && zh.marks.length >= 1 && zh.marks.every((m) => m === '合同') && zh.replayBadge, JSON.stringify(zh));
+    // One character, and several words: the same box.
+    for (const [query, expectMark] of [['销', '销'], ['vendor contract', 'vendor']]) {
+      await ui(`type($('input[type=search]'), ${JSON.stringify(query)});`);
+      await until(`return [...document.querySelectorAll('mark')].some((m) => m.textContent.toLowerCase() === ${JSON.stringify(expectMark)}) && !/Searching/.test(document.body.textContent);`, `results for "${query}"`);
+    }
+    await ui(`type($('input[type=search]'), 'zzzz-not-there');`);
+    await until(`return !!document.querySelector('[data-testid=search-empty]');`, 'the empty result');
+    // Open a result: the saved transcript, at that sentence.
+    await ui(`type($('input[type=search]'), '销售团队');`);
+    await until(`return [...document.querySelectorAll('mark')].some((m) => m.textContent === '销售团队');`, 'results for a longer Chinese query');
+    const opened = await ui(`$('[data-testid=search-snippet]').click(); for (let i = 0; i < 40 && !$('.sentence-focus'); i++) await wait(50);
+      return { heading: $('#transcript-title')?.textContent, pointed: $('.sentence-focus')?.textContent ?? null, tab: $('[data-testid=meeting-tab-transcript]')?.getAttribute('aria-current') };`);
+    assert(opened.heading?.startsWith('Sample: mixed') && opened.tab === 'page' && opened.pointed?.includes('销售团队'), JSON.stringify(opened));
+    await ui(`button('Live').click();`);
+  });
 
   let moved = null;
   await check('overlay: its position and size are saved when it is moved', async () => {

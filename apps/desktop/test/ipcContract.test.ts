@@ -130,7 +130,12 @@ assertType<Equal<NoteTakerApi['settings']['set'], Method<'settings.set'>>>();
 assertType<Equal<NoteTakerApi['session']['start'], (req?: CommandReq<'session.start'>) => Promise<SessionSnapshot>>>();
 
 // No generic passthrough: the API has these groups and nothing else.
-assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui' | 'insights' | 'assistant'>>();
+assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui' | 'insights' | 'assistant' | 'bookmarks' | 'notes' | 'search'>>();
+// M3 "After the meeting".
+assertType<Equal<NoteTakerApi['notes']['generate'], Method<'notes.generate'>>>();
+assertType<Equal<NoteTakerApi['notes']['export'], Method<'notes.export'>>>();
+assertType<Equal<NoteTakerApi['search']['meetings'], Method<'meetings.search'>>>();
+assertType<Equal<NoteTakerApi['bookmarks']['update'], Method<'bookmarks.update'>>>();
 assertType<Equal<NoteTakerApi['translation']['request'], Method<'translation.request'>>>();
 assertType<Equal<NoteTakerApi['translation']['setDisplayLang'], Method<'turn.setDisplayLang'>>>();
 assertType<Equal<NoteTakerApi['translation']['translateAll'], Method<'translation.translateAll'>>>();
@@ -269,6 +274,15 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.assistant.ask({ requestId: 'r2', meetingId: 'm', question: 'What was decided?', targetLang: 'zh-Hans' });
   void api.assistant.cancel('r1');
   void api.assistant.askHistory('m');
+  void api.bookmarks.add();
+  void api.bookmarks.update({ meetingId: 'm', id: 1, label: 'x' });
+  void api.bookmarks.remove({ meetingId: 'm', id: 1 });
+  void api.notes.get('m');
+  void api.notes.generate({ meetingId: 'm', lang: 'zh-Hans' });
+  void api.notes.cancel({ meetingId: 'm', lang: 'zh-Hans' });
+  void api.notes.copy({ meetingId: 'm', lang: 'zh-Hans', includeTranscript: false });
+  void api.notes.export({ meetingId: 'm', lang: null, includeTranscript: true });
+  void api.search.meetings({ query: 'vendor' });
   void api.overlay.getState();
   void api.overlay.setVisible(true);
   void api.overlay.expand();
@@ -334,6 +348,15 @@ describe('preload bridge', () => {
         'insights.catchUp',
         'insights.cancelCatchUp',
         'insights.setOverlayCardHeight',
+        'bookmarks.add',
+        'bookmarks.update',
+        'bookmarks.remove',
+        'notes.get',
+        'notes.generate',
+        'notes.cancel',
+        'notes.copy',
+        'notes.export',
+        'search.meetings',
       ].sort(),
     );
     expect(paths).toHaveLength(COMMAND_NAMES.length + 3);
