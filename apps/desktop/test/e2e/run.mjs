@@ -70,9 +70,24 @@ writeQuietReplay(quietReplay);
 
 const mainPort = port + 500;
 let appLog = '';
+/**
+ * The app's windows open behind whatever the person at this Mac is working in, or on a locked
+ * screen. Chromium stops rendering a window that is completely covered: no frames, no
+ * ResizeObserver or scroll events, timers once a second. Checks that measure layout or time
+ * would then be measuring a paused page (that was the cause of a check that failed in one
+ * checkout and passed in another). These switches keep a covered window rendering, so a run
+ * does not depend on what is in front of it. A window that is hidden on purpose still pauses;
+ * the "hidden window" check below relies on that.
+ */
+const KEEP_RENDERING = [
+  '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding',
+  '--disable-background-timer-throttling',
+  '--disable-features=MacWebContentsOcclusion',
+];
 /** Starts the app on the throwaway data directory. `--inspect` lets the checks read window state from the main process. */
 function launchApp(extraEnv = {}, cwd = undefined) {
-  const child = spawn(electronBin, [`--inspect=${mainPort}`, root, `--remote-debugging-port=${port}`], {
+  const child = spawn(electronBin, [`--inspect=${mainPort}`, root, `--remote-debugging-port=${port}`, ...KEEP_RENDERING], {
     ...(cwd ? { cwd } : {}),
     env: {
       ...process.env,
@@ -157,7 +172,19 @@ let main = await mainProcess();
 
 /* --------------------------------------------------------------------- checks */
 const results = [];
+/**
+ * `npm run test:e2e -- --only "caption list"` runs only the checks whose name contains the text
+ * (case-insensitive; repeat --only for several). The app is still launched and relaunched the same
+ * way, so a check finds the state it expects from the launches; state that another, skipped
+ * check would have left behind is not there. Without --only every check runs.
+ */
+const only = process.argv.flatMap((arg, i, all) => (arg === '--only' && all[i + 1] ? [all[i + 1].toLowerCase()] : arg.startsWith('--only=') ? [arg.slice(7).toLowerCase()] : []));
+const selected = (name) => only.length === 0 || only.some((text) => name.toLowerCase().includes(text));
 async function check(name, fn, known) {
+  if (!selected(name)) {
+    results.push({ name, status: 'SKIP' });
+    return;
+  }
   let error = null;
   try { await fn(); } catch (err) { error = err instanceof Error ? err.message : String(err); }
   const status = error ? (known ? 'KNOWN' : 'FAIL') : known ? 'FIXED' : 'PASS';
@@ -172,9 +199,10 @@ const stop = () => page(`return await ${api}.session.stop();`);
 
 try {
   await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer');
+  // Part of the launch, not of one check: every check below starts from the finished launch replay.
+  await until(idle, 'the launch replay to finish');
 
   await check('replay: meeting is saved complete, with an end time', async () => {
-    await until(idle, 'the replay to finish');
     const d = await page(`const [m] = await ${api}.meetings.list(); return await ${api}.meetings.get(m.id);`);
     assert(d.meeting.endedAt > d.meeting.startedAt, 'no end time');
     assert(d.turns.length === 6, `expected 6 turns, got ${d.turns.length}`);
@@ -675,25 +703,38 @@ try {
     assert(opened?.overlayStillVisible, 'the overlay went away');
   });
 
-  await check('overlay: position, size and settings persist across a restart', async () => {
-    assert(overlay, 'the overlay did not open');
-    await page(`await ${api}.overlay.setVisible(true); await ${api}.settings.set({ overlayOpacity: 0.6, overlayTextScale: 1.3 });`);
-    const moved = await main.page(`const w = overlayWin(); const area = E.screen.getDisplayMatching(w.getBounds()).workArea;
-      w.setBounds({ x: area.x + 40, y: area.y + 60, width: 520, height: 180 }); return w.getBounds();`);
-    await sleep(900); // the position is saved shortly after the last move
-    overlay.close();
+  // Quits and starts the app again on the same data directory. Not a check: it always runs, so
+  // the checks after it find the same launch whether or not the ones before it were selected.
+  const relaunch = async (env, cwd) => {
     full.close();
     main.close();
     await quitApp();
-    const saved = JSON.parse(readFileSync(join(userData, 'overlay-window.json'), 'utf8'));
-    assert(Object.values(saved.byDisplay).some((r) => r.x === moved.x && r.y === moved.y && r.width === 520 && r.height === 180), JSON.stringify(saved));
-
-    // The relaunch also plays the quiet replay used by the next check.
-    app = launchApp({ NOTE_TAKER_REPLAY: quietReplay, NOTE_TAKER_REPLAY_SPEED: '1' });
+    app = launchApp(env, cwd);
     full = await fullWindow();
     ({ send, page, until } = full);
     main = await mainProcess();
-    await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer after the restart');
+    await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer after a relaunch');
+  };
+
+  let moved = null;
+  await check('overlay: its position and size are saved when it is moved', async () => {
+    assert(overlay, 'the overlay did not open');
+    await page(`await ${api}.overlay.setVisible(true); await ${api}.settings.set({ overlayOpacity: 0.6, overlayTextScale: 1.3 });`);
+    // A changed shortcut too, set here so the check after the restart does not depend on another check.
+    await page(`const h = (await ${api}.settings.get()).settings.hotkeys; await ${api}.settings.set({ hotkeys: { ...h, translateLatest: 'Control+Alt+Shift+Y' } });`);
+    moved = await main.page(`const w = overlayWin(); const area = E.screen.getDisplayMatching(w.getBounds()).workArea;
+      w.setBounds({ x: area.x + 40, y: area.y + 60, width: 520, height: 180 }); return w.getBounds();`);
+    await sleep(900); // the position is saved shortly after the last move
+    overlay.close();
+  });
+
+  // The second launch plays the quiet replay that the caption-list check below needs.
+  await relaunch({ NOTE_TAKER_REPLAY: quietReplay, NOTE_TAKER_REPLAY_SPEED: '1' });
+
+  await check('overlay: position, size and settings persist across a restart', async () => {
+    assert(moved, 'the overlay was not moved before the restart');
+    const saved = JSON.parse(readFileSync(join(userData, 'overlay-window.json'), 'utf8'));
+    assert(Object.values(saved.byDisplay).some((r) => r.x === moved.x && r.y === moved.y && r.width === 520 && r.height === 180), JSON.stringify(saved));
     assert((await page(`return (await ${api}.overlay.getState()).visible;`)) === false, 'the overlay opened by itself after a restart');
     await page(`await ${api}.overlay.setVisible(true);`);
     overlay = await overlayWindow();
@@ -771,16 +812,48 @@ try {
     await until(`return (await ${api}.session.getState()).status === 'idle';`, 'the quiet replay to stop');
   });
 
-  const relaunch = async (env, cwd) => {
-    full.close();
-    main.close();
-    await quitApp();
-    app = launchApp(env, cwd);
-    full = await fullWindow();
-    ({ send, page, until } = full);
-    main = await mainProcess();
-    await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer after a relaunch');
-  };
+  // A hidden window is not rendered: no frames, no resize or scroll events. Captions still reach
+  // the page. The list must be at the newest text while hidden (it works from the DOM, not from
+  // measurements that only arrive with a frame) and when the window is shown again.
+  await check('caption list: follows captions that arrive while the window is hidden, and is in place when it comes back', async () => {
+    const state = `const list = document.querySelector('.captions-scroll'); const sizer = document.querySelector('.captions-sizer');
+      const rows = [...document.querySelectorAll('.captions-row')];
+      return { visibility: document.visibilityState, top: list.scrollTop, max: list.scrollHeight - list.clientHeight,
+        text: [...document.querySelectorAll('.sentence, .partial')].map((e) => e.textContent).join('').length,
+        newestBelowView: Math.round(rows.at(-1).getBoundingClientRect().bottom - list.getBoundingClientRect().bottom),
+        behind: Math.round(rows.at(-1).getBoundingClientRect().bottom + 20 - sizer.getBoundingClientRect().bottom),
+        jump: !!document.querySelector('.jump-to-live'), status: document.querySelector('[data-testid=session-status]').dataset.status };`;
+    await menuItem('Developer', 'Replay: English, 3 speakers (4x)');
+    // The new replay's own turns are on screen (not the previous meeting's, which stay until it starts) ...
+    await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening'
+      && ![...document.querySelectorAll('[data-testid=turn]')].some((t) => /q\\d+$/.test(t.dataset.turnId)) && document.querySelectorAll('.sentence').length >= 2;`, 'the replay to start');
+    // ... and visible until the list has outgrown the window, so that "at the newest text" means something.
+    await until(`const list = document.querySelector('.captions-scroll'); return !!list && list.scrollHeight - list.clientHeight > 100;`, 'the replay to fill the window', 30000);
+    const shown = await page(state);
+    // Hidden until clearly more text has arrived. Something outside the test can bring the window
+    // back (macOS re-activating the app when someone clicks its Dock icon); the snapshot only
+    // counts if the window was still hidden when it was taken, so the hiding is repeated if not.
+    let hidden = null;
+    for (let attempt = 0; attempt < 3 && !hidden; attempt++) {
+      await main.page(`fullWin().hide(); return true;`);
+      await until(`return document.visibilityState === 'hidden';`, 'the page to notice it is hidden');
+      const textBefore = (await page(state)).text;
+      await until(`return [...document.querySelectorAll('.sentence, .partial')].map((e) => e.textContent).join('').length >= ${textBefore} + 120;`, 'captions to arrive in the hidden window', 30000);
+      const snapshot = await page(state);
+      if (snapshot.visibility === 'hidden') hidden = snapshot;
+    }
+    assert(hidden, 'the window did not stay hidden long enough to check (three attempts)');
+    await main.page(`fullWin().showInactive(); return true;`);
+    await until(`return document.visibilityState === 'visible';`, 'the page to notice it is shown');
+    await sleep(700);
+    const back = await page(state);
+    await stop();
+    await until(`return (await ${api}.session.getState()).status === 'idle';`, 'the replay to stop');
+    assert(hidden.visibility === 'hidden' && hidden.text > shown.text, `no captions arrived while hidden: ${JSON.stringify({ shown, hidden })}`);
+    assert(hidden.status === 'listening' && Math.abs(hidden.top - hidden.max) <= 1 && hidden.newestBelowView <= 0 && !hidden.jump, `while hidden: ${JSON.stringify(hidden)}`);
+    // (The replay may have played to its end by now; the position is what matters.)
+    assert(Math.abs(back.top - back.max) <= 1 && back.newestBelowView <= 0 && back.behind === 0 && !back.jump, `after showing it again: ${JSON.stringify(back)}`);
+  });
 
   // M2-D-08 (fixed).
   await check('launch replay: a path relative to the app directory is found from any working directory', async () => {
@@ -809,7 +882,11 @@ try {
 
 const failed = results.filter((r) => r.status === 'FAIL');
 const count = (s) => results.filter((r) => r.status === s).length;
-console.log(`\n${count('PASS')} passed, ${failed.length} failed, ${count('KNOWN')} known defects still present, ${count('FIXED')} known defects now passing`);
+console.log(`\n${count('PASS')} passed, ${failed.length} failed, ${count('KNOWN')} known defects still present, ${count('FIXED')} known defects now passing${only.length ? `, ${count('SKIP')} not selected (--only ${only.map((t) => JSON.stringify(t)).join(' ')})` : ''}`);
+if (only.length > 0 && count('SKIP') === results.length) {
+  console.log('No check name contains the --only text. Check names:\n' + results.map((r) => '  ' + r.name).join('\n'));
+  process.exit(1);
+}
 if (failed.length > 0) {
   console.log('\n--- app log (last lines) ---\n' + appLog.split('\n').slice(-25).join('\n'));
   process.exit(1);

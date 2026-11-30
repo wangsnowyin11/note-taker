@@ -29,6 +29,8 @@ type Props = {
 
 /** Closer than this to the bottom counts as "at the live edge" when scrolling back down. */
 const RESUME_WITHIN_PX = 24;
+/** Empty space under the last turn. */
+const PADDING_END_PX = 20;
 /** Horizontal padding of a row plus the list's own gutters; used only for height estimates. */
 const ROW_GUTTER_PX = 48;
 
@@ -83,12 +85,15 @@ export function CaptionList(props: Props): React.JSX.Element {
     },
     overscan: 6,
     paddingStart: 12,
-    paddingEnd: 20,
+    paddingEnd: PADDING_END_PX,
   });
 
   // What stays still when heights change: see lib/followAnchor.ts.
   const slackRef = useRef<HTMLDivElement>(null);
+  const windowRef = useRef<HTMLDivElement>(null);
+  /** Room kept under the last line (see resolveAnchor), and the spacer's height that provides it. */
   const slack = useRef(0);
+  const slackPx = useRef(0);
   const anchorMode = useRef<'pin' | 'hold'>('pin');
   const holdOnLastTurn = useRef(false);
   const settle = useCallback(() => {
@@ -96,7 +101,17 @@ export function CaptionList(props: Props): React.JSX.Element {
     if (!el) return;
     // Exact heights: `scrollHeight` and `clientHeight` are rounded to whole pixels, and a
     // rounded value fed back on every render would let the position creep.
-    const content = sizerRef.current?.getBoundingClientRect().height ?? el.scrollHeight - slack.current;
+    const sizer = sizerRef.current?.getBoundingClientRect();
+    const sizerHeight = sizer?.height ?? el.scrollHeight - slackPx.current;
+    // The virtualizer learns a row's new height from a ResizeObserver, and observers do not run
+    // while the window is covered by another window or hidden (Chromium stops rendering it; the
+    // page still receives captions). The DOM is then ahead of the virtualizer's total, so the
+    // content's height is taken from where the last row really ends.
+    let content = sizerHeight;
+    const lastRow = windowRef.current?.lastElementChild;
+    if (sizer && lastRow instanceof HTMLElement && Number(lastRow.dataset.index) === turnsRef.current.length - 1) {
+      content = lastRow.getBoundingClientRect().bottom - sizer.top + PADDING_END_PX;
+    }
     const maxTop = Math.max(0, content - el.getBoundingClientRect().height);
     const next = resolveAnchor({
       following: followingRef.current,
@@ -106,10 +121,15 @@ export function CaptionList(props: Props): React.JSX.Element {
       maxTop,
       slack: slack.current,
     });
-    if (next.slack !== slack.current) {
-      slack.current = next.slack;
-      // One pixel more than needed, so the position is reachable whatever the browser rounds to.
-      if (slackRef.current) slackRef.current.style.height = next.slack > 0 ? `${Math.ceil(next.slack) + 1}px` : '0px';
+    slack.current = next.slack;
+    // The spacer under the list holds the room kept after a turn got shorter (one pixel more than
+    // needed, so the position is reachable whatever the browser rounds to), plus whatever the
+    // content is taller than the virtualizer's total while that total is behind.
+    const behind = Math.max(0, content - sizerHeight);
+    const spacer = next.slack > 0 ? Math.ceil(next.slack + behind) + 1 : Math.ceil(behind);
+    if (spacer !== slackPx.current) {
+      slackPx.current = spacer;
+      if (slackRef.current) slackRef.current.style.height = `${spacer}px`;
     }
     if (next.top === null) return;
     if (Math.abs(el.scrollTop - next.top) > 0.5) el.scrollTop = next.top;
@@ -120,7 +140,6 @@ export function CaptionList(props: Props): React.JSX.Element {
   const pinToBottom = useCallback(() => {
     anchorMode.current = 'pin';
     slack.current = 0;
-    if (slackRef.current) slackRef.current.style.height = '0px';
     settle();
   }, [settle]);
 
@@ -239,7 +258,7 @@ export function CaptionList(props: Props): React.JSX.Element {
         onWheel={onWheel}
       >
         <div ref={sizerRef} className="captions-sizer" style={{ height: virtualizer.getTotalSize() }}>
-          <div className="captions-window" style={{ transform: `translateY(${items[0]?.start ?? 0}px)` }}>
+          <div ref={windowRef} className="captions-window" style={{ transform: `translateY(${items[0]?.start ?? 0}px)` }}>
             {items.map((item) => {
               const view = turns[item.index];
               if (!view) return null;
