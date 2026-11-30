@@ -66,6 +66,16 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
     system: {
       openPrivacySettings: (pane) => call('system.openPrivacySettings', pane),
     },
+    translation: {
+      request: (req) => call('translation.request', req),
+      setDisplayLang: (req) => call('turn.setDisplayLang', req),
+      translateAll: (req) => call('translation.translateAll', req),
+      cancelAll: (meetingId) => call('translation.cancelAll', meetingId),
+    },
+    llm: {
+      getStatus: () => call('llm.getStatus'),
+      test: () => call('llm.test'),
+    },
     menu: {
       subscribe: (listener) => {
         const wrapped = (_event: IpcRendererEvent, action: MenuAction): void => {

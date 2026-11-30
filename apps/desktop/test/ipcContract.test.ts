@@ -2,6 +2,10 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   APP_EVENT_TYPES,
   COMMAND_NAMES,
+  DEFAULT_SETTINGS,
+  LLM_BACKEND_IDS,
+  LLM_BACKENDS,
+  LLM_ERROR_CODES,
   commandChannel,
   IPC_EVENT_CHANNEL,
   IPC_MENU_CHANNEL,
@@ -54,13 +58,22 @@ assertType<
     | 'meeting.renamed'
     | 'translation.requested'
     | 'translation.delta'
+    | 'translation.failed'
+    | 'turn.displayLang'
+    | 'translation.progress'
     | 'keypoints.updated'
   >
 >();
 
 // Only the SessionController emits session.state; pipelines and logs cannot.
 // meeting.renamed comes only from the meetings.rename command.
-assertType<Equal<Exclude<AppEvent, TranscriptEvent>['type'], 'session.state' | 'meeting.renamed'>>();
+// translation.failed, turn.displayLang and translation.progress come only from the translation service (M2-F).
+assertType<
+  Equal<
+    Exclude<AppEvent, TranscriptEvent>['type'],
+    'session.state' | 'meeting.renamed' | 'translation.failed' | 'turn.displayLang' | 'translation.progress'
+  >
+>();
 
 // Language is carried per turn and per translation, as LangCode, never assumed.
 assertType<Equal<AppEventOf<'turn.started'>['turn']['sourceLang'], LangCode>>();
@@ -87,7 +100,20 @@ assertType<Equal<NoteTakerApi['settings']['set'], Method<'settings.set'>>>();
 assertType<Equal<NoteTakerApi['session']['start'], (req?: CommandReq<'session.start'>) => Promise<SessionSnapshot>>>();
 
 // No generic passthrough: the API has these groups and nothing else.
-assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu'>>();
+assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm'>>();
+assertType<Equal<NoteTakerApi['translation']['request'], Method<'translation.request'>>>();
+assertType<Equal<NoteTakerApi['translation']['setDisplayLang'], Method<'turn.setDisplayLang'>>>();
+assertType<Equal<NoteTakerApi['translation']['translateAll'], Method<'translation.translateAll'>>>();
+assertType<Equal<NoteTakerApi['translation']['cancelAll'], Method<'translation.cancelAll'>>>();
+assertType<Equal<NoteTakerApi['llm']['getStatus'], Method<'llm.getStatus'>>>();
+assertType<Equal<NoteTakerApi['llm']['test'], Method<'llm.test'>>>();
+// Translation always names its target language; the source is the turn's own (never part of a request).
+assertType<Equal<CommandReq<'translation.request'>['targetLang'], LangCode>>();
+assertType<Equal<CommandReq<'translation.translateAll'>['targetLang'], LangCode>>();
+assertType<Equal<AppEventOf<'translation.failed'>['lang'], LangCode>>();
+// The Claude connection is a closed choice, and the status never carries a credential.
+assertType<Equal<SettingsView['settings']['llmBackend'], 'claude-subscription' | 'anthropic-api'>>();
+assertType<Equal<keyof CommandRes<'llm.getStatus'>, 'backend' | 'state' | 'error' | 'model'>>();
 assertType<Equal<NoteTakerApi['system']['openPrivacySettings'], Method<'system.openPrivacySettings'>>>();
 assertType<Equal<MenuAction, (typeof MENU_ACTIONS)[number]>>();
 
@@ -121,6 +147,12 @@ describe('contract types', () => {
           return event.targetLang;
         case 'translation.delta':
           return event.delta;
+        case 'translation.failed':
+          return event.error.code;
+        case 'turn.displayLang':
+          return event.displayLang;
+        case 'translation.progress':
+          return event.state;
         case 'keypoints.updated':
           return String(event.updatedAt);
         default:
@@ -163,6 +195,12 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.settings.get();
   void api.settings.set({ keepRawAudio: true });
   void api.system.openPrivacySettings('microphone');
+  void api.translation.request({ meetingId: 'm', turnId: 't', targetLang: 'zh-Hans' });
+  void api.translation.setDisplayLang({ meetingId: 'm', turnIds: ['t'], displayLang: 'preferred', targetLang: 'zh-Hans' });
+  void api.translation.translateAll({ meetingId: 'm', targetLang: 'zh-Hans' });
+  void api.translation.cancelAll('m');
+  void api.llm.getStatus();
+  void api.llm.test();
 }
 
 describe('preload bridge', () => {
@@ -189,6 +227,12 @@ describe('preload bridge', () => {
         'settings.get',
         'settings.set',
         'speakers.rename',
+        'translation.request',
+        'translation.setDisplayLang',
+        'translation.translateAll',
+        'translation.cancelAll',
+        'llm.getStatus',
+        'llm.test',
       ].sort(),
     );
     expect(paths).toHaveLength(COMMAND_NAMES.length + 2);
@@ -274,6 +318,46 @@ describe('additions after M1', () => {
     expect(validators['system.openPrivacySettings']('system-audio')).toBe('system-audio');
     expect(() => validators['system.openPrivacySettings']('x-apple.systempreferences:anything')).toThrow('Invalid request');
     expect(() => validators['system.openPrivacySettings'](undefined)).toThrow('Invalid request');
+  });
+});
+
+describe('translation commands (M2-F)', () => {
+  it('lists the Claude backends and their error codes for the UI', () => {
+    expect(Object.keys(LLM_BACKENDS).sort()).toEqual([...LLM_BACKEND_IDS].sort());
+    expect(DEFAULT_SETTINGS.llmBackend).toBe('claude-subscription');
+    expect(LLM_BACKENDS['claude-subscription'].needsKey).toBe(false);
+    expect(LLM_BACKENDS['anthropic-api'].needsKey).toBe(true);
+    expect(new Set(LLM_ERROR_CODES).size).toBe(LLM_ERROR_CODES.length);
+    expect(LLM_ERROR_CODES).toEqual(expect.arrayContaining(['not-logged-in', 'usage-limit']));
+  });
+
+  it('validates translation.request: ids, a language code, a known reason', () => {
+    const validate = validators['translation.request'];
+    expect(validate({ meetingId: 'm', turnId: 't', targetLang: 'zh-Hans', extra: 1 })).toEqual({ meetingId: 'm', turnId: 't', targetLang: 'zh-Hans' });
+    expect(validate({ meetingId: 'm', turnId: 't', targetLang: 'de', reason: 'retry' }).reason).toBe('retry');
+    expect(() => validate({ meetingId: 'm', turnId: 't' })).toThrow('Invalid request');
+    expect(() => validate({ meetingId: 'm', turnId: 't', targetLang: 'Chinese please' })).toThrow('Invalid request');
+    expect(() => validate({ meetingId: 'm', turnId: 't', targetLang: 'de', reason: 'because' })).toThrow('Invalid request');
+  });
+
+  it('validates turn.setDisplayLang: a target language is required to show a translation, not to go back', () => {
+    const validate = validators['turn.setDisplayLang'];
+    expect(validate({ meetingId: 'm', turnIds: ['a', 'b'], displayLang: 'source' })).toEqual({ meetingId: 'm', turnIds: ['a', 'b'], displayLang: 'source' });
+    expect(validate({ meetingId: 'm', turnIds: ['a'], displayLang: 'preferred', targetLang: 'ja' }).targetLang).toBe('ja');
+    expect(() => validate({ meetingId: 'm', turnIds: ['a'], displayLang: 'preferred' })).toThrow('Invalid request');
+    expect(() => validate({ meetingId: 'm', turnIds: [], displayLang: 'source' })).toThrow('Invalid request');
+    expect(() => validate({ meetingId: 'm', turnIds: 'a', displayLang: 'source' })).toThrow('Invalid request');
+    expect(() => validate({ meetingId: 'm', turnIds: ['a'], displayLang: 'both' })).toThrow('Invalid request');
+    expect(() => validate({ meetingId: 'm', turnIds: ['a', ''], displayLang: 'source' })).toThrow('Invalid request');
+  });
+
+  it('validates translation.translateAll, translation.cancelAll and the argument-free llm commands', () => {
+    expect(validators['translation.translateAll']({ meetingId: 'm', targetLang: 'zh-Hans' })).toEqual({ meetingId: 'm', targetLang: 'zh-Hans' });
+    expect(() => validators['translation.translateAll']({ meetingId: 'm' })).toThrow('Invalid request');
+    expect(validators['translation.cancelAll']('m')).toBe('m');
+    expect(() => validators['translation.cancelAll']({ meetingId: 'm' })).toThrow('Invalid request');
+    expect(() => validators['llm.test']('now')).toThrow('Invalid request');
+    expect(validators['llm.getStatus'](undefined)).toBeUndefined();
   });
 });
 

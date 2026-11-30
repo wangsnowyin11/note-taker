@@ -7,6 +7,11 @@ import {
   STT_PROVIDER_IDS,
   type MenuAction,
   type AppEvent,
+  type LlmStatus,
+  type LlmTestResult,
+  type SetTurnDisplayLangRequest,
+  type TranslateAllRequest,
+  type TranslateTurnRequest,
   type MeetingDetail,
   type NoteTakerApi,
   type SessionSnapshot,
@@ -18,9 +23,11 @@ import { App } from '../App';
 import { ERROR_COPY } from '../lib/errors';
 import { ErrorBanner } from './ErrorBanner';
 import { MeetingsView } from './MeetingsView';
+import { MeetingTranscript } from './MeetingTranscript';
 import { ListeningIndicator } from './SessionBar';
 import { SettingsView } from './SettingsView';
 import { SpeakerLabel } from './SpeakerLabel';
+import { AUTO_REQUEST_AFTER_MS } from './TurnRow';
 
 const S1: Speaker = { speakerKey: 'ch1:0', displayName: null, isSelf: false, ordinal: 1 };
 const ME: Speaker = { speakerKey: 'ch0:0', displayName: null, isSelf: true, ordinal: 0 };
@@ -250,7 +257,7 @@ const MEETING: MeetingDetail['meeting'] = {
   audioDir: null,
 };
 
-function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | null } = {}) {
+function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | null; llmStatus?: LlmStatus; llmTest?: LlmTestResult } = {}) {
   const listeners = new Set<(event: AppEvent) => void>();
   const menuListeners = new Set<(action: MenuAction) => void>();
   const api = {
@@ -279,6 +286,16 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       },
     },
     system: { openPrivacySettings: vi.fn(async () => undefined) },
+    translation: {
+      request: vi.fn(async (_req: TranslateTurnRequest) => undefined),
+      setDisplayLang: vi.fn(async (_req: SetTurnDisplayLangRequest) => undefined),
+      translateAll: vi.fn(async (_req: TranslateAllRequest) => ({ total: 3 })),
+      cancelAll: vi.fn(async (_id: string) => undefined),
+    },
+    llm: {
+      getStatus: vi.fn(async (): Promise<LlmStatus> => options.llmStatus ?? { backend: 'claude-subscription', state: 'unknown', error: null, model: 'claude-haiku-5-5' }),
+      test: vi.fn(async (): Promise<LlmTestResult> => options.llmTest ?? { ok: true, backend: 'claude-subscription', model: 'claude-haiku-5-5', firstTextMs: 640, totalMs: 900 }),
+    },
     menu: {
       subscribe: (listener: (action: MenuAction) => void) => {
         menuListeners.add(listener);
@@ -647,5 +664,306 @@ describe('MeetingsView', () => {
     });
     expect(api.meetings.delete).toHaveBeenCalledWith('m1');
     expect(screen.queryByTestId('meeting-item')).toBeNull();
+  });
+});
+
+/* ------------------------------------------------- translation (M2-F) */
+
+describe('translate button and in-place translation', () => {
+  const ZH = 'zh-Hans';
+  const enTurn = { id: 't1', meetingId: 'm1', speakerKey: S1.speakerKey, sourceLang: 'en', startMs: 0, endMs: 2000, displayLang: 'source' as const };
+  const zhTurn = { id: 't2', meetingId: 'm1', speakerKey: ME.speakerKey, sourceLang: 'zh-Hans', startMs: 3000, endMs: 4000, displayLang: 'source' as const };
+  const detail = (patch: Partial<MeetingDetail> = {}): MeetingDetail => ({
+    meeting: MEETING,
+    speakers: [S1, ME],
+    turns: [
+      { ...enTurn, utterances: [{ id: 'u1', turnId: 't1', startMs: 0, endMs: 1000, text: 'We need to move the launch.' }, { id: 'u2', turnId: 't1', startMs: 1000, endMs: 2000, text: 'The contract is not signed.' }] },
+      { ...zhTurn, utterances: [{ id: 'u3', turnId: 't2', startMs: 3000, endMs: 4000, text: '我同意。' }] },
+    ],
+    translations: [],
+    ...patch,
+  });
+  const listening: SessionSnapshot = { ...IDLE_SESSION, status: 'listening', mode: 'live', meetingId: 'm1', startedAt: MEETING.startedAt };
+  const turnEl = (id: string): HTMLElement => document.querySelector<HTMLElement>(`[data-turn-id="${id}"]`)!;
+  const turnText = (id: string): string => turnEl(id).querySelector('.turn-text')!.textContent ?? '';
+  const button = (id: string): HTMLButtonElement | null => turnEl(id).querySelector<HTMLButtonElement>('[data-testid=translate-button]');
+  const shown = (displayLang: 'source' | 'preferred'): AppEvent => ({ type: 'turn.displayLang', meetingId: 'm1', turnIds: ['t1'], displayLang });
+  const done = (utteranceId: string, text: string): AppEvent => ({ type: 'translation.delta', meetingId: 'm1', turnId: 't1', utteranceId, lang: ZH, delta: '', done: true, offset: text.length, text });
+
+  it('shows the button on a turn in another language, labelled with the language it switches to; not on a turn already in my language', async () => {
+    const { api } = fakeApi({ session: listening, detail: detail() });
+    await mount(api);
+    expect(button('t1')!.textContent).toBe('中');
+    expect(button('t1')!.getAttribute('aria-label')).toBe('Show this turn in Simplified Chinese');
+    expect(button('t1')!.getAttribute('aria-pressed')).toBe('false');
+    expect(button('t2')).toBeNull();
+    // The slot is there either way, so the headers line up.
+    expect(turnEl('t2').querySelector('[data-slot=translate]')).toBeTruthy();
+  });
+
+  it('click asks main to show the turn in my language; the text swaps in place as it streams, and a second click swaps back', async () => {
+    const { api, emit } = fakeApi({ session: listening, detail: detail() });
+    await mount(api);
+    fireEvent.click(button('t1')!);
+    expect(api.translation.setDisplayLang).toHaveBeenCalledExactlyOnceWith({ meetingId: 'm1', turnIds: ['t1'], displayLang: 'preferred', targetLang: ZH });
+    // Nothing changes until main answers.
+    expect(turnText('t1')).toBe('We need to move the launch. The contract is not signed.');
+
+    emit(shown('preferred'));
+    emit({ type: 'translation.requested', meetingId: 'm1', turnId: 't1', utteranceIds: ['u1', 'u2'], sourceLang: 'en', targetLang: ZH });
+    // Loading: the original is still there (dimmed), the button says it is working and now offers the way back.
+    expect(turnText('t1')).toBe('We need to move the launch. The contract is not signed.');
+    expect(turnEl('t1').querySelectorAll('.sentence-waiting')).toHaveLength(2);
+    expect(button('t1')!.dataset.busy).toBe('true');
+    expect(button('t1')!.textContent).toBe('EN');
+    expect(button('t1')!.getAttribute('aria-pressed')).toBe('true');
+    expect(button('t1')!.getAttribute('aria-label')).toBe('Show the original (English). Translating…');
+    expect(turnEl('t1').querySelector('.turn-text')!.getAttribute('aria-busy')).toBe('true');
+
+    emit({ type: 'translation.delta', meetingId: 'm1', turnId: 't1', utteranceId: 'u1', lang: ZH, delta: '我们需要', done: false, offset: 0 });
+    expect(turnText('t1')).toBe('我们需要The contract is not signed.');
+    emit(done('u1', '我们需要推迟上线。'));
+    emit(done('u2', '合同还没签。'));
+    // Translation only, never under or next to the original; no space between Chinese sentences.
+    expect(turnText('t1')).toBe('我们需要推迟上线。合同还没签。');
+    expect(turnEl('t1').querySelectorAll('.sentence')).toHaveLength(2);
+    expect(turnEl('t1').querySelector('.sentence')!.getAttribute('lang')).toBe(ZH);
+    expect(button('t1')!.dataset.busy).toBeUndefined();
+    expect(turnEl('t1').dataset.display).toBe('preferred');
+    // The other turn was not touched.
+    expect(turnText('t2')).toBe('我同意。');
+
+    fireEvent.click(button('t1')!);
+    expect(api.translation.setDisplayLang).toHaveBeenLastCalledWith({ meetingId: 'm1', turnIds: ['t1'], displayLang: 'source', targetLang: ZH });
+    emit(shown('source'));
+    expect(turnText('t1')).toBe('We need to move the launch. The contract is not signed.');
+    expect(button('t1')!.textContent).toBe('中');
+    // No request was needed from the row itself: main translated on the display command.
+    expect(api.translation.request).not.toHaveBeenCalled();
+  });
+
+  it('a turn still being spoken stays translated: new sentences arrive translated, the grey line stays in the source language', async () => {
+    const { api, emit } = fakeApi({ session: listening, detail: detail() });
+    await mount(api);
+    emit(shown('preferred'));
+    emit(done('u1', '我们需要推迟上线。'));
+    emit(done('u2', '合同还没签。'));
+    emit({ type: 'utterance.partial', meetingId: 'm1', turnId: 't1', text: 'One more', startMs: 2000, endMs: 2500 });
+    expect(screen.getByTestId('partial').textContent).toBe('One more');
+    expect(screen.getByTestId('partial').getAttribute('lang')).toBe('en');
+    emit({ type: 'utterance.final', meetingId: 'm1', turnId: 't1', utterance: { id: 'u9', turnId: 't1', startMs: 2000, endMs: 3000, text: 'One more thing.' } });
+    emit({ type: 'translation.requested', meetingId: 'm1', turnId: 't1', utteranceIds: ['u9'], sourceLang: 'en', targetLang: ZH });
+    expect(turnText('t1')).toBe('我们需要推迟上线。合同还没签。One more thing.');
+    emit(done('u9', '还有一件事。'));
+    expect(turnText('t1')).toBe('我们需要推迟上线。合同还没签。还有一件事。');
+  });
+
+  it('a failure shows inside the turn with a retry, and the retry asks again', async () => {
+    const { api, emit } = fakeApi({ session: listening, detail: detail() });
+    await mount(api);
+    emit(shown('preferred'));
+    emit({ type: 'translation.requested', meetingId: 'm1', turnId: 't1', utteranceIds: ['u1', 'u2'], sourceLang: 'en', targetLang: ZH });
+    emit({ type: 'translation.failed', meetingId: 'm1', turnId: 't1', utteranceIds: ['u1', 'u2'], lang: ZH, error: { code: 'usage-limit', message: 'Your Claude plan has reached its usage limit.' } });
+
+    const error = within(turnEl('t1')).getByTestId('translation-error');
+    expect(error.getAttribute('role')).toBe('alert');
+    expect(error.textContent).toContain('Your Claude plan has reached its usage limit.');
+    // The original is readable again (not dimmed), and nothing is retried by itself.
+    expect(turnText('t1')).toBe('We need to move the launch. The contract is not signed.');
+    expect(turnEl('t1').querySelectorAll('.sentence-waiting')).toHaveLength(0);
+    expect(api.translation.request).not.toHaveBeenCalled();
+    expect(within(turnEl('t2')).queryByTestId('translation-error')).toBeNull();
+
+    fireEvent.click(within(error).getByRole('button', { name: 'Try again' }));
+    expect(api.translation.request).toHaveBeenCalledExactlyOnceWith({ meetingId: 'm1', turnId: 't1', targetLang: ZH, reason: 'retry' });
+    emit({ type: 'translation.requested', meetingId: 'm1', turnId: 't1', utteranceIds: ['u1', 'u2'], sourceLang: 'en', targetLang: ZH });
+    expect(within(turnEl('t1')).queryByTestId('translation-error')).toBeNull();
+  });
+
+  it('a command main rejects is explained in the turn, without transport text', async () => {
+    const { api } = fakeApi({ session: listening, detail: detail() });
+    api.translation.setDisplayLang.mockRejectedValueOnce(new Error("Error invoking remote method 'nt:cmd:turn.setDisplayLang': Error: Unknown turn."));
+    await mount(api);
+    await act(async () => {
+      fireEvent.click(button('t1')!);
+    });
+    // The switch did not happen; the turn says why.
+    expect(turnEl('t1').dataset.display).toBe('source');
+    const error = within(turnEl('t1')).getByTestId('translation-error');
+    expect(error.textContent).toContain('Could not translate this turn. This part of the meeting is not saved, so it cannot be translated.');
+    expect(error.textContent).not.toContain('nt:cmd');
+  });
+
+  it('a saved turn left in translated view with sentences missing asks for them once when it is shown', async () => {
+    const saved = detail({
+      meeting: { ...MEETING, endedAt: MEETING.startedAt + 60_000 },
+      turns: detail().turns.map((t) => (t.id === 't1' ? { ...t, displayLang: 'preferred' as const } : t)),
+      translations: [{ utteranceId: 'u1', lang: ZH, text: '我们需要推迟上线。' }],
+    });
+    const { api, emit } = fakeApi({ detail: saved });
+    await act(async () => {
+      render(
+        <ApiProvider value={api}>
+          <MeetingTranscript meetingId="m1" preferredLang={ZH} onBack={() => {}} />
+        </ApiProvider>,
+      );
+    });
+    // Stored text shows at once, with no request for it.
+    expect(turnText('t1')).toBe('我们需要推迟上线。The contract is not signed.');
+    expect(api.translation.request).not.toHaveBeenCalled();
+    // Nobody announces a translation for the missing sentence, so the row asks.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, AUTO_REQUEST_AFTER_MS + 40));
+    });
+    expect(api.translation.request).toHaveBeenCalledExactlyOnceWith({ meetingId: 'm1', turnId: 't1', targetLang: ZH, reason: 'auto' });
+    emit({ type: 'translation.requested', meetingId: 'm1', turnId: 't1', utteranceIds: ['u2'], sourceLang: 'en', targetLang: ZH });
+    emit(done('u2', '合同还没签。'));
+    expect(turnText('t1')).toBe('我们需要推迟上线。合同还没签。');
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, AUTO_REQUEST_AFTER_MS + 40));
+    });
+    expect(api.translation.request).toHaveBeenCalledTimes(1);
+  });
+
+  it('with another preferred language the button follows: it is about languages differing, not about English', async () => {
+    const { api } = fakeApi({ detail: detail({ meeting: { ...MEETING, endedAt: MEETING.startedAt + 60_000 } }) });
+    await act(async () => {
+      render(
+        <ApiProvider value={api}>
+          <MeetingTranscript meetingId="m1" preferredLang="en" onBack={() => {}} />
+        </ApiProvider>,
+      );
+    });
+    expect(button('t1')).toBeNull();
+    expect(button('t2')!.textContent).toBe('EN');
+    fireEvent.click(button('t2')!);
+    expect(api.translation.setDisplayLang).toHaveBeenCalledWith({ meetingId: 'm1', turnIds: ['t2'], displayLang: 'preferred', targetLang: 'en' });
+  });
+
+  describe('Translate all (saved transcript)', () => {
+    const savedDetail = (): MeetingDetail => detail({ meeting: { ...MEETING, endedAt: MEETING.startedAt + 60_000 } });
+    async function open(d: MeetingDetail = savedDetail()) {
+      const fake = fakeApi({ detail: d });
+      await act(async () => {
+        render(
+          <ApiProvider value={fake.api}>
+            <MeetingTranscript meetingId="m1" preferredLang={ZH} onBack={() => {}} />
+          </ApiProvider>,
+        );
+      });
+      return fake;
+    }
+    const progress = (state: 'running' | 'done' | 'cancelled' | 'failed', doneCount: number, extra: Partial<AppEvent> = {}): AppEvent =>
+      ({ type: 'translation.progress', meetingId: 'm1', lang: ZH, state, done: doneCount, total: 2, failed: 0, ...extra }) as AppEvent;
+
+    it('starts the run, shows progress with Cancel, and offers the way back when done', async () => {
+      const { api, emit } = await open();
+      const bar = screen.getByTestId('translate-all');
+      fireEvent.click(within(bar).getByRole('button', { name: 'Translate all to Simplified Chinese' }));
+      expect(api.translation.translateAll).toHaveBeenCalledExactlyOnceWith({ meetingId: 'm1', targetLang: ZH });
+
+      emit(progress('running', 1));
+      expect(within(bar).getByRole('status').textContent).toBe('Translating to Simplified Chinese… 1 of 2 sentences');
+      expect((within(bar).getByRole('progressbar') as HTMLProgressElement).value).toBe(1);
+      expect(within(bar).queryByRole('button', { name: /Translate all/ })).toBeNull();
+      fireEvent.click(within(bar).getByRole('button', { name: 'Cancel' }));
+      expect(api.translation.cancelAll).toHaveBeenCalledExactlyOnceWith('m1');
+
+      emit(shown('preferred'));
+      emit(done('u1', '一。'));
+      emit(done('u2', '二。'));
+      emit(progress('done', 2));
+      expect(within(bar).queryByRole('progressbar')).toBeNull();
+      // Every translatable turn is translated: only the way back is offered.
+      expect(within(bar).queryByRole('button', { name: /Translate all/ })).toBeNull();
+      fireEvent.click(within(bar).getByRole('button', { name: 'Show original' }));
+      expect(api.translation.setDisplayLang).toHaveBeenCalledExactlyOnceWith({ meetingId: 'm1', turnIds: ['t1'], displayLang: 'source' });
+    });
+
+    it('says what happened when the run was cancelled or failed, and can be started again', async () => {
+      const { emit } = await open();
+      const bar = screen.getByTestId('translate-all');
+      emit(progress('cancelled', 1));
+      expect(bar.textContent).toContain('Stopped after 1 of 2 sentences. What was translated is kept.');
+      expect(within(bar).getByRole('button', { name: /Translate all/ })).toBeTruthy();
+      emit(progress('failed', 1, { error: { code: 'not-logged-in', message: 'Claude is not signed in on this Mac.' } } as Partial<AppEvent>));
+      expect(within(bar).getByRole('alert').textContent).toBe('Claude is not signed in on this Mac.');
+      emit(progress('done', 1, { failed: 1, error: { code: 'overloaded', message: 'Claude is busy.' } } as Partial<AppEvent>));
+      expect(within(bar).getByRole('alert').textContent).toBe('1 sentence was not translated. Claude is busy.');
+    });
+
+    it('is absent when every turn is already in my language', async () => {
+      await open(detail({ meeting: { ...MEETING, endedAt: 1 }, turns: detail().turns.filter((t) => t.id === 't2') }));
+      expect(screen.queryByTestId('translate-all')).toBeNull();
+    });
+  });
+});
+
+describe('SettingsView: Claude connection', () => {
+  const llmApi = (status: LlmStatus, test: LlmTestResult) => ({ getStatus: vi.fn(async () => status), test: vi.fn(async () => test) });
+  const unknown: LlmStatus = { backend: 'claude-subscription', state: 'unknown', error: null, model: 'claude-haiku-5-5' };
+
+  it('offers the subscription (default) and the API key, and saves the choice', async () => {
+    const onChange = vi.fn().mockResolvedValue(undefined);
+    await act(async () => {
+      render(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} llm={llmApi(unknown, { ok: false, backend: 'claude-subscription', error: { code: 'failed', message: 'x' } })} />);
+    });
+    const select = screen.getByLabelText('Claude connection') as HTMLSelectElement;
+    expect(select.value).toBe('claude-subscription');
+    expect([...select.options].map((o) => o.textContent)).toEqual(['Claude subscription', 'Claude API key']);
+    expect(screen.getByTestId('llm-connection').textContent).toContain('No API key');
+    expect(screen.getByTestId('llm-status').textContent).toBe('Not tested yet. Press Test connection to check the sign-in.');
+    fireEvent.change(select, { target: { value: 'anthropic-api' } });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ llmBackend: 'anthropic-api' });
+  });
+
+  it('Test connection makes one request and shows that it works, with the time to the first text', async () => {
+    const llm = llmApi(unknown, { ok: true, backend: 'claude-subscription', model: 'claude-haiku-5-5', firstTextMs: 640, totalMs: 900 });
+    await act(async () => {
+      render(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llm} />);
+    });
+    llm.getStatus.mockResolvedValue({ ...unknown, state: 'ready' });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Test connection' }));
+    });
+    expect(llm.test).toHaveBeenCalledTimes(1);
+    const status = screen.getByTestId('llm-status');
+    expect(status.textContent).toBe('Working. First text after 0.6 s (claude-haiku-5-5).');
+    expect(status.dataset.state).toBe('ready');
+    expect(status.className).toContain('badge-ok');
+  });
+
+  it('says how to sign in when the subscription is not signed in, and tells a usage limit apart from it', async () => {
+    const notLoggedIn: LlmStatus = { ...unknown, state: 'error', error: { code: 'not-logged-in', message: 'Claude is not signed in on this Mac.' } };
+    const { unmount } = await act(async () =>
+      render(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llmApi(notLoggedIn, { ok: false, backend: 'claude-subscription', error: notLoggedIn.error! })} />),
+    );
+    expect(screen.getByTestId('llm-status').textContent).toBe('Claude is not signed in on this Mac.');
+    expect(screen.getByTestId('llm-status').className).toContain('badge-warn');
+    expect(screen.getByTestId('llm-connection').textContent).toContain('claude auth login');
+    unmount();
+
+    const limit: LlmStatus = { ...unknown, state: 'error', error: { code: 'usage-limit', message: 'Your Claude plan has reached its usage limit. It resets at 17:00.' } };
+    await act(async () => {
+      render(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llmApi(limit, { ok: false, backend: 'claude-subscription', error: limit.error! })} />);
+    });
+    expect(screen.getByTestId('llm-status').textContent).toContain('usage limit');
+    expect(screen.getByTestId('llm-connection').textContent).not.toContain('claude auth login');
+  });
+
+  it('the API key only matters for the API-key choice: it is marked in use then, and its absence is pointed out', async () => {
+    const api: SettingsData['settings'] = { ...DEFAULT_SETTINGS, llmBackend: 'anthropic-api' };
+    const noKey: LlmStatus = { backend: 'anthropic-api', state: 'error', error: { code: 'no-api-key', message: 'No Claude API key is saved.' }, model: 'claude-haiku-5-5' };
+    const { unmount } = await act(async () => render(<SettingsView view={settingsView({ settings: api })} onChange={vi.fn()} onClose={() => {}} llm={llmApi(noKey, { ok: false, backend: 'anthropic-api', error: noKey.error! })} />));
+    expect(screen.getByTestId('llm-connection').textContent).toContain('No key is saved yet: add one under API keys below.');
+    expect(screen.getByTestId('llm-status').textContent).toBe('No Claude API key is saved.');
+    expect(screen.getByTestId('provider-key-anthropic').textContent).toContain('In use');
+    unmount();
+
+    render(<SettingsView view={settingsView({ providerKeys: { anthropic: { isSet: true } } })} onChange={vi.fn()} onClose={() => {}} />);
+    // Subscription selected: the stored key is there but not in use; without `llm` there is no status line.
+    expect(screen.getByTestId('provider-key-anthropic').textContent).not.toContain('In use');
+    expect(screen.getByTestId('provider-key-anthropic').textContent).toContain('Only used when the Claude connection above is set to "Claude API key"');
+    expect(screen.queryByTestId('llm-status')).toBeNull();
   });
 });

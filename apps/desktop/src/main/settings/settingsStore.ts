@@ -4,6 +4,7 @@ import { SCENARIOS, type Scenario } from '@shared/domain';
 import { isLangCode } from '@shared/lang';
 import {
   DEFAULT_SETTINGS,
+  isLlmBackendId,
   isProviderKeyId,
   isSttProviderId,
   type ProviderKeyId,
@@ -112,5 +113,6 @@ function sanitize(input: Record<string, unknown>, onInvalid: 'default' | 'throw'
     keepRawAudio: pick('keepRawAudio', (v) => typeof v === 'boolean'),
     defaultScenario: pick('defaultScenario', (v) => SCENARIOS.includes(v as Scenario)),
     sttProvider: pick('sttProvider', isSttProviderId),
+    llmBackend: pick('llmBackend', isLlmBackendId),
   };
 }

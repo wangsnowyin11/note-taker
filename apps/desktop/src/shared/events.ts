@@ -17,6 +17,7 @@
  * optional fields. Never rename, remove or re-type an existing field.
  */
 import type {
+  DisplayLang,
   KeyPointsState,
   MeetingId,
   SessionSnapshot,
@@ -28,6 +29,7 @@ import type {
   UtteranceId,
 } from './domain';
 import type { LangCode } from './lang';
+import type { LlmError } from './llm';
 
 /** Session lifecycle changed. `session` is the complete new state, not a diff. */
 export type SessionStateEvent = {
@@ -105,6 +107,52 @@ export type TranslationDeltaEvent = {
   delta: string;
   /** True on the last delta for this (utteranceId, lang). */
   done: boolean;
+  /**
+   * Number of characters (UTF-16 units) sent for (utteranceId, lang) before
+   * this delta. Lets a consumer apply deltas idempotently and notice a gap
+   * (a window that opened mid-stream). Added in M2-F; always set by the Translator.
+   */
+  offset?: number;
+  /** On the last delta (`done`): the complete translation, which is also what was stored. Added in M2-F. */
+  text?: string;
+};
+
+/**
+ * Translating some sentences of a turn failed or was cancelled (M2-F). The
+ * sentences named here have no translation; ones that finished earlier keep theirs.
+ */
+export type TranslationFailedEvent = {
+  type: 'translation.failed';
+  meetingId: MeetingId;
+  turnId: TurnId;
+  utteranceIds: UtteranceId[];
+  lang: LangCode;
+  /** `code: 'aborted'` means cancelled (the user switched back); the UI shows no error for it. */
+  error: LlmError;
+};
+
+/** Which text some turns show changed (`turn.setDisplayLang`, or "Translate all" finishing a turn). M2-F. */
+export type TurnDisplayLangEvent = {
+  type: 'turn.displayLang';
+  meetingId: MeetingId;
+  turnIds: TurnId[];
+  displayLang: DisplayLang;
+};
+
+/** Progress of "Translate all" for one meeting (M2-F). Counts are sentences. */
+export type TranslationProgressEvent = {
+  type: 'translation.progress';
+  meetingId: MeetingId;
+  lang: LangCode;
+  state: 'running' | 'done' | 'cancelled' | 'failed';
+  /** Sentences translated so far by this run. */
+  done: number;
+  /** Sentences this run set out to translate. */
+  total: number;
+  /** Sentences that could not be translated (the run went on without them). */
+  failed: number;
+  /** Set when `state` is `failed`, or when `failed > 0`: the last error. */
+  error?: LlmError;
 };
 
 /** The rolling key-points state was regenerated (M3). Complete state, not a diff. */
@@ -126,6 +174,9 @@ export type AppEvent =
   | MeetingRenamedEvent
   | TranslationRequestedEvent
   | TranslationDeltaEvent
+  | TranslationFailedEvent
+  | TurnDisplayLangEvent
+  | TranslationProgressEvent
   | KeypointsUpdatedEvent;
 
 export type AppEventType = AppEvent['type'];
@@ -141,6 +192,9 @@ export const APP_EVENT_TYPES = [
   'meeting.renamed',
   'translation.requested',
   'translation.delta',
+  'translation.failed',
+  'turn.displayLang',
+  'translation.progress',
   'keypoints.updated',
 ] as const satisfies readonly AppEventType[];
 
@@ -148,8 +202,13 @@ export const APP_EVENT_TYPES = [
  * Events a transcript pipeline (live assembler or replay log) produces.
  * `session.state` is excluded: only the SessionController emits it.
  * `meeting.renamed` is excluded: only the `meetings.rename` command emits it.
+ * `translation.failed`, `turn.displayLang` and `translation.progress` are
+ * excluded: only the translation service emits them.
  */
-export type TranscriptEvent = Exclude<AppEvent, SessionStateEvent | MeetingRenamedEvent>;
+export type TranscriptEvent = Exclude<
+  AppEvent,
+  SessionStateEvent | MeetingRenamedEvent | TranslationFailedEvent | TurnDisplayLangEvent | TranslationProgressEvent
+>;
 
 export function isAppEventType(value: unknown): value is AppEventType {
   return typeof value === 'string' && (APP_EVENT_TYPES as readonly string[]).includes(value);

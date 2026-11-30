@@ -1,10 +1,17 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
+  isLlmBackendId,
   isSttProviderId,
+  LLM_BACKEND_IDS,
+  LLM_BACKENDS,
+  PROVIDER_KEY_ANTHROPIC,
   SCENARIOS,
   STT_PROVIDER_IDS,
   STT_PROVIDERS,
   sttProviderKeyId,
+  type LlmBackendId,
+  type LlmStatus,
+  type NoteTakerApi,
   type ProviderKeyId,
   type SettingsPatch,
   type SettingsView as SettingsData,
@@ -20,11 +27,13 @@ type Props = {
   /** Applies a patch; rejects with a readable message when the main process refuses it. */
   onChange: (patch: SettingsPatch) => Promise<void>;
   onClose: () => void;
+  /** The Claude connection's status and test. Without it the choice is shown but cannot be tested. */
+  llm?: NoteTakerApi['llm'];
 };
 
-export function SettingsView({ view, onChange, onClose }: Props): React.JSX.Element {
+export function SettingsView({ view, onChange, onClose, llm }: Props): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
-  const ids = { preferred: useId(), source: useId(), scenario: useId(), audio: useId(), audioHelp: useId(), provider: useId() };
+  const ids = { preferred: useId(), source: useId(), scenario: useId(), audio: useId(), audioHelp: useId(), provider: useId(), llm: useId() };
 
   const apply = (patch: SettingsPatch): Promise<void> =>
     onChange(patch).then(
@@ -119,6 +128,9 @@ export function SettingsView({ view, onChange, onClose }: Props): React.JSX.Elem
           <h2>Speech recognition</h2>
           <SpeechProviderField id={ids.provider} view={view} onChange={(sttProvider) => applyQuietly({ sttProvider })} />
 
+          <h2>Claude</h2>
+          <ClaudeConnectionField id={ids.llm} view={view} llm={llm} onChange={(llmBackend) => apply({ llmBackend })} />
+
           <h2>API keys</h2>
           <p className="field-help">
             Keys are stored encrypted on this Mac. A saved key is never shown again; you can only replace or remove it.
@@ -174,6 +186,113 @@ function SpeechProviderField(props: { id: string; view: SettingsData; onChange: 
         {info?.description ?? 'This build does not know this service.'}
         {missingKey && ' No key is saved for it yet: add one under API keys below.'}
       </p>
+    </div>
+  );
+}
+
+/** How to sign in for the subscription connection. The app cannot do this step for the user. */
+const SIGN_IN_HELP =
+  'To sign in: install Claude Code, open Terminal, run "claude auth login" and choose your Claude subscription. Then press Test connection.';
+
+/**
+ * How the app reaches Claude: the subscription sign-in on this Mac (default)
+ * or an API key. The status line says whether it works; "Test connection"
+ * makes one tiny real request. The API key field below only matters for the
+ * API-key choice.
+ */
+function ClaudeConnectionField(props: {
+  id: string;
+  view: SettingsData;
+  llm: NoteTakerApi['llm'] | undefined;
+  onChange: (backend: LlmBackendId) => Promise<void>;
+}): React.JSX.Element {
+  const { id, view, llm, onChange } = props;
+  const current = view.settings.llmBackend;
+  const [status, setStatus] = useState<LlmStatus | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [tested, setTested] = useState<string | null>(null);
+  const keySaved = view.providerKeys[PROVIDER_KEY_ANTHROPIC]?.isSet === true;
+
+  // Re-read when the choice or the stored key changes: both change what "ready" means.
+  useEffect(() => {
+    if (!llm) return;
+    let cancelled = false;
+    llm.getStatus().then(
+      (next) => !cancelled && setStatus(next),
+      () => !cancelled && setStatus(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [llm, current, keySaved]);
+
+  const test = (): void => {
+    if (!llm) return;
+    setTesting(true);
+    setTested(null);
+    llm
+      .test()
+      .then(
+        (result) => setTested(result.ok ? `Working. First text after ${(result.firstTextMs / 1000).toFixed(1)} s (${result.model}).` : null),
+        () => setTested(null),
+      )
+      .then(() => llm.getStatus())
+      .then(setStatus, () => undefined)
+      .finally(() => setTesting(false));
+  };
+
+  const info = LLM_BACKENDS[current];
+  const line = testing
+    ? 'Testing…'
+    : status?.backend !== current
+      ? ''
+      : status.state === 'error'
+        ? (status.error?.message ?? 'Not working.')
+        : status.state === 'ready'
+          ? (tested ?? 'Working.')
+          : current === 'claude-subscription'
+            ? 'Not tested yet. Press Test connection to check the sign-in.'
+            : 'Not tested yet.';
+  const needsSignIn = !testing && status?.backend === current && status.error?.code === 'not-logged-in';
+
+  return (
+    <div className="field" data-testid="llm-connection">
+      <label htmlFor={id}>Claude connection</label>
+      <select
+        id={id}
+        value={current}
+        onChange={(e) => {
+          if (!isLlmBackendId(e.target.value)) return;
+          setTested(null);
+          void onChange(e.target.value).catch(() => undefined);
+        }}
+      >
+        {LLM_BACKEND_IDS.map((backend) => (
+          <option key={backend} value={backend}>
+            {LLM_BACKENDS[backend].label}
+          </option>
+        ))}
+      </select>
+      <p className="field-help">
+        {info.description}
+        {info.needsKey && !keySaved && ' No key is saved yet: add one under API keys below.'}
+      </p>
+      {llm && (
+        <div className="connection-status">
+          <span
+            className={`badge ${status?.backend === current && status.state === 'ready' && !testing ? 'badge-ok' : status?.backend === current && status.state === 'error' && !testing ? 'badge-warn' : ''}`}
+            data-testid="llm-status"
+            data-state={testing ? 'testing' : (status?.state ?? 'unknown')}
+            role="status"
+          >
+            {line}
+          </span>
+          <button type="button" className="button" onClick={test} disabled={testing}>
+            Test connection
+          </button>
+        </div>
+      )}
+      {needsSignIn && <p className="field-help">{SIGN_IN_HELP}</p>}
     </div>
   );
 }

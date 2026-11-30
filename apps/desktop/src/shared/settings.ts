@@ -25,6 +25,33 @@ export type Settings = {
    * provider key `sttProviderKeyId(sttProvider)`. Added in M1-D.
    */
   sttProvider: SttProviderId;
+  /**
+   * How the app reaches Claude for translation (and later summaries): the
+   * user's Claude subscription through the Claude Code login on this computer,
+   * or a Claude API key (provider key `anthropic`). Added in M2-F.
+   */
+  llmBackend: LlmBackendId;
+};
+
+/** Claude access backends behind the one `LlmClient` interface (TECH_DESIGN, "Claude access"). Added in M2-F. */
+export const LLM_BACKEND_IDS = ['claude-subscription', 'anthropic-api'] as const;
+export type LlmBackendId = (typeof LLM_BACKEND_IDS)[number];
+export const DEFAULT_LLM_BACKEND: LlmBackendId = 'claude-subscription';
+export function isLlmBackendId(value: unknown): value is LlmBackendId {
+  return typeof value === 'string' && (LLM_BACKEND_IDS as readonly string[]).includes(value);
+}
+export type LlmBackendInfo = { label: string; description: string; needsKey: boolean };
+export const LLM_BACKENDS: Record<LlmBackendId, LlmBackendInfo> = {
+  'claude-subscription': {
+    label: 'Claude subscription',
+    description: 'Uses the Claude Code sign-in on this Mac. No API key. Usage counts against your Claude plan limits.',
+    needsKey: false,
+  },
+  'anthropic-api': {
+    label: 'Claude API key',
+    description: 'Uses the Anthropic API key saved below. Billed per use to that key.',
+    needsKey: true,
+  },
 };
 
 /**
@@ -74,6 +101,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keepRawAudio: false,
   defaultScenario: 'online',
   sttProvider: DEFAULT_STT_PROVIDER,
+  llmBackend: DEFAULT_LLM_BACKEND,
 };
 
 /**

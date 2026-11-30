@@ -19,7 +19,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 describe('SettingsStore', () => {
   it('starts with the documented defaults', () => {
     const view = new SettingsStore(file, secrets).view();
-    expect(view.settings).toEqual({ preferredLang: 'zh-Hans', meetingSourceLang: 'en', keepRawAudio: false, defaultScenario: 'online', sttProvider: 'deepgram' });
+    expect(view.settings).toEqual({ preferredLang: 'zh-Hans', meetingSourceLang: 'en', keepRawAudio: false, defaultScenario: 'online', sttProvider: 'deepgram', llmBackend: 'claude-subscription' });
     expect(view.settings).toEqual(DEFAULT_SETTINGS);
     expect(view.providerKeys).toEqual({});
     expect(view.secureStorageAvailable).toBe(true);
@@ -56,6 +56,7 @@ describe('SettingsStore', () => {
     [{ keepRawAudio: 'yes' }],
     [{ defaultScenario: 'underwater' }],
     [{ sttProvider: 'not-a-provider' }],
+    [{ llmBackend: 'openai' }],
     [{ providerKeys: { 'Bad Name!': 'x' } }],
     [{ providerKeys: { anthropic: '   ' } }],
     [{ providerKeys: { anthropic: 7 } }],

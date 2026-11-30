@@ -368,3 +368,89 @@ describe('transactions', () => {
     expect(store.listTurns('m1')).toEqual([]);
   });
 });
+
+describe('translation queries (M2-F)', () => {
+  function mixed(): void {
+    meeting('m');
+    turn('m', 'a', 0);
+    utter('a', 'a1', 0, 'One.');
+    utter('a', 'a2', 1_000, 'Two.');
+    turn('m', 'zh', 2_000, 'zh-Hans', ME.speakerKey);
+    utter('zh', 'z1', 2_000, '我同意。');
+    turn('m', 'b', 3_000);
+    utter('b', 'b1', 3_000, 'Three.');
+    turn('m', 'empty', 4_000);
+  }
+
+  it('lists a meeting\'s untranslated sentences in order, with speaker and language, skipping turns already in that language', () => {
+    mixed();
+    store.putTranslation({ utteranceId: 'a2', lang: 'zh-Hans', text: '二。' });
+    const todo = store.listUntranslatedInMeeting('m', 'zh-Hans');
+    expect(todo.map((u) => [u.id, u.turnId, u.speakerKey, u.sourceLang])).toEqual([
+      ['a1', 'a', S1.speakerKey, 'en'],
+      ['b1', 'b', S1.speakerKey, 'en'],
+    ]);
+    // Language codes compare case-insensitively, as `sameLang` does.
+    expect(store.listUntranslatedInMeeting('m', 'ZH-HANS').map((u) => u.id)).not.toContain('z1');
+    // Another target language: the Chinese turn needs translating, and a translation into Chinese does not count.
+    expect(store.listUntranslatedInMeeting('m', 'ja').map((u) => u.id)).toEqual(['a1', 'a2', 'z1', 'b1']);
+    // One turn only.
+    expect(store.listUntranslatedInMeeting('m', 'zh-Hans', 'b').map((u) => u.id)).toEqual(['b1']);
+    expect(store.listUntranslatedInMeeting('m', 'zh-Hans', 'zh')).toEqual([]);
+    expect(store.listUntranslatedInMeeting('other', 'zh-Hans')).toEqual([]);
+  });
+
+  it('returns the sentences said just before a given one, across turns, oldest first', () => {
+    mixed();
+    expect(store.listUtterancesBefore('b1', 6).map((u) => [u.id, u.speakerKey])).toEqual([
+      ['a1', S1.speakerKey],
+      ['a2', S1.speakerKey],
+      ['z1', ME.speakerKey],
+    ]);
+    expect(store.listUtterancesBefore('b1', 2).map((u) => u.id)).toEqual(['a2', 'z1']);
+    expect(store.listUtterancesBefore('a1', 6)).toEqual([]);
+    expect(store.listUtterancesBefore('missing', 6)).toEqual([]);
+    // Never from another meeting.
+    meeting('m2', 2_000);
+    turn('m2', 'x', 0);
+    utter('x', 'x1', 500, 'Elsewhere.');
+    expect(store.listUtterancesBefore('b1', 6).map((u) => u.id)).not.toContain('x1');
+  });
+
+  it('knows which turns are completely translated', () => {
+    mixed();
+    expect(store.listFullyTranslatedTurns('m', 'zh-Hans')).toEqual([]);
+    store.putTranslation({ utteranceId: 'a1', lang: 'zh-Hans', text: '一。' });
+    expect(store.listFullyTranslatedTurns('m', 'zh-Hans')).toEqual([]);
+    store.putTranslation({ utteranceId: 'a2', lang: 'zh-Hans', text: '二。' });
+    store.putTranslation({ utteranceId: 'b1', lang: 'ja', text: '三。' });
+    // The Chinese turn and the empty turn never count.
+    expect(store.listFullyTranslatedTurns('m', 'zh-Hans')).toEqual(['a']);
+    expect(store.listFullyTranslatedTurns('m', 'ja')).toEqual(['b']);
+  });
+
+  it('sets the view of several turns at once and returns it with the meeting', () => {
+    mixed();
+    expect(store.setTurnsDisplayLang(['a', 'b', 'missing'], 'preferred')).toBe(2);
+    expect(store.setTurnsDisplayLang(['a'], 'preferred')).toBe(0);
+    store.putTranslation({ utteranceId: 'a1', lang: 'zh-Hans', text: '一。' });
+    const detail = store.getMeetingDetail('m')!;
+    expect(detail.turns.map((t) => [t.id, t.displayLang])).toEqual([
+      ['a', 'preferred'],
+      ['zh', 'source'],
+      ['b', 'preferred'],
+      ['empty', 'source'],
+    ]);
+    expect(detail.translations).toEqual([{ utteranceId: 'a1', lang: 'zh-Hans', text: '一。' }]);
+    expect(store.setTurnsDisplayLang(['a'], 'source')).toBe(1);
+    expect(store.getTurn('a')!.displayLang).toBe('source');
+  });
+
+  it('deleting a meeting removes its translations', () => {
+    mixed();
+    store.putTranslation({ utteranceId: 'a1', lang: 'zh-Hans', text: '一。' });
+    store.deleteMeeting('m');
+    expect(store.getTranslation('a1', 'zh-Hans')).toBeNull();
+    expect(store.search('一。')).toEqual([]);
+  });
+});

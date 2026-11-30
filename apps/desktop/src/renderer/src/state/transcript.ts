@@ -11,6 +11,8 @@
  */
 import type {
   AppEvent,
+  LangCode,
+  LlmError,
   Meeting,
   MeetingDetail,
   MeetingId,
@@ -19,7 +21,35 @@ import type {
   Turn,
   TurnId,
   Utterance,
+  UtteranceId,
 } from '@shared/index';
+
+/** One sentence's translation as far as it has arrived. `done`: complete and stored. */
+export type SentenceTranslation = { text: string; done: boolean };
+
+/** What is known about a turn's translation into one language. */
+export type TurnTranslation = {
+  sentences: Record<UtteranceId, SentenceTranslation>;
+  /** Sentences a request is working on. */
+  pending: UtteranceId[];
+  /** The last failure, until another request is made. Never set for a cancellation. */
+  error: LlmError | null;
+};
+
+/** Progress of "Translate all" for the meeting (`translation.progress`). */
+export type TranslateAllState = {
+  lang: LangCode;
+  state: 'running' | 'done' | 'cancelled' | 'failed';
+  done: number;
+  total: number;
+  failed: number;
+  error: LlmError | null;
+};
+
+/** Key of `TurnView.translations`: language codes compare case-insensitively (`sameLang`). */
+export function langKey(lang: LangCode): string {
+  return lang.toLowerCase();
+}
 
 export type TurnView = {
   turn: Turn;
@@ -27,6 +57,11 @@ export type TurnView = {
   utterances: Utterance[];
   /** The in-progress line; empty when there is none. */
   partial: string;
+  /**
+   * Translations by `langKey(lang)`; absent until one is requested or loaded.
+   * Which text the turn shows is `turn.displayLang` (see `lib/turnDisplay.ts`).
+   */
+  translations?: Record<string, TurnTranslation>;
 };
 
 /** Text that arrived for a turn this window has not seen start yet (reload mid-session). */
@@ -41,6 +76,8 @@ export type TranscriptState = {
   /** Every known turn in display order, including turns that have no text yet. */
   turns: TurnView[];
   pending: Record<TurnId, PendingTurn>;
+  /** "Translate all" for this meeting; absent when it was never started in this view. */
+  translateAll?: TranslateAllState;
 };
 
 export type TranscriptAction =
@@ -124,6 +161,7 @@ function applyEvent(state: TranscriptState, event: AppEvent): TranscriptState {
       return {
         ...state,
         turns: replaceAt(state.turns, at, {
+          ...view,
           turn: { ...view.turn, endMs: event.utterance.endMs },
           utterances: [...view.utterances, event.utterance],
           partial: '',
@@ -145,10 +183,95 @@ function applyEvent(state: TranscriptState, event: AppEvent): TranscriptState {
       return { ...state, meeting: { ...state.meeting, title: event.title } };
     }
 
+    case 'translation.requested': {
+      const at = findTurn(state.turns, event.turnId);
+      if (at === -1) return state;
+      const view = state.turns[at]!;
+      const tr = translationOf(view, event.targetLang);
+      const add = event.utteranceIds.filter((id) => !tr.sentences[id]?.done && !tr.pending.includes(id));
+      if (add.length === 0 && tr.error === null) return state;
+      return withTranslation(state, at, event.targetLang, { ...tr, pending: [...tr.pending, ...add], error: null });
+    }
+
+    case 'translation.delta': {
+      const at = findTurn(state.turns, event.turnId);
+      if (at === -1) return state;
+      const view = state.turns[at]!;
+      const tr = translationOf(view, event.lang);
+      const known = tr.sentences[event.utteranceId];
+      if (known?.done) return state; // complete text never changes; a repeat is ignored
+      const before = known?.text ?? '';
+      let text = before;
+      if (event.done) {
+        text = event.text ?? before + event.delta;
+      } else if (event.offset === undefined || event.offset === before.length) {
+        text = before + event.delta;
+      } else if (event.offset < before.length) {
+        // A repeat of text already applied changes nothing; anything else restarts from that position.
+        if (before.slice(event.offset, event.offset + event.delta.length) !== event.delta) text = before.slice(0, event.offset) + event.delta;
+      } // else: a gap (this window missed deltas); the final delta carries the whole text.
+      if (!event.done && text === before) return state;
+      return withTranslation(state, at, event.lang, {
+        ...tr,
+        sentences: { ...tr.sentences, [event.utteranceId]: { text, done: event.done } },
+        pending: event.done ? tr.pending.filter((id) => id !== event.utteranceId) : tr.pending,
+      });
+    }
+
+    case 'translation.failed': {
+      const at = findTurn(state.turns, event.turnId);
+      if (at === -1) return state;
+      const tr = translationOf(state.turns[at]!, event.lang);
+      const failed = new Set(event.utteranceIds);
+      // Half-arrived text of a failed sentence is dropped; complete sentences stay.
+      const sentences = Object.fromEntries(Object.entries(tr.sentences).filter(([id, s]) => s.done || !failed.has(id)));
+      const sameError = tr.error?.code === event.error.code && tr.error.message === event.error.message;
+      const error = event.error.code === 'aborted' || sameError ? tr.error : event.error;
+      const pending = tr.pending.filter((id) => !failed.has(id));
+      if (pending.length === tr.pending.length && error === tr.error && Object.keys(sentences).length === Object.keys(tr.sentences).length) return state;
+      return withTranslation(state, at, event.lang, { sentences, pending, error });
+    }
+
+    case 'turn.displayLang': {
+      const ids = new Set(event.turnIds);
+      let changed = false;
+      const turns = state.turns.map((view) => {
+        if (!ids.has(view.turn.id) || view.turn.displayLang === event.displayLang) return view;
+        changed = true;
+        return { ...view, turn: { ...view.turn, displayLang: event.displayLang } };
+      });
+      return changed ? { ...state, turns } : state;
+    }
+
+    case 'translation.progress': {
+      const next: TranslateAllState = {
+        lang: event.lang,
+        state: event.state,
+        done: event.done,
+        total: event.total,
+        failed: event.failed,
+        error: event.error ?? null,
+      };
+      const prev = state.translateAll;
+      if (prev && prev.state === next.state && prev.done === next.done && prev.total === next.total && prev.failed === next.failed && prev.lang === next.lang) return state;
+      return { ...state, translateAll: next };
+    }
+
     default:
-      // translation.* and keypoints.updated belong to M2 / M3.
+      // keypoints.updated belongs to M3.
       return state;
   }
+}
+
+const NO_TRANSLATION: TurnTranslation = { sentences: {}, pending: [], error: null };
+
+function translationOf(view: TurnView, lang: LangCode): TurnTranslation {
+  return view.translations?.[langKey(lang)] ?? NO_TRANSLATION;
+}
+
+function withTranslation(state: TranscriptState, at: number, lang: LangCode, tr: TurnTranslation): TranscriptState {
+  const view = state.turns[at]!;
+  return { ...state, turns: replaceAt(state.turns, at, { ...view, translations: { ...view.translations, [langKey(lang)]: tr } }) };
 }
 
 /**
@@ -161,23 +284,55 @@ function hydrate(state: TranscriptState, detail: MeetingDetail): TranscriptState
 
   const live = new Map(state.turns.map((view) => [view.turn.id, view]));
   const saved = new Set<TurnId>();
+  // Stored translations, by sentence. They are complete by definition.
+  const stored = new Map<UtteranceId, { lang: LangCode; text: string }[]>();
+  for (const t of detail.translations) stored.set(t.utteranceId, [...(stored.get(t.utteranceId) ?? []), t]);
+
   const turns: TurnView[] = detail.turns.map(({ utterances, ...turn }) => {
     saved.add(turn.id);
     const known = live.get(turn.id);
     const waiting = state.pending[turn.id];
     const merged = mergeUtterances(utterances, known?.utterances, waiting?.utterances);
     const partial = known?.partial || waiting?.partial || '';
+    const translations = mergeStoredTranslations(known?.translations, merged, stored);
     // Keep the existing object when the snapshot adds nothing, so the row does not re-render.
-    if (known && merged.length === known.utterances.length && partial === known.partial) return known;
+    if (known && merged.length === known.utterances.length && partial === known.partial && translations === known.translations) return known;
     const endMs = merged.at(-1)?.endMs ?? turn.endMs;
-    return { turn: { ...turn, endMs }, utterances: merged, partial };
+    // A turn this window already follows keeps its view: its events are newer than the snapshot.
+    const displayLang = known?.turn.displayLang ?? turn.displayLang;
+    return { turn: { ...turn, endMs, displayLang }, utterances: merged, partial, ...(translations ? { translations } : {}) };
   });
   for (const view of state.turns) if (!saved.has(view.turn.id)) turns.push(view);
 
   const pending = Object.fromEntries(Object.entries(state.pending).filter(([id]) => !saved.has(id)));
   // The store knows about renames; live `turn.started` events do not.
   const speakers = { ...state.speakers, ...Object.fromEntries(detail.speakers.map((s) => [s.speakerKey, s])) };
-  return { meetingId: state.meetingId, meeting: detail.meeting, speakers, turns, pending };
+  return { ...state, meeting: detail.meeting, speakers, turns, pending };
+}
+
+/** Adds stored translations to what streaming already produced. Returns the same object when nothing is new. */
+function mergeStoredTranslations(
+  known: TurnView['translations'],
+  utterances: readonly Utterance[],
+  stored: ReadonlyMap<UtteranceId, { lang: LangCode; text: string }[]>,
+): TurnView['translations'] {
+  let out = known;
+  for (const utterance of utterances) {
+    for (const t of stored.get(utterance.id) ?? []) {
+      const key = langKey(t.lang);
+      const tr = out?.[key] ?? NO_TRANSLATION;
+      if (tr.sentences[utterance.id]?.done) continue;
+      out = {
+        ...out,
+        [key]: {
+          ...tr,
+          sentences: { ...tr.sentences, [utterance.id]: { text: t.text, done: true } },
+          pending: tr.pending.filter((id) => id !== utterance.id),
+        },
+      };
+    }
+  }
+  return out;
 }
 
 function settle(state: TranscriptState): TranscriptState {

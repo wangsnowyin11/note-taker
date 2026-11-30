@@ -5,12 +5,18 @@
  */
 import {
   PRIVACY_PANE_IDS,
+  SET_DISPLAY_LANG_MAX_TURNS,
+  TRANSLATION_REASONS,
   type CommandName,
   type CommandReq,
   type PrivacyPaneId,
   type RenameMeetingRequest,
   type RenameSpeakerRequest,
+  type SetTurnDisplayLangRequest,
   type StartSessionRequest,
+  type TranslateAllRequest,
+  type TranslateTurnRequest,
+  type TranslationReason,
 } from '@shared/commands';
 import { MEETING_TITLE_MAX, SCENARIOS, type Scenario } from '@shared/domain';
 import { isLangCode } from '@shared/lang';
@@ -102,6 +108,45 @@ function privacyPane(value: unknown): PrivacyPaneId {
   return value as PrivacyPaneId;
 }
 
+function asLang(value: unknown, what: string): string {
+  if (!isLangCode(value)) fail(`${what} must be a language code`);
+  return value;
+}
+
+function translateTurn(value: unknown): TranslateTurnRequest {
+  const obj = asObject(value, 'request');
+  const req: TranslateTurnRequest = {
+    meetingId: asId(obj.meetingId, 'meetingId'),
+    turnId: asId(obj.turnId, 'turnId'),
+    targetLang: asLang(obj.targetLang, 'targetLang'),
+  };
+  if (obj.reason !== undefined) {
+    if (!(TRANSLATION_REASONS as readonly unknown[]).includes(obj.reason)) fail('unknown reason');
+    req.reason = obj.reason as TranslationReason;
+  }
+  return req;
+}
+
+function setTurnDisplayLang(value: unknown): SetTurnDisplayLangRequest {
+  const obj = asObject(value, 'request');
+  const ids = obj.turnIds;
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > SET_DISPLAY_LANG_MAX_TURNS) fail('turnIds must be a non-empty list');
+  if (obj.displayLang !== 'source' && obj.displayLang !== 'preferred') fail('displayLang must be "source" or "preferred"');
+  const req: SetTurnDisplayLangRequest = {
+    meetingId: asId(obj.meetingId, 'meetingId'),
+    turnIds: ids.map((id) => asId(id, 'turn id')),
+    displayLang: obj.displayLang,
+  };
+  if (obj.displayLang === 'preferred') req.targetLang = asLang(obj.targetLang, 'targetLang');
+  else if (obj.targetLang !== undefined) req.targetLang = asLang(obj.targetLang, 'targetLang');
+  return req;
+}
+
+function translateAll(value: unknown): TranslateAllRequest {
+  const obj = asObject(value, 'request');
+  return { meetingId: asId(obj.meetingId, 'meetingId'), targetLang: asLang(obj.targetLang, 'targetLang') };
+}
+
 export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> } = {
   'session.start': startSession,
   'session.stop': none,
@@ -114,4 +159,10 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'settings.set': settingsPatch,
   'system.openPrivacySettings': privacyPane,
   'meetings.rename': renameMeeting,
+  'translation.request': translateTurn,
+  'turn.setDisplayLang': setTurnDisplayLang,
+  'translation.translateAll': translateAll,
+  'translation.cancelAll': (raw) => asId(raw, 'meeting id'),
+  'llm.getStatus': none,
+  'llm.test': none,
 };

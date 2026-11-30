@@ -9,6 +9,7 @@ import { guardClose } from './closeGuard';
 import { installMenu } from './devMenu';
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
+import { createAppLlm } from './llm/setup';
 import { createLogger } from './log';
 import { createPipelineFactory } from './pipeline';
 import { getPlatform } from './platform';
@@ -16,6 +17,7 @@ import { startReplay } from './replay';
 import { SessionController } from './session/sessionController';
 import { SettingsStore } from './settings/settingsStore';
 import { Store } from './store';
+import { LATENCY_FILE_NAME, LatencyLog, TranslationService } from './translation';
 import { broadcast, confirmStopAndClose, createMainWindow, getWindows, isTrustedSender } from './windows';
 
 const log = createLogger('main');
@@ -47,15 +49,27 @@ async function main(): Promise<void> {
   if (reopened > 0) log.warn(`${reopened} meeting(s) were left open by a previous run and have been closed`);
 
   const settings = new SettingsStore(platform.paths.settingsFile(), platform.secureStore);
+  // Translation (M2-F): Claude through the backend chosen in Settings; it sees every event after the windows do.
+  const llm = createAppLlm({ settings, userDataDir: platform.paths.userData(), isPackaged: app.isPackaged, env: process.env });
+  const translation = new TranslationService({
+    store,
+    llm,
+    broadcast,
+    latency: new LatencyLog(join(platform.paths.userData(), LATENCY_FILE_NAME)),
+    getPreferredLang: () => settings.get().preferredLang,
+  });
   const controller = new SessionController({
     store,
     getSettings: () => settings.get(),
-    broadcast,
+    broadcast: (event) => {
+      broadcast(event);
+      translation.onEvent(event);
+    },
     pipeline: createPipelineFactory({ platform, settings, store }),
     meetingAudioDir: platform.paths.meetingAudioDir,
   });
 
-  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings }), isTrustedSender);
+  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm }), isTrustedSender);
   installMenu(controller);
 
   let quitting = false;
@@ -103,6 +117,8 @@ async function main(): Promise<void> {
     if (quitting) return;
     quitting = true;
     event.preventDefault();
+    translation.dispose();
+    void llm.dispose();
     void controller
       .stop()
       .catch((err: unknown) => log.error('stop on quit failed', err))
