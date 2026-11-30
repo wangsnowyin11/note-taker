@@ -100,13 +100,23 @@ describe('overlay and hotkey settings (workstream G)', () => {
     });
   });
 
+  it('M3-H: background key points are off by default; the catch-up span is 1 to 5 whole minutes; both persist', () => {
+    const store = new SettingsStore(file, secrets);
+    expect(store.get()).toMatchObject({ keyPointsBackground: false, catchUpMinutes: 2 });
+    store.apply({ keyPointsBackground: true, catchUpMinutes: 5 });
+    expect(new SettingsStore(file, secrets).get()).toMatchObject({ keyPointsBackground: true, catchUpMinutes: 5 });
+    for (const bad of [0, 6, 2.5, '3']) expect(() => store.apply({ catchUpMinutes: bad as number })).toThrow(/catchUpMinutes/);
+    expect(() => store.apply({ keyPointsBackground: 'yes' as unknown as boolean })).toThrow(/keyPointsBackground/);
+    expect(store.get()).toMatchObject({ keyPointsBackground: true, catchUpMinutes: 5 });
+  });
+
   it('persists overlay settings and a changed, cleared and re-spelled hotkey', () => {
     const store = new SettingsStore(file, secrets);
     store.apply({ overlayOpacity: 0.5, overlayTextScale: 1.4, overlayClickThrough: true, overlayHideFromCapture: false });
     store.apply({ hotkeys: { ...store.get().hotkeys, toggleOverlay: 'cmd+shift+o', translateLatest: null } });
     const reread = new SettingsStore(file, secrets).get();
     expect(reread).toMatchObject({ overlayOpacity: 0.5, overlayTextScale: 1.4, overlayClickThrough: true, overlayHideFromCapture: false });
-    expect(reread.hotkeys).toEqual({ toggleSession: 'Control+Alt+S', toggleOverlay: 'Shift+Command+O', translateLatest: null, bookmark: 'Control+Alt+B' });
+    expect(reread.hotkeys).toEqual({ toggleSession: 'Control+Alt+S', toggleOverlay: 'Shift+Command+O', translateLatest: null, bookmark: 'Control+Alt+B', catchUp: 'Control+Alt+C' });
   });
 
   it.each([

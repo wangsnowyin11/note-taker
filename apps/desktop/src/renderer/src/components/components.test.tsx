@@ -7,6 +7,7 @@ import {
   STT_PROVIDER_IDS,
   type MenuAction,
   type AppEvent,
+  type AskEntry,
   type LlmStatus,
   type LlmTestResult,
   type SetTurnDisplayLangRequest,
@@ -312,6 +313,12 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       translateAll: vi.fn(async (_req: TranslateAllRequest) => ({ total: 3 })),
       cancelAll: vi.fn(async (_id: string) => undefined),
     },
+    assistant: {
+      explain: vi.fn(async (_req: unknown): Promise<{ cached: string | null }> => ({ cached: null })),
+      ask: vi.fn(async (_req: unknown) => undefined),
+      cancel: vi.fn(async (_id: string) => undefined),
+      askHistory: vi.fn(async (_id: string): Promise<AskEntry[]> => []),
+    },
     llm: {
       getStatus: vi.fn(async (): Promise<LlmStatus> => options.llmStatus ?? { backend: 'claude-subscription', state: 'unknown', error: null, model: 'claude-haiku-5-5' }),
       test: vi.fn(async (): Promise<LlmTestResult> => options.llmTest ?? { ok: true, backend: 'claude-subscription', model: 'claude-haiku-5-5', firstTextMs: 640, totalMs: 900 }),
@@ -330,6 +337,14 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
         menuListeners.add(listener);
         return () => menuListeners.delete(listener);
       },
+    },
+    insights: {
+      openKeyPoints: vi.fn(async (_id: string) => null),
+      closeKeyPoints: vi.fn(async (_id: string) => undefined),
+      refreshKeyPoints: vi.fn(async (_id: string) => undefined),
+      catchUp: vi.fn(async (_req: { meetingId: string; minutes?: number }) => ({ requestId: 'c1' })),
+      cancelCatchUp: vi.fn(async (_id: string) => undefined),
+      setOverlayCardHeight: vi.fn(async (_height: number) => undefined),
     },
   } satisfies NoteTakerApi;
   const emit = (event: AppEvent): void => act(() => listeners.forEach((listener) => listener(event)));

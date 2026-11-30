@@ -24,6 +24,12 @@ export type LlmRequest = {
    * `default`: whatever the model does by default.
    */
   reasoning?: 'none' | 'default';
+  /**
+   * How much effort the model spends when it does reason (`reasoning` not
+   * `none`). Omitted: the model's default. Added for M3 "Ask", which uses a
+   * model that cannot have its thinking switched off.
+   */
+  effort?: 'low' | 'medium' | 'high';
   signal?: AbortSignal;
 };
 
@@ -53,7 +59,7 @@ export interface LlmClient {
    * a helper process, open a connection). Must be cheap to call repeatedly and
    * must not call the model.
    */
-  prepare?(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning'>): void;
+  prepare?(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning' | 'effort'>): void;
   dispose(): Promise<void>;
 }
 

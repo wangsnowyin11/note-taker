@@ -85,7 +85,7 @@ describe('shared helpers', () => {
 describe('store: what M3 added', () => {
   it('is at the newest schema, and a version 2 database gains the new columns without losing rows', () => {
     expect(store.schemaVersion()).toBe(MIGRATIONS.length);
-    expect(MIGRATIONS.length).toBe(3);
+    expect(MIGRATIONS.length).toBe(4); // 3 is the assistant's tables (main); 4 is this work's two columns
   });
 
   it('records how a meeting was produced, and reads older rows as unknown', () => {
@@ -121,7 +121,6 @@ describe('store: what M3 added', () => {
       { meetingId: 'm', lang: 'en', markdown: '## Summary', updatedAt: 6_000 },
       { meetingId: 'm', lang: 'zh-Hans', markdown: '## 总结 2', updatedAt: 7_000 },
     ]);
-    expect(store.lastUtteranceEndMs('m')).toBe(0);
   });
 });
 

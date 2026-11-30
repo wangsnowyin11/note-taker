@@ -130,7 +130,28 @@ export const MIGRATIONS: readonly string[] = [
   /* 2 */ `
   ALTER TABLE meetings ADD COLUMN last_alive_at INTEGER;
   `,
-  /* 3: M3 "After the meeting". How a meeting was produced (live or replay; NULL for older rows),
+  /* 3: M3 assistant. Explanations per (utterance, selection, lang); '' = the whole sentence. Asked questions per meeting. */ `
+  CREATE TABLE explanations (
+    utterance_id TEXT NOT NULL REFERENCES utterances(id) ON DELETE CASCADE,
+    selection    TEXT NOT NULL DEFAULT '',
+    lang         TEXT NOT NULL,
+    text         TEXT NOT NULL,
+    created_at   INTEGER NOT NULL,
+    PRIMARY KEY (utterance_id, selection, lang)
+  );
+  CREATE TABLE asks (
+    id             TEXT PRIMARY KEY,
+    meeting_id     TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    question       TEXT NOT NULL,
+    lang           TEXT NOT NULL,
+    answer         TEXT NOT NULL,
+    citations_json TEXT NOT NULL DEFAULT '[]',
+    not_in_meeting INTEGER NOT NULL DEFAULT 0,
+    created_at     INTEGER NOT NULL
+  );
+  CREATE INDEX asks_meeting ON asks(meeting_id, created_at);
+  `,
+  /* 4: M3 "After the meeting". How a meeting was produced (live or replay; NULL for older rows),
         and when its notes were written. */ `
   ALTER TABLE meetings ADD COLUMN mode TEXT;
   ALTER TABLE notes ADD COLUMN updated_at INTEGER;

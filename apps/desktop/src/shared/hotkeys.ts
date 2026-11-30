@@ -8,7 +8,7 @@
  */
 
 /** `bookmark` became available in M3 ("After the meeting"). */
-export const HOTKEY_ACTIONS = ['toggleSession', 'toggleOverlay', 'translateLatest', 'bookmark'] as const;
+export const HOTKEY_ACTIONS = ['toggleSession', 'toggleOverlay', 'translateLatest', 'bookmark', /* M3-H */ 'catchUp'] as const;
 export type HotkeyAction = (typeof HOTKEY_ACTIONS)[number];
 
 export type HotkeyInfo = {
@@ -23,6 +23,8 @@ export const HOTKEY_INFO: Record<HotkeyAction, HotkeyInfo> = {
   toggleOverlay: { label: 'Show or hide the overlay', description: 'The small always-on-top caption strip.', available: true },
   translateLatest: { label: 'Translate the latest turn', description: 'Switches the most recent turn to your language, or back.', available: true },
   bookmark: { label: 'Bookmark this moment', description: 'Marks "this matters" at the current point of the meeting; it shows in the transcript and in the notes.', available: true },
+  /* M3-H */
+  catchUp: { label: 'Catch me up', description: 'A short summary of the last minutes of the meeting, in your language.', available: true },
 };
 
 /** null = no shortcut for that action. */
@@ -34,6 +36,8 @@ export const DEFAULT_HOTKEYS: HotkeySettings = {
   toggleOverlay: 'Control+Alt+O',
   translateLatest: 'Control+Alt+T',
   bookmark: 'Control+Alt+B',
+  /* M3-H */
+  catchUp: 'Control+Alt+C',
 };
 
 const MODIFIERS = ['Control', 'Alt', 'Shift', 'Command'] as const;

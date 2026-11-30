@@ -52,7 +52,7 @@ export type NotesRunStats = {
 };
 
 export type NotesServiceDeps = {
-  store: Pick<Store, 'getMeetingDetail' | 'getKeyPoints' | 'listBookmarks' | 'listNotes' | 'putNotes'>;
+  store: Pick<Store, 'getMeetingDetail' | 'listKeyPoints' | 'listBookmarks' | 'listNotes' | 'putNotes'>;
   llm: LlmClient;
   broadcast: (event: AfterMeetingUiEvent) => void;
   getSettings: () => Pick<Settings, 'preferredLang' | 'autoNotes' | 'notesAlsoInMeetingLang'>;
@@ -168,7 +168,9 @@ export class NotesService {
     const { meeting } = detail;
     const names = speakerNames(detail.speakers);
     const spoken = [...new Set(detail.turns.filter((t) => t.utterances.length > 0).map((t) => names.get(t.speakerKey) ?? t.speakerKey))];
-    const stored = this.deps.store.getKeyPoints(meeting.id, lang) ?? this.deps.store.getKeyPoints(meeting.id, this.deps.getSettings().preferredLang);
+    // The stored key points (M3-H writes them): in the notes' language if there are any, otherwise the most recent.
+    const all = this.deps.store.listKeyPoints(meeting.id);
+    const stored = all.find((record) => sameLang(record.lang, lang)) ?? all[0] ?? null;
     const end = meeting.endedAt ?? this.now();
     const minutes = Math.max(1, Math.round((end - meeting.startedAt) / 60_000));
     return {

@@ -127,6 +127,39 @@ export function SettingsView({ view, onChange, onClose, llm }: Props): React.JSX
             </p>
           </div>
 
+          {/* ---- M3-H: key points and "Catch me up" ---- */}
+          <h2>Key points and Catch me up</h2>
+          <div className="field field-check">
+            <input
+              id={`${ids.audio}-kp`}
+              type="checkbox"
+              checked={view.settings.keyPointsBackground}
+              aria-describedby={`${ids.audio}-kp-help`}
+              onChange={(e) => applyQuietly({ keyPointsBackground: e.target.checked })}
+            />
+            <label htmlFor={`${ids.audio}-kp`}>Keep key points updated in the background</label>
+            <p id={`${ids.audio}-kp-help`} className="field-help">
+              Off by default: key points are then made only while the key-points panel is open, and catch up when you open it. When on, every
+              meeting is summarized about once a minute even with the panel closed, which uses more of your Claude plan.
+            </p>
+          </div>
+          <div className="field">
+            <label htmlFor={`${ids.audio}-cu`}>Catch me up covers</label>
+            <select
+              id={`${ids.audio}-cu`}
+              value={view.settings.catchUpMinutes}
+              onChange={(e) => applyQuietly({ catchUpMinutes: Number(e.target.value) })}
+            >
+              {[1, 2, 3, 4, 5].map((minutes) => (
+                <option key={minutes} value={minutes}>
+                  the last {minutes === 1 ? 'minute' : `${minutes} minutes`}
+                </option>
+              ))}
+            </select>
+            <p className="field-help">How far back the summary looks when you press Catch me up.</p>
+          </div>
+          {/* ---- end M3-H ---- */}
+
           {/* ---- M2 workstream G: overlay and global hotkeys ---- */}
           <OverlaySettings view={view} onChange={apply} />
           <HotkeySettings view={view} onChange={apply} />

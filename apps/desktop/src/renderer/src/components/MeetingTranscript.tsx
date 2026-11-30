@@ -1,16 +1,18 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { defaultMeetingTitle, sameLang, type LangCode, type MeetingId, type SpeakerKey, type StoredBookmark } from '@shared/index';
+import { defaultMeetingTitle, nearestTurnId, sameLang, type LangCode, type MeetingId, type SpeakerKey, type StoredBookmark, type UtteranceId } from '@shared/index';
 import { useApi } from '../api';
 import { failureMessage } from '../lib/failures';
 import { formatDateTime } from '../lib/format';
 import { langName } from '../lib/langs';
 import { translatableTurns } from '../lib/turnDisplay';
 import { emptyTranscript, transcriptReducer, visibleTurns, type TranslateAllState, type TurnView } from '../state/transcript';
+import { useInsights } from '../state/useInsights';
 import { useBookmarks } from '../state/afterMeeting';
 import { BookmarkList } from './Bookmarks';
 import { CaptionList } from './CaptionList';
 import { NotesPanel } from './NotesPanel';
 import { EditableTitle } from './EditableTitle';
+import { KeyPointsPanel } from './KeyPointsPanel';
 import { MeetingKind, meetingDuration } from './MeetingsView';
 
 export type MeetingTab = 'transcript' | 'notes' | 'bookmarks';
@@ -21,28 +23,53 @@ type Props = {
   onBack: () => void;
   /** M3: where to open the meeting: a tab, and a sentence of the transcript to go to (a search result). */
   initial?: { tab?: MeetingTab; utteranceId?: string };
+  /** M3 assistant: a sentence to bring into view and highlight (an Ask citation); a new `nonce` asks again. */
+  showSentence?: { utteranceId: UtteranceId; nonce: number } | null;
 };
 
 /**
  * A saved meeting, read-only, in the same caption view as a live one. Speaker
  * names can still be corrected; the text cannot change.
  */
-export function MeetingTranscript({ meetingId, preferredLang, onBack, initial }: Props): React.JSX.Element {
+export function MeetingTranscript({ meetingId, preferredLang, onBack, initial, showSentence }: Props): React.JSX.Element {
   const api = useApi();
   const [state, dispatch] = useReducer(transcriptReducer, meetingId, emptyTranscript);
   const [status, setStatus] = useState<'loading' | 'ready' | 'missing'>('loading');
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /* ---- M3-H: the stored key points, in the same panel as the live view ---- */
+  const [panelOpen, setPanelOpen] = useState(false);
+  const insights = useInsights(api, meetingId, panelOpen);
+  const insightsDispatch = insights.dispatch;
+  const [focus, setFocus] = useState<{ utteranceId: UtteranceId; nonce: number } | null>(null);
+  const showSource = (utteranceId: UtteranceId): void => setFocus((previous) => ({ utteranceId, nonce: (previous?.nonce ?? 0) + 1 }));
+  /* ---- end M3-H ---- */
+  // M3 assistant: an Ask citation uses the same scroll-to-source as a key point.
+  const showSentenceNonce = showSentence?.nonce;
+  useEffect(() => {
+    if (showSentence) showSource(showSentence.utteranceId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new request is the only trigger
+  }, [showSentenceNonce]);
   /* ---- M3 "After the meeting": notes and bookmarks next to the transcript ---- */
   const [tab, setTab] = useState<MeetingTab>(initial?.tab ?? 'transcript');
-  const [focus, setFocus] = useState<{ utteranceId?: string; atMs?: number; nonce: number } | null>(
-    initial?.utteranceId ? { utteranceId: initial.utteranceId, nonce: 1 } : null,
-  );
   const bookmarks = useBookmarks(api, meetingId);
-  const showInTranscript = (target: { utteranceId?: string; atMs?: number }): void => {
+  // A note citation, a search result and a bookmark all go to the transcript through the one
+  // scroll-to-source mechanism (M3-H's `focus` on the caption list).
+  const showInTranscript = (utteranceId: UtteranceId | null): void => {
     setTab('transcript');
-    setFocus((current) => ({ ...target, nonce: (current?.nonce ?? 0) + 1 }));
+    if (utteranceId) showSource(utteranceId);
   };
+  // An Ask citation arrives through `showSentence`; the transcript has to be the tab on screen for it.
+  useEffect(() => {
+    if (showSentence) setTab('transcript');
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new request is the only trigger
+  }, [showSentenceNonce]);
+  // Opened from a search result: go to its sentence once the transcript is there.
+  const initialUtteranceId = initial?.utteranceId;
+  useEffect(() => {
+    if (status === 'ready' && initialUtteranceId) showSource(initialUtteranceId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when the meeting has loaded
+  }, [status, initialUtteranceId]);
   const labelBookmark = (bookmark: StoredBookmark, label: string): void => {
     api.bookmarks.update({ meetingId, id: bookmark.id, label }).catch((err: unknown) => setError(failureMessage('Could not save the label.', err)));
   };
@@ -59,6 +86,7 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial }:
       (detail) => {
         if (cancelled) return;
         if (detail) dispatch({ kind: 'hydrate', detail });
+        if (detail) insightsDispatch({ kind: 'hydrate', detail }); // M3-H
         setStatus(detail ? 'ready' : 'missing');
       },
       () => !cancelled && setStatus('missing'),
@@ -67,7 +95,7 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial }:
       cancelled = true;
       unsubscribe();
     };
-  }, [api, meetingId]);
+  }, [api, meetingId, insightsDispatch]);
 
   const turns = useMemo(() => visibleTurns(state.turns), [state.turns]);
   const rename = (speakerKey: SpeakerKey, displayName: string | null): void => {
@@ -107,6 +135,12 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial }:
     requestAnimationFrame(() => deleteRef.current?.focus());
   };
 
+  /** The sentence being said at a moment of the meeting (for "show this bookmark in the transcript"). */
+  const sentenceAt = (atMs: number): UtteranceId | null => {
+    const turnId = nearestTurnId(atMs, turns.map((view) => view.turn));
+    const view = turns.find((v) => v.turn.id === turnId);
+    return view ? ([...view.utterances].reverse().find((u) => u.startMs <= atMs) ?? view.utterances[0])?.id ?? null : null;
+  };
   const meeting = state.meeting;
   // The language most of the meeting was spoken in, offered for the notes when it is not "my language".
   const meetingLang = useMemo(() => {
@@ -193,13 +227,13 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial }:
             preferredLang={preferredLang}
             meetingLang={meetingLang}
             hasTranscript={turns.length > 0}
-            onCite={(utteranceId) => showInTranscript({ utteranceId })}
+            onCite={(utteranceId) => showInTranscript(utteranceId)}
           />
         </div>
       )}
       {meeting && tab === 'bookmarks' && (
         <div className="meeting-pane">
-          <BookmarkList bookmarks={bookmarks} onShow={(bookmark) => showInTranscript({ atMs: bookmark.atMs })} onLabel={labelBookmark} onRemove={removeBookmark} />
+          <BookmarkList bookmarks={bookmarks} onShow={(bookmark) => showInTranscript(sentenceAt(bookmark.atMs))} onLabel={labelBookmark} onRemove={removeBookmark} />
         </div>
       )}
       {meeting && tab === 'transcript' && (
@@ -212,24 +246,41 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial }:
           onShowOriginal={showOriginal}
         />
       )}
+      {/* M3-H: the transcript with the key-points panel beside it, as in the live view (on the Transcript tab). */}
       {(tab === 'transcript' || !meeting) && (
-      <CaptionList
-        bookmarks={bookmarks}
-        focus={focus}
-        turns={turns}
-        speakers={state.speakers}
-        meetingStartedAt={meeting?.startedAt ?? null}
-        preferredLang={preferredLang}
-        live={false}
-        meetingKey={meetingId}
-        onRename={rename}
-        label="Saved transcript"
-        empty={
-          <p className="muted">
-            {status === 'loading' ? 'Loading…' : status === 'missing' ? 'This meeting no longer exists.' : 'Nothing was captioned in this meeting.'}
-          </p>
-        }
-      />
+      <div className="live">
+        <div className="live-captions">
+          <CaptionList
+            bookmarks={bookmarks}
+            focus={focus}
+            turns={turns}
+            speakers={state.speakers}
+            meetingStartedAt={meeting?.startedAt ?? null}
+            preferredLang={preferredLang}
+            live={false}
+            meetingKey={meetingId}
+            onRename={rename}
+            label="Saved transcript"
+            empty={
+              <p className="muted">
+                {status === 'loading' ? 'Loading…' : status === 'missing' ? 'This meeting no longer exists.' : 'Nothing was captioned in this meeting.'}
+              </p>
+            }
+          />
+        </div>
+        {meeting && (
+          <KeyPointsPanel
+            open={panelOpen}
+            onToggle={() => setPanelOpen((open) => !open)}
+            view={insights.state.keyPoints}
+            speakers={state.speakers}
+            mode="ended"
+            hasTranscript={turns.some((turn) => turn.utterances.length > 0)}
+            onRefresh={insights.refreshKeyPoints}
+            onShowSource={showSource}
+          />
+        )}
+      </div>
       )}
     </section>
   );

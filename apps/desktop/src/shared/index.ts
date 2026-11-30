@@ -9,5 +9,6 @@ export * from './commands';
 export * from './settings';
 export * from './replay';
 export * from './llm';
+export * from './assistant'; // M3 assistant (Explain and Ask)
 export * from './hotkeys';
 export * from './afterMeeting';

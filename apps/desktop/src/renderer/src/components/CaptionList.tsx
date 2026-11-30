@@ -27,9 +27,17 @@ type Props = {
   empty: React.ReactNode;
   /** M3: moments the user marked; each shows as a thin marker above the turn it falls in. */
   bookmarks?: readonly StoredBookmark[];
-  /** M3: bring this sentence into view and point it out (a search result, a citation, a bookmark). A new `nonce` repeats it. */
-  focus?: { utteranceId?: string; atMs?: number; nonce: number } | null;
+  /**
+   * M3-H: a sentence to show. The list scrolls to it (and stops following the
+   * live edge, like any scroll up) and the sentence is highlighted briefly.
+   * A new `nonce` shows the same sentence again. Search results, note citations
+   * and bookmarks use the same mechanism.
+   */
+  focus?: { utteranceId: string; nonce: number } | null;
 };
+
+/** How long a sentence shown through `focus` stays highlighted. */
+export const FOCUS_HIGHLIGHT_MS = 2200;
 
 /** Closer than this to the bottom counts as "at the live edge" when scrolling back down. */
 const RESUME_WITHIN_PX = 24;
@@ -54,7 +62,8 @@ function isTypingTarget(target: EventTarget | null): boolean {
  *    are added below and counted on the "Jump to live" button.
  */
 export function CaptionList(props: Props): React.JSX.Element {
-  const { turns, speakers, meetingStartedAt, preferredLang, live, meetingKey, onRename, label, empty, bookmarks, focus } = props;
+  const { turns, speakers, meetingStartedAt, preferredLang, live, meetingKey, onRename, label, empty, bookmarks } = props;
+  const focus = props.focus ?? null;
   const scrollRef = useRef<HTMLDivElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
@@ -201,7 +210,7 @@ export function CaptionList(props: Props): React.JSX.Element {
     return () => observer.disconnect();
   }, [settle, turns.length === 0]);
 
-  /* ---- M3 "After the meeting": bookmark markers, and going to a sentence ---- */
+  /* ---- M3 "After the meeting": bookmark markers (going to a sentence uses H's `focus`, below) ---- */
   const marksByTurn = useMemo(() => {
     const map = new Map<string, StoredBookmark[]>();
     if (!bookmarks || bookmarks.length === 0) return map;
@@ -213,45 +222,6 @@ export function CaptionList(props: Props): React.JSX.Element {
     return map;
   }, [bookmarks, turns]);
 
-  const focusNonce = focus?.nonce;
-  const turnCount = turns.length;
-  useEffect(() => {
-    if (!focus || turnCount === 0) return;
-    const all = turnsRef.current;
-    let index = focus.utteranceId ? all.findIndex((view) => view.utterances.some((u) => u.id === focus.utteranceId)) : -1;
-    if (index < 0 && focus.atMs !== undefined) {
-      const turnId = nearestTurnId(focus.atMs, all.map((view) => view.turn));
-      index = all.findIndex((view) => view.turn.id === turnId);
-    }
-    if (index < 0) return;
-    // Going somewhere on purpose ends following, like scrolling up does.
-    if (followingRef.current) setFollowing(false);
-    virtualizer.scrollToIndex(index, { align: 'center' });
-    let tries = 0;
-    let marked: Element | null = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const point = (): void => {
-      const root = scrollRef.current;
-      const turnId = all[index]!.turn.id;
-      const target =
-        (focus.utteranceId ? root?.querySelector(`[data-utterance-id="${CSS.escape(focus.utteranceId)}"]`) : null) ??
-        [...(root?.querySelectorAll('[data-turn-id]') ?? [])].find((el) => (el as HTMLElement).dataset.turnId === turnId);
-      if (!target) {
-        if (tries++ < 20) frame = requestAnimationFrame(point);
-        return;
-      }
-      marked = target;
-      target.classList.add('focus-target');
-      timer = setTimeout(() => target.classList.remove('focus-target'), 2600);
-    };
-    let frame = requestAnimationFrame(point);
-    return () => {
-      cancelAnimationFrame(frame);
-      if (timer) clearTimeout(timer);
-      marked?.classList.remove('focus-target');
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new request (nonce) or the transcript arriving re-runs it
-  }, [focusNonce, turnCount === 0, virtualizer, setFollowing]);
   /* ---- end "After the meeting" ---- */
 
   const onScroll = (): void => {
@@ -293,6 +263,45 @@ export function CaptionList(props: Props): React.JSX.Element {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [live, jumpToLive]);
+
+  /* ---- M3-H: show the sentence a key point or a catch-up bullet came from ---- */
+  const focusId = focus?.utteranceId;
+  const focusNonce = focus?.nonce;
+  useEffect(() => {
+    if (focusId === undefined) return;
+    const index = turnsRef.current.findIndex((view) => view.utterances.some((u) => u.id === focusId));
+    if (index === -1) return;
+    // Like a scroll up by hand: new captions no longer pull the view back down.
+    if (live) setFollowing(false);
+    virtualizer.scrollToIndex(index, { align: 'center' });
+    let frame = 0;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let marked: Element | null = null;
+    const mark = (): void => {
+      // The row is rendered a frame or two after the scroll (the list is virtualized).
+      const sentence = [...(scrollRef.current?.querySelectorAll('[data-utterance-id]') ?? [])].find(
+        (el) => el.getAttribute('data-utterance-id') === focusId,
+      );
+      if (!sentence) {
+        if (++tries < 40) frame = requestAnimationFrame(mark);
+        return;
+      }
+      // A turn can be taller than the view: bring the sentence itself to the middle.
+      sentence.scrollIntoView?.({ block: 'center' });
+      sentence.classList.add('sentence-focus');
+      marked = sentence;
+      timer = setTimeout(() => sentence.classList.remove('sentence-focus'), FOCUS_HIGHLIGHT_MS);
+    };
+    frame = requestAnimationFrame(mark);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      marked?.classList.remove('sentence-focus');
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new focus request is the only trigger
+  }, [focusId, focusNonce]);
+  /* ---- end M3-H ---- */
 
   if (turns.length === 0) {
     return <div className="captions-empty">{empty}</div>;

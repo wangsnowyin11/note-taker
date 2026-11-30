@@ -3,7 +3,7 @@
  * platform's secure storage and never travel to the renderer. The renderer can
  * only see whether a key is set, and can only write or clear one.
  */
-import type { Scenario } from './domain';
+import { DEFAULT_CATCH_UP_MINUTES, type Scenario } from './domain';
 import { DEFAULT_HOTKEYS, type HotkeySettings } from './hotkeys';
 import {
   DEFAULT_MEETING_SOURCE_LANG,
@@ -46,6 +46,15 @@ export type Settings = {
   hotkeys: HotkeySettings;
   /* ---- end workstream G ---- */
 
+  /* ---- M3-H: key points and "Catch me up" ---- */
+  /**
+   * Keep a meeting's key points up to date even while no window shows the
+   * key-points panel. Off by default: every update is a request to Claude.
+   */
+  keyPointsBackground: boolean;
+  /** How many minutes "Catch me up" looks back on (`CATCH_UP_MINUTES_RANGE`). */
+  catchUpMinutes: number;
+  /* ---- end M3-H ---- */
   /* ---- M3 "After the meeting": meeting notes ---- */
   /** Write meeting notes by themselves when a live meeting ends. Each run uses the Claude plan or key. */
   autoNotes: boolean;
@@ -138,6 +147,10 @@ export const DEFAULT_SETTINGS: Settings = {
   overlayHideFromCapture: true,
   hotkeys: DEFAULT_HOTKEYS,
   /* ---- end workstream G ---- */
+  /* ---- M3-H ---- */
+  keyPointsBackground: false,
+  catchUpMinutes: DEFAULT_CATCH_UP_MINUTES,
+  /* ---- end M3-H ---- */
   /* ---- M3 "After the meeting" ---- */
   autoNotes: true,
   notesAlsoInMeetingLang: false,

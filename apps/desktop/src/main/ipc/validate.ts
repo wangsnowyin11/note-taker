@@ -4,6 +4,8 @@
  * a value of the wrong shape.
  */
 import {
+  OVERLAY_CARD_MAX_HEIGHT,
+  type CatchUpRequest,
   MAIN_WINDOW_VIEWS,
   PRIVACY_PANE_IDS,
   type MainWindowView,
@@ -21,7 +23,8 @@ import {
   type TranslationReason,
 } from '@shared/commands';
 import { SEARCH_QUERY_MAX, type AddBookmarkRequest, type ExportNotesRequest, type GenerateNotesRequest, type SearchRequest } from '@shared/afterMeeting';
-import { MEETING_TITLE_MAX, SCENARIOS, type Scenario } from '@shared/domain';
+import { ASK_QUESTION_MAX, EXPLAIN_SELECTION_MAX, type AskRequest, type ExplainRequest } from '@shared/assistant'; // M3 assistant
+import { CATCH_UP_MINUTES_RANGE, MEETING_TITLE_MAX, SCENARIOS, type Scenario } from '@shared/domain';
 import { isLangCode } from '@shared/lang';
 import type { SettingsPatch } from '@shared/settings';
 
@@ -156,6 +159,51 @@ function flag(value: unknown): boolean {
 }
 /* ---- end workstream G ---- */
 
+/* ---- M3 assistant (Explain and Ask) ---- */
+function explainRequest(value: unknown): ExplainRequest {
+  const obj = asObject(value, 'request');
+  const req: ExplainRequest = {
+    requestId: asId(obj.requestId, 'requestId'),
+    meetingId: asId(obj.meetingId, 'meetingId'),
+    utteranceId: asId(obj.utteranceId, 'utteranceId'),
+    targetLang: asLang(obj.targetLang, 'targetLang'),
+  };
+  if (obj.selection !== undefined && obj.selection !== null) {
+    if (typeof obj.selection !== 'string' || obj.selection.length > EXPLAIN_SELECTION_MAX) fail(`selection must be text of at most ${EXPLAIN_SELECTION_MAX} characters`);
+    const selection = obj.selection.replace(/\s+/g, ' ').trim();
+    if (selection !== '') req.selection = selection;
+  }
+  return req;
+}
+
+function askRequest(value: unknown): AskRequest {
+  const obj = asObject(value, 'request');
+  if (typeof obj.question !== 'string') fail('question must be text');
+  const question = obj.question.replace(/\s+/g, ' ').trim();
+  if (question === '' || question.length > ASK_QUESTION_MAX) fail(`question must be 1 to ${ASK_QUESTION_MAX} characters`);
+  return { requestId: asId(obj.requestId, 'requestId'), meetingId: asId(obj.meetingId, 'meetingId'), question, targetLang: asLang(obj.targetLang, 'targetLang') };
+}
+/* ---- end M3 assistant ---- */
+/* ---- M3-H ---- */
+function catchUp(value: unknown): CatchUpRequest {
+  const obj = asObject(value, 'request');
+  const req: CatchUpRequest = { meetingId: asId(obj.meetingId, 'meetingId') };
+  if (obj.minutes !== undefined) {
+    const { min, max } = CATCH_UP_MINUTES_RANGE;
+    if (typeof obj.minutes !== 'number' || !Number.isInteger(obj.minutes) || obj.minutes < min || obj.minutes > max) {
+      fail(`minutes must be a whole number from ${min} to ${max}`);
+    }
+    req.minutes = obj.minutes;
+  }
+  return req;
+}
+function cardHeight(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > OVERLAY_CARD_MAX_HEIGHT) {
+    fail(`height must be a number from 0 to ${OVERLAY_CARD_MAX_HEIGHT}`);
+  }
+  return Math.round(value);
+}
+/* ---- end M3-H ---- */
 /* ---- M3 "After the meeting" ---- */
 function optionalLabel(value: unknown): string | undefined {
   if (value === undefined) return undefined;
@@ -216,6 +264,12 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'translation.cancelAll': (raw) => asId(raw, 'meeting id'),
   'llm.getStatus': none,
   'llm.test': none,
+  /* ---- M3 assistant ---- */
+  'assistant.explain': explainRequest,
+  'assistant.ask': askRequest,
+  'assistant.cancel': (raw) => asId(raw, 'request id'),
+  'assistant.askHistory': (raw) => asId(raw, 'meeting id'),
+  /* ---- end M3 assistant ---- */
   /* ---- M2 workstream G ---- */
   'overlay.getState': none,
   'overlay.setVisible': flag,
@@ -228,6 +282,14 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
     return raw as MainWindowView;
   },
   /* ---- end workstream G ---- */
+  /* ---- M3-H ---- */
+  'keypoints.open': (raw) => asId(raw, 'meeting id'),
+  'keypoints.close': (raw) => asId(raw, 'meeting id'),
+  'keypoints.refresh': (raw) => asId(raw, 'meeting id'),
+  'catchup.request': catchUp,
+  'catchup.cancel': (raw) => asId(raw, 'meeting id'),
+  'overlay.setCardHeight': cardHeight,
+  /* ---- end M3-H ---- */
   /* ---- M3 "After the meeting" ---- */
   'bookmarks.add': addBookmarkReq,
   'bookmarks.update': (raw) => {

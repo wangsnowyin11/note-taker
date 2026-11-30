@@ -107,12 +107,45 @@ export type Translation = {
 
 /** Rolling key-points state (TECH_DESIGN 3.5). The UI diffs by `id`. */
 export type KeyPoint = { id: string; text: string; sourceUtteranceIds: UtteranceId[] };
-export type ActionItem = { id: string; owner: SpeakerKey | null; text: string; due: string | null };
+export type ActionItem = {
+  id: string;
+  owner: SpeakerKey | null;
+  text: string;
+  due: string | null;
+  /** The sentences the item came from. Added in M3-H; absent in states written before. */
+  sourceUtteranceIds?: UtteranceId[];
+};
 export type KeyPointsState = {
   speakers: Record<SpeakerKey, { points: KeyPoint[] }>;
   decisions: KeyPoint[];
   actionItems: ActionItem[];
+  /**
+   * The summarizer's own bookkeeping, stored with the state (M3-H): how far into
+   * the transcript the state reaches (`through`, an opaque position that only
+   * the main process interprets) and the last item number handed out (`seq`).
+   * A consumer ignores it.
+   */
+  cursor?: { through: number; seq: number };
 };
+
+/* ---- M3-H: rolling key points and "Catch me up" ---- */
+/** A meeting's stored key points, as a window receives them (`meetings.get`, `keypoints.open`). */
+export type KeyPointsSnapshot = {
+  /** Language the text is written in. */
+  lang: LangCode;
+  state: KeyPointsState;
+  updatedAt: number;
+  /** Finalized sentences said after the state was last updated (0 = up to date). */
+  behind: number;
+};
+
+/** One line of a catch-up summary, with the sentences it is based on. */
+export type CatchUpBullet = { text: string; sourceUtteranceIds: UtteranceId[] };
+
+/** How much of the meeting "Catch me up" looks back on, in minutes. */
+export const CATCH_UP_MINUTES_RANGE = { min: 1, max: 5, step: 1 } as const;
+export const DEFAULT_CATCH_UP_MINUTES = 2;
+/* ---- end M3-H ---- */
 
 /** `id` is set on every bookmark read from the store (added in M3, to edit and remove one). */
 export type Bookmark = { meetingId: MeetingId; atMs: number; label: string; id?: number };
@@ -129,6 +162,12 @@ export type MeetingDetail = {
   turns: TurnWithUtterances[];
   /** All stored translations for this meeting's utterances, any language. */
   translations: Translation[];
+  /**
+   * The stored key points (M3-H): in the user's language when they exist in it,
+   * otherwise the most recent ones in any language. null when none were made.
+   * Absent from details built before M3.
+   */
+  keyPoints?: KeyPointsSnapshot | null;
   /** The meeting's bookmarks, in time order. Added in M3; absent from older producers. */
   bookmarks?: Bookmark[];
 };

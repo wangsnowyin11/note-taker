@@ -122,6 +122,21 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       export: vi.fn(async () => ({ saved: true, path: '/tmp/Launch sync.md' })),
     },
     search: { meetings: vi.fn(async (req: { query: string }): Promise<SearchResults> => options.search ?? { query: req.query, groups: [], truncated: false }) },
+    // The other M3 workstreams' API groups; these tests do not use them.
+    assistant: {
+      explain: vi.fn(async () => ({ cached: null })),
+      ask: vi.fn(async () => undefined),
+      cancel: vi.fn(async () => undefined),
+      askHistory: vi.fn(async () => []),
+    },
+    insights: {
+      openKeyPoints: vi.fn(async () => null),
+      closeKeyPoints: vi.fn(async () => undefined),
+      refreshKeyPoints: vi.fn(async () => undefined),
+      catchUp: vi.fn(async () => ({ requestId: 'c1' })),
+      cancelCatchUp: vi.fn(async () => undefined),
+      setOverlayCardHeight: vi.fn(async () => undefined),
+    },
   } as unknown as NoteTakerApi & {
     notes: { get: ReturnType<typeof vi.fn>; generate: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn>; copy: ReturnType<typeof vi.fn>; export: ReturnType<typeof vi.fn> };
     bookmarks: { add: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn>; remove: ReturnType<typeof vi.fn> };

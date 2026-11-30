@@ -40,7 +40,7 @@ export function BookmarkButton({ count, onAdd, compact = false, shortcut }: Butt
       onClick={onAdd}
     >
       <span aria-hidden="true">{flash ? '★' : '☆'}</span>
-      {!compact && <span>{flash ? 'Marked' : 'Bookmark'}</span>}
+      {!compact && <span className="bookmark-text">{flash ? 'Marked' : 'Bookmark'}</span>}
       {count > 0 && <span className="bookmark-count">{count}</span>}
       {/* Announced, but not a second "status" region next to the listening indicator. */}
       <span className="visually-hidden" aria-live="polite">

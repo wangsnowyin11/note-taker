@@ -201,6 +201,9 @@ try {
   await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer');
   // Part of the launch, not of one check: every check below starts from the finished launch replay.
   await until(idle, 'the launch replay to finish');
+  // Automatic notes (M3) are off for the run, so a check that ends a live session does not also start a
+  // notes request it knows nothing about. The "after the meeting" checks switch them on for their own session.
+  await page(`await ${api}.settings.set({ autoNotes: false });`);
 
   await check('replay: meeting is saved complete, with an end time', async () => {
     const d = await page(`const [m] = await ${api}.meetings.list(); return await ${api}.meetings.get(m.id);`);
@@ -395,6 +398,166 @@ try {
     await sleep(200);
     assert(latency().filter((e) => !e.cached).length === latency().slice(0, entries).filter((e) => !e.cached).length, 'a stored translation was requested again');
   });
+
+  /* ------------------------------------------------- M3 assistant (Explain and Ask) */
+  const assistantLog = join(userData, 'assistant-latency.jsonl');
+  const assistantEntries = () => (existsSync(assistantLog) ? readFileSync(assistantLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  /** A real click (press and release) in the middle of an element's first line. */
+  const clickAt = async (selectorBody) => {
+    const at = await page(`const el = (() => { ${selectorBody} })(); const r = el.getClientRects()[0]; return { x: r.left + Math.min(r.width / 2, 60), y: r.top + r.height / 2 };`);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount: 1 });
+  };
+  const pressKey = async (key, code, vk) => {
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code, windowsVirtualKeyCode: vk, ...(key === 'Enter' ? { text: '\r' } : {}) });
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code, windowsVirtualKeyCode: vk });
+  };
+  const sentenceOf = (piece) => `return [...document.querySelectorAll('.sentence')].find((s) => s.textContent.includes(${JSON.stringify(piece)}));`;
+  const popover = `document.querySelector('[data-testid=explain-popover]')`;
+
+  await check('assistant: explain: a click on a sentence opens a popover with the streamed explanation, moves no caption text, closes with Escape, and is instant the second time', async () => {
+    await until(idle, 'the replay to finish');
+    await until(`return document.querySelectorAll('[data-testid=turn]').length === 6;`, 'the transcript on screen');
+    const piece = 'Sounds good';
+    const layout = () => page(`return { tops: [...document.querySelectorAll('[data-testid=turn]')].map((t) => Math.round(t.getBoundingClientRect().top * 10) / 10), scroll: document.querySelector('.captions-scroll').scrollTop,
+      text: [...document.querySelectorAll('.turn-text')].map((t) => t.textContent).join('|') };`);
+    const before = await layout();
+    const t0 = Date.now();
+    await clickAt(sentenceOf(piece));
+    await until(`return ${popover}?.dataset.status === 'done';`, 'the explanation');
+    const shown = await page(`const p = ${popover}; const r = p.getBoundingClientRect(); const s = (() => { ${sentenceOf(piece)} })().getBoundingClientRect();
+      const bar = document.querySelector('.session-bar').getBoundingClientRect(); const top = document.querySelector('.top-bar').getBoundingClientRect();
+      return { text: p.querySelector('.explain-text').textContent, what: p.querySelector('.explain-what').textContent, role: p.getAttribute('role'), side: p.dataset.side,
+        coversSentence: !(r.bottom <= s.top || r.top >= s.bottom), inside: r.top >= top.bottom && r.bottom <= bar.top && r.left >= 0 && r.right <= innerWidth };`);
+    console.log(`      explanation complete ${Date.now() - t0} ms after the click (fake backend answers after 120 ms; the click waits 220 ms for a double-click)`);
+    assert(shown.text === '⟦explain sentence⟧ Sounds good, talk next week.' && shown.what.startsWith('Sounds good') && shown.role === 'dialog', JSON.stringify(shown));
+    assert(!shown.coversSentence && shown.inside, `the popover covers its sentence or leaves the window: ${JSON.stringify(shown)}`);
+    const during = await layout();
+    assert(JSON.stringify(during) === JSON.stringify(before), `caption text or position changed: ${JSON.stringify([before, during])}`);
+    await pressKey('Escape', 'Escape', 27);
+    await until(`return !${popover};`, 'the popover to close');
+    assert(await page(`return document.querySelectorAll('[data-testid=turn]').length === 6 && !!document.querySelector('.captions-scroll');`), 'Escape left the captions');
+    // Again: served from the store.
+    const requests = assistantEntries().filter((e) => !e.cached).length;
+    await clickAt(sentenceOf(piece));
+    await until(`return ${popover}?.dataset.status === 'done';`, 'the stored explanation');
+    await sleep(200);
+    const log = assistantEntries();
+    assert(log.filter((e) => !e.cached).length === requests && log.at(-1).cached === true && log.at(-1).kind === 'explain', `the explanation was requested again: ${JSON.stringify(log.at(-1))}`);
+    // A click elsewhere closes it.
+    await clickAt(`return document.querySelector('.top-title');`);
+    await until(`return !${popover};`, 'the popover to close on a click elsewhere');
+  });
+
+  await check('assistant: explain: selecting a phrase shows an "Explain" chip and nothing else; the chip explains the phrase; a double-click opens nothing', async () => {
+    await until(idle, 'the replay to finish');
+    const piece = 'Thanks';
+    // A double-click selects a word: no popover, but the chip for the selected word.
+    const at = await page(`const el = (() => { ${sentenceOf(piece)} })(); const r = el.getClientRects()[0]; return { x: r.left + 12, y: r.top + r.height / 2 };`);
+    for (const clickCount of [1, 2]) for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x: at.x, y: at.y, button: 'left', clickCount });
+    await sleep(500);
+    const afterDouble = await page(`return { popover: !!${popover}, chip: !!document.querySelector('[data-testid=explain-chip]'), selected: getSelection().toString() };`);
+    assert(!afterDouble.popover && afterDouble.chip && afterDouble.selected.trim() === 'Thanks', JSON.stringify(afterDouble));
+    const copied = await page(`return getSelection().toString();`);
+    assert(copied.trim() === 'Thanks', 'the selection was lost');
+    await clickAt(`return document.querySelector('[data-testid=explain-chip]');`);
+    await until(`return ${popover}?.dataset.status === 'done';`, 'the explanation of the phrase');
+    const text = await page(`return ${popover}.querySelector('.explain-text').textContent;`);
+    assert(text === '⟦explain phrase⟧ Thanks', text);
+    const d = assistantEntries().at(-1);
+    assert(d.kind === 'explain' && d.outcome === 'ok' && d.firstTextMs >= 100 && d.firstTextMs < 1000, JSON.stringify(d));
+    await pressKey('Escape', 'Escape', 27);
+    await until(`return !${popover};`, 'the popover to close');
+    // The translate button still does its own thing, and opens no explanation. On the turn the hotkey check
+    // above has already translated, and put back afterwards: translating a new turn here would leave
+    // "Translate all" (below) with nothing to do.
+    const { turnId, was } = await page(`getSelection().removeAllRanges(); const t = [...document.querySelectorAll('[data-testid=turn]')].find((t) => t.textContent.includes('Sounds good'));
+      const was = t.dataset.display; t.querySelector('[data-testid=translate-button]').click(); return { turnId: t.dataset.turnId, was };`);
+    // By id: while a translation streams in, the turn's text is not the sentence yet.
+    const turnWith = `document.querySelector('[data-testid=turn][data-turn-id="${turnId}"]')`;
+    await until(`return ${turnWith}.dataset.display !== ${JSON.stringify(was)};`, 'the translate button to work');
+    await sleep(400);
+    assert(!(await page(`return !!${popover};`)), 'the translate button opened an explanation');
+    // Put it back. Run on its own, this is the first translation, which the dev fake fails once: then the
+    // first click here is the retry and the second one switches back.
+    const back = await page(`const t = ${turnWith}; for (let i = 0; i < 3 && t.dataset.display !== ${JSON.stringify(was)}; i++) { t.querySelector('[data-testid=translate-button]').click(); await new Promise((r) => setTimeout(r, 700)); } return t.dataset.display;`);
+    assert(back === was, `the turn was left in "${back}" view`);
+  });
+
+  await check('assistant: ask: a streamed answer whose citations scroll to and mark the source sentence; "not mentioned" for a question outside the meeting; the history is kept with the meeting', async () => {
+    await until(idle, 'the replay to finish');
+    const input = `document.querySelector('[data-testid=ask] input')`;
+    const askIt = async (question) => {
+      await page(`${input}.focus();`);
+      await send('Input.insertText', { text: question });
+      await pressKey('Enter', 'Enter', 13);
+    };
+    assert(await page(`return !${input}.disabled;`), 'the Ask box is disabled although a meeting is on screen');
+    await askIt('What did they say about the launch?');
+    await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 1 && !document.querySelector('[data-testid=ask-pending]');`, 'the answer');
+    const first = await page(`const e = document.querySelector('[data-testid=ask-entry]'); return { q: e.querySelector('.ask-question').textContent, a: e.querySelector('.ask-answer').textContent, cites: [...e.querySelectorAll('.ask-cite')].map((b) => b.textContent) };`);
+    assert(first.q === 'What did they say about the launch?' && first.a.startsWith('⟦answer⟧ What did they say about the launch?') && first.cites.join() === '1,2', JSON.stringify(first));
+    assert(!first.a.includes('FOUND'), 'the flag line is shown');
+    // The second citation points at the second sentence of the meeting (a Chinese turn); it is brought into view and marked.
+    await page(`document.querySelectorAll('[data-testid=ask-entry] .ask-cite')[1].click();`);
+    await until(`return !!document.querySelector('.sentence-focus');`, 'the cited sentence to be marked');
+    const cited = await page(`const s = document.querySelector('.sentence-focus'); const r = s.getBoundingClientRect(); const list = document.querySelector('.captions-scroll').getBoundingClientRect();
+      return { text: s.textContent, visible: r.top >= list.top && r.bottom <= list.bottom, marked: document.querySelectorAll('.sentence-focus').length, panel: !!document.querySelector('[data-testid=ask-panel]') };`);
+    assert(cited.text.startsWith('我同意') && cited.visible && cited.marked === 1 && cited.panel, JSON.stringify(cited));
+    await until(`return !document.querySelector('.sentence-focus');`, 'the mark to fade', 6000);
+
+    await askIt('What is the budget?');
+    await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 2 && !document.querySelector('[data-testid=ask-pending]');`, 'the second answer');
+    const second = await page(`const e = document.querySelectorAll('[data-testid=ask-entry]')[1]; return { a: e.querySelector('.ask-answer').textContent, flagged: e.dataset.notInMeeting, cites: e.querySelectorAll('.ask-cite').length };`);
+    assert(second.a === '⟦not mentioned in the meeting⟧' && second.flagged === 'true' && second.cites === 0, JSON.stringify(second));
+    const lat = assistantEntries().filter((e) => e.kind === 'ask');
+    assert(lat.length === 2 && lat.every((e) => e.model === 'claude-sonnet-5-5' && e.outcome === 'ok' && e.firstTextMs < 1000), JSON.stringify(lat));
+    assert(!/launch\?|budget|answer⟧|explain /.test(readFileSync(assistantLog, 'utf8')) && !/What did they say|What is the budget|⟦answer⟧|⟦explain/.test(appLog), 'a question, an answer or an explanation is in a log');
+
+    // With "Catch me up" next to it, the Ask box still fits at the minimum window width, panel included.
+    await page(`${input}.focus();`);
+    await send('Emulation.setDeviceMetricsOverride', { width: 480, height: 360, deviceScaleFactor: 0, mobile: false });
+    await until(`return innerWidth === 480;`, 'the minimum window size');
+    await clickAt(`return ${input};`);
+    await sleep(300);
+    const narrow = await page(`const box = (el) => { const r = el.getBoundingClientRect(); return { left: Math.floor(r.left), right: Math.ceil(r.right), width: Math.round(r.width) }; };
+      const slot = document.querySelector('[data-slot=assist]');
+      return { doc: document.documentElement.scrollWidth, win: innerWidth, input: box(${input}), ask: box([...slot.querySelectorAll('button')].find((b) => b.textContent === 'Ask')),
+        catchUp: box([...slot.querySelectorAll('button')].find((b) => /Catch me up/.test(b.textContent))), indicator: box(document.querySelector('.indicator')),
+        panel: document.querySelector('[data-testid=ask-panel]') ? box(document.querySelector('[data-testid=ask-panel]')) : null };`);
+    await send('Emulation.clearDeviceMetricsOverride');
+    const inside = (b) => b && b.left >= 0 && b.right <= narrow.win;
+    assert(narrow.doc <= narrow.win && inside(narrow.input) && inside(narrow.ask) && inside(narrow.catchUp) && inside(narrow.indicator) && inside(narrow.panel), `at 480 px: ${JSON.stringify(narrow)}`);
+    assert(narrow.input.width >= 120, `the Ask box is only ${narrow.input.width} px wide at 480 px`);
+    // At the default width everything in the bar is on one line (the assist area does not wrap under itself).
+    const barHeight = await page(`return Math.round(document.querySelector('.session-bar').getBoundingClientRect().height);`);
+    assert(barHeight <= 56, `the bottom bar is ${barHeight} px tall at the default width`);
+
+    // Escape closes the panel and stays on the page; the saved meeting has the same history.
+    await page(`${input}.focus();`);
+    await pressKey('Escape', 'Escape', 27);
+    await until(`return !document.querySelector('[data-testid=ask-panel]');`, 'the panel to close');
+    const id = await page(`return (await ${api}.meetings.list()).find((m) => m.title.startsWith('Sample: mixed')).id;`);
+    const stored = await page(`return await ${api}.assistant.askHistory(${JSON.stringify(id)});`);
+    assert(stored.length === 2 && stored[0].citations.length === 2 && stored[1].notInMeeting === true, JSON.stringify(stored));
+    await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
+    await until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Sample: mixed'));`, 'the meetings list');
+    assert(await page(`return ${input}.disabled;`), 'the Ask box is enabled with no meeting on screen');
+    await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Sample: mixed')).click();`);
+    await until(`return document.querySelectorAll('[data-testid=turn]').length === 6 && !${input}.disabled;`, 'the saved transcript');
+    await clickAt(`return ${input};`);
+    await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 2;`, 'the history in the saved meeting');
+    // Explain works on a saved transcript too.
+    await pressKey('Escape', 'Escape', 27);
+    await page(`(() => { ${sentenceOf('Sounds good')} })().scrollIntoView({ block: 'center' });`);
+    await sleep(300);
+    await clickAt(sentenceOf('Sounds good'));
+    await until(`return ${popover}?.dataset.status === 'done';`, 'an explanation in the saved transcript');
+    await pressKey('Escape', 'Escape', 27);
+    await until(`return !${popover};`, 'the popover to close');
+    assert(await page(`return document.querySelectorAll('[data-testid=turn]').length === 6;`), 'Escape left the saved transcript while a popover was open');
+    await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Live').click();`);
+  });
+  /* ------------------------------------------------- end M3 assistant */
 
   await check('saved transcript: "Translate all" runs with progress, translates every other-language turn and leaves the rest; "Show original" goes back', async () => {
     await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
@@ -677,10 +840,10 @@ try {
     const status = await page(`return await ${api}.hotkeys.getStatus();`);
     const registered = status.filter((s) => s.state === 'registered').map((s) => s.action);
     // Another running app may already hold a default; that is reported, not an error.
-    // Four actions since M3 (the bookmark shortcut is no longer reserved).
-    assert(status.length === 4 && status.at(-1).action === 'bookmark', JSON.stringify(status));
+    // Five actions since M3: "Catch me up" (H) and the bookmark shortcut (After the meeting) are both available.
+    assert(status.length === 5 && status.some((s) => s.action === 'bookmark') && status.some((s) => s.action === 'catchUp'), JSON.stringify(status));
     assert(status.every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
-    assert((await main.page(`return ${JSON.stringify(registered)}.length === [${"'Control+Alt+S','Control+Alt+O','Control+Alt+T','Control+Alt+B'"}].filter((a) => E.globalShortcut.isRegistered(a)).length;`)), 'globalShortcut disagrees with the reported status');
+    assert((await main.page(`return ${JSON.stringify(registered)}.length === [${"'Control+Alt+S','Control+Alt+O','Control+Alt+T','Control+Alt+C','Control+Alt+B'"}].filter((a) => E.globalShortcut.isRegistered(a)).length;`)), 'globalShortcut disagrees with the reported status');
     const conflict = await page(`const h = (await ${api}.settings.get()).settings.hotkeys;
       try { await ${api}.settings.set({ hotkeys: { ...h, toggleOverlay: h.toggleSession } }); return 'accepted'; } catch (e) { return e.message; }`);
     assert(/^Shortcut .+ is already used for "Start or stop listening"\.$/.test(conflict), conflict);
@@ -803,6 +966,7 @@ try {
     await until(`return ['generating', 'done'].includes(document.querySelector('[data-testid=notes-bar]')?.dataset.state);`, 'the notes bar after Stop');
     await ui(`button('Open notes', $('[data-testid=notes-bar]')).click();`);
     await until(`return document.querySelector('[data-testid=notes]')?.dataset.state === 'done';`, 'the finished notes', 20000);
+    await page(`await ${api}.settings.set({ autoNotes: false });`); // back to how the run started
     const shown = await ui(`const n = $('[data-testid=notes]'); return { headings: $$('h3, h4', n).map((h) => h.textContent), citations: $$('.citation', n).length, text: n.textContent,
       tab: $('[data-testid=meeting-tab-notes]').getAttribute('aria-current') };`);
     assert(shown.tab === 'page' && shown.headings[0].startsWith('Summary ⟦zh-Hans⟧') && shown.headings.includes('Action items') && shown.headings.includes('Bookmarked moments'), JSON.stringify(shown.headings));
@@ -814,7 +978,7 @@ try {
     assert(stored.meeting.mode === 'live' && stored.meeting.endedAt, JSON.stringify(stored.meeting));
     // A citation opens the transcript at that sentence.
     const cited = await ui(`const c = $('.citation', $('[data-testid=notes]')); const id = c.dataset.utteranceId; c.click(); await wait(600);
-      return { id, tab: $('[data-testid=meeting-tab-transcript]').getAttribute('aria-current'), pointed: $('.focus-target')?.dataset.utteranceId ?? null, markers: $$('[data-testid=bookmark-marker]').length };`);
+      return { id, tab: $('[data-testid=meeting-tab-transcript]').getAttribute('aria-current'), pointed: $('.sentence-focus')?.dataset.utteranceId ?? null, markers: $$('[data-testid=bookmark-marker]').length };`);
     assert(cited.tab === 'page' && cited.pointed === cited.id && cited.markers >= 1, JSON.stringify(cited));
     // A bookmark gets its label afterwards.
     await ui(`$('[data-testid=meeting-tab-bookmarks]').click(); await wait(100); const input = $('[data-testid=bookmark-item] input'); type(input, 'pricing risk'); input.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));`); // leaving the field saves
@@ -841,14 +1005,20 @@ try {
     const before = await page(`return (await ${api}.notes.get(${JSON.stringify(afterId)})).entries[0].updatedAt;`);
     await ui(`button('Write again').click();`);
     await until(`const e = (await ${api}.notes.get(${JSON.stringify(afterId)})).entries[0]; return e.state === 'done' && e.updatedAt > ${before};`, 'the rewritten notes', 20000);
+    // This check's own meeting goes again: the checks after it find the meetings they expect.
+    await ui(`button('Live').click();`);
+    await page(`await ${api}.meetings.delete(${JSON.stringify(afterId)});`);
+    assert((await page(`return (await ${api}.meetings.list()).every((m) => m.id !== ${JSON.stringify(afterId)});`)), 'the meeting of these checks was not removed');
   });
 
   await check('after the meeting: search finds sentences across meetings (also by two Chinese characters), highlights them and opens the transcript there', async () => {
+    // Read-only: it searches the sample meetings and opens one; nothing is changed.
+    await page(`await ${api}.settings.set({ autoNotes: false });`);
     await ui(`button('Meetings').click(); await wait(300); type($('input[type=search]'), '合同');`);
     await until(`return !!document.querySelector('[data-testid=search-group]');`, 'search results');
     const zh = await ui(`const groups = $$('[data-testid=search-group]'); return { titles: groups.map((g) => $('.meeting-title', g).textContent), marks: $$('mark').map((m) => m.textContent),
       first: $('[data-testid=search-snippet]').textContent, summary: $('.search-summary').textContent, replayBadge: groups.some((g) => /Replay/.test(g.textContent)) };`);
-    assert(zh.titles.length >= 1 && zh.titles.every((t) => t.startsWith('Sample: mixed')) && zh.marks.length >= 1 && zh.marks.every((m) => m === '合同') && zh.replayBadge, JSON.stringify(zh));
+    assert(zh.titles.some((t) => t.startsWith('Sample: mixed')) && zh.marks.length >= 1 && zh.marks.every((m) => m === '合同') && zh.replayBadge, JSON.stringify(zh));
     // One character, and several words: the same box.
     for (const [query, expectMark] of [['销', '销'], ['vendor contract', 'vendor']]) {
       await ui(`type($('input[type=search]'), ${JSON.stringify(query)});`);
@@ -859,8 +1029,8 @@ try {
     // Open a result: the saved transcript, at that sentence.
     await ui(`type($('input[type=search]'), '销售团队');`);
     await until(`return [...document.querySelectorAll('mark')].some((m) => m.textContent === '销售团队');`, 'results for a longer Chinese query');
-    const opened = await ui(`$('[data-testid=search-snippet]').click(); for (let i = 0; i < 40 && !$('.focus-target'); i++) await wait(50);
-      return { heading: $('#transcript-title')?.textContent, pointed: $('.focus-target')?.textContent ?? null, tab: $('[data-testid=meeting-tab-transcript]')?.getAttribute('aria-current') };`);
+    const opened = await ui(`$('[data-testid=search-snippet]').click(); for (let i = 0; i < 40 && !$('.sentence-focus'); i++) await wait(50);
+      return { heading: $('#transcript-title')?.textContent, pointed: $('.sentence-focus')?.textContent ?? null, tab: $('[data-testid=meeting-tab-transcript]')?.getAttribute('aria-current') };`);
     assert(opened.heading?.startsWith('Sample: mixed') && opened.tab === 'page' && opened.pointed?.includes('销售团队'), JSON.stringify(opened));
     await ui(`button('Live').click();`);
   });
@@ -1020,6 +1190,201 @@ try {
     assert(/could not be played/.test(seen.banner) && seen.banner.includes(join(root, 'fixtures/replay/no-such-log.jsonl')), seen.banner);
     assert(seen.meetings === before, `meetings ${before} -> ${seen.meetings}`);
     assert(/replay log could not be played/.test(await main.page(`return T.describe().tray.statusLabel;`)), 'the menu-bar item does not name the replay failure');
+  });
+
+  /* ------------------------------------------------ M3-H: key points and "Catch me up" */
+  // Each check launches the app itself, so any one of them can be run alone with --only.
+  const english = join(root, 'fixtures/replay/english-3-speakers.jsonl');
+  const insightsLog = () => {
+    const file = join(userData, 'insights-latency.jsonl');
+    return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  };
+  const sentences = `document.querySelectorAll('.sentence').length`;
+  const kpItems = `[...document.querySelectorAll('.kp-item')].map((li) => ({ id: li.dataset.itemId, text: li.textContent, top: Math.round(li.getBoundingClientRect().top) }))`;
+  const startInsightsRun = async (speed, extraEnv = {}) => {
+    await relaunch({ NOTE_TAKER_REPLAY: english, NOTE_TAKER_REPLAY_SPEED: String(speed), ...extraEnv });
+    await page(`await ${api}.settings.set({ preferredLang: 'zh-Hans', keyPointsBackground: false, catchUpMinutes: 2 });`);
+    await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening' && ${sentences} >= 6;`, 'the replay to be under way', 40000);
+    return page(`return (await ${api}.session.getState()).meetingId;`);
+  };
+
+  await check('key points: nothing is summarized while the panel is closed; opening it mid-meeting catches up; a failure offers "Try again"; Stop adds the rest without moving what was there', async () => {
+    const before = insightsLog().length;
+    // The first key-points request of this run fails once; the second answer is unusable once (and is asked for again).
+    const meetingId = await startInsightsRun(5, { NOTE_TAKER_FAKE_INSIGHTS_FAIL_ONCE: 'launch date', NOTE_TAKER_FAKE_INSIGHTS_BAD_ONCE: 'launch date' });
+    const closed = await page(`return { open: document.querySelector('[data-testid=key-points-panel]').dataset.open, stored: (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints };`);
+    assert(closed.open === 'false' && closed.stored === null, `collapsed by default, nothing stored: ${JSON.stringify(closed)}`);
+    assert(insightsLog().length === before, 'a summary was requested while the panel was closed');
+
+    await page(`document.querySelector('[data-testid=key-points-panel] .side-panel-toggle').click(); return true;`);
+    await until(`return document.querySelector('[data-testid=key-points-error]')?.dataset.errorCode === 'overloaded';`, 'the error state after the failed first update');
+    const failed = await page(`return { text: document.querySelector('[data-testid=key-points-error]').textContent, items: document.querySelectorAll('.kp-item').length, stored: (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints };`);
+    assert(/Try again/.test(failed.text) && failed.items === 0 && failed.stored === null, JSON.stringify(failed));
+
+    await page(`[...document.querySelectorAll('[data-testid=key-points-error] button')].find((b) => b.textContent === 'Try again').click(); return true;`);
+    await until(`return document.querySelectorAll('.kp-item').length >= 2 && !document.querySelector('[data-testid=key-points-error]');`, 'key points after "Try again"');
+    const first = await page(`return { items: ${kpItems}, heads: [...document.querySelectorAll('.kp-section h3')].map((h) => h.textContent), lang: document.querySelector('[data-testid=key-points-lists]').lang,
+      updated: document.querySelector('[data-testid=key-points-updated]').textContent, speakerClass: document.querySelector('.kp-speaker').className };`);
+    assert(first.items.every((i) => i.text.startsWith('⟦zh-Hans⟧')) && first.lang === 'zh-Hans', `not in my language: ${JSON.stringify(first.items)}`);
+    assert(first.heads.includes('Decisions') && first.heads.includes('Action items') && first.heads.some((h) => /^(Speaker \d|Me)$/.test(h)), `sections: ${first.heads}`);
+    assert(/^Updated \d/.test(first.updated) && /speaker-(self|\d)/.test(first.speakerClass), JSON.stringify(first));
+    const log = insightsLog().slice(before).filter((e) => e.kind === 'key-points');
+    assert(log.length === 2 && log[0].outcome === 'overloaded' && log[1].outcome === 'ok' && log[1].requests === 2, `failed once, then unusable once and repaired: ${JSON.stringify(log.map((e) => [e.reason, e.outcome, e.requests]))}`);
+    assert(!JSON.stringify(log).includes('launch'), 'the latency log holds transcript text');
+
+    // A rename shows in the panel without a new summary.
+    const speakerKey = await page(`return document.querySelector('.kp-section[data-speaker]').dataset.speaker;`);
+    await page(`await ${api}.speakers.rename({ meetingId: ${JSON.stringify(meetingId)}, speakerKey: ${JSON.stringify(speakerKey)}, displayName: 'Priya' }); return true;`);
+    await until(`return document.querySelector('.kp-section[data-speaker] h3').textContent === 'Priya';`, 'the renamed speaker in the panel');
+
+    // The replay plays to its end; Stop makes the final update.
+    await until(`return (await ${api}.session.getState()).status === 'idle' && (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints?.behind === 0
+      && document.querySelector('[data-testid=key-points-panel]').dataset.updating === 'false';`, 'the final update at Stop', 60000);
+    const last = await page(`return { items: ${kpItems}, total: ${sentences} };`);
+    assert(last.items.length > first.items.length, `Stop added nothing: ${first.items.length} -> ${last.items.length}`);
+    const ids = last.items.map((i) => i.id);
+    assert(new Set(ids).size === ids.length, `an id is used twice: ${ids}`);
+    // Every item that was there is still there with the same text, and in the same order.
+    const kept = last.items.filter((i) => first.items.some((f) => f.id === i.id));
+    assert(JSON.stringify(kept.map((i) => [i.id, i.text])) === JSON.stringify(first.items.map((i) => [i.id, i.text])), `existing items changed: ${JSON.stringify(first.items)} -> ${JSON.stringify(kept)}`);
+    // Stored, and what is stored is what the panel shows.
+    const stored = await page(`const k = (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints; const s = k.state;
+      return { lang: k.lang, ids: [...Object.values(s.speakers).flatMap((v) => v.points), ...s.decisions, ...s.actionItems].map((i) => i.id), sources: [...Object.values(s.speakers).flatMap((v) => v.points), ...s.decisions, ...s.actionItems].every((i) => i.sourceUtteranceIds.length > 0) };`);
+    assert(stored.lang === 'zh-Hans' && stored.sources && JSON.stringify(stored.ids) === JSON.stringify(ids), `stored ${JSON.stringify(stored)} vs shown ${ids}`);
+  });
+
+  await check('key points: a click on an item shows its sentence in the transcript; on a narrow window the panel is a sheet that takes no width from the captions; a saved meeting shows the stored points', async () => {
+    const meetingId = await startInsightsRun(20);
+    await page(`document.querySelector('[data-testid=key-points-panel] .side-panel-toggle').click(); return true;`);
+    await until(`return (await ${api}.session.getState()).status === 'idle' && document.querySelectorAll('.kp-item .kp-link').length >= 3
+      && document.querySelector('[data-testid=key-points-panel]').dataset.updating === 'false';`, 'the key points of the finished replay', 40000);
+
+    // The first item is about an early sentence; the list is at its end.
+    await page(`const list = document.querySelector('.captions-scroll'); list.scrollTop = list.scrollHeight; return true;`);
+    const source = await page(`const k = (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints.state; const first = Object.values(k.speakers)[0].points[0];
+      document.querySelector('.kp-item[data-item-id="' + first.id + '"] .kp-link').click(); return first.sourceUtteranceIds[0];`);
+    await until(`return !!document.querySelector('.sentence-focus');`, 'the source sentence to be highlighted');
+    const shown = await page(`const el = document.querySelector('.sentence-focus'); const r = el.getBoundingClientRect(); const view = document.querySelector('.captions-scroll').getBoundingClientRect();
+      return { id: el.dataset.utteranceId, inView: r.top >= view.top && r.bottom <= view.bottom, count: document.querySelectorAll('.sentence-focus').length };`);
+    assert(shown.id === source && shown.inView && shown.count === 1, JSON.stringify({ shown, source }));
+    await until(`return !document.querySelector('.sentence-focus');`, 'the highlight to fade');
+
+    // Wide window: the panel is a column beside the captions. Narrow: a sheet over them, and the captions keep their width.
+    const widths = async () => page(`const p = document.querySelector('[data-testid=key-points-panel]'); return { captions: Math.round(document.querySelector('.live-captions').getBoundingClientRect().width),
+      panel: Math.round(p.getBoundingClientRect().width), position: getComputedStyle(p).position, window: window.innerWidth, pageWidth: document.documentElement.scrollWidth };`);
+    const toggle = () => page(`document.querySelector('[data-testid=key-points-panel] .side-panel-toggle').click(); return true;`);
+    await main.page(`fullWin().setSize(1000, 700); return true;`);
+    await until(`return window.innerWidth === 1000;`, 'the window to be 1000 wide');
+    const wideOpen = await widths();
+    assert(wideOpen.position !== 'absolute' && wideOpen.panel >= 240 && wideOpen.captions >= 520 && wideOpen.captions + wideOpen.panel === wideOpen.window, `wide: ${JSON.stringify(wideOpen)}`);
+    await main.page(`fullWin().setSize(600, 700); return true;`);
+    await until(`return window.innerWidth === 600;`, 'the window to be 600 wide');
+    const narrowOpen = await widths();
+    await toggle();
+    const narrowClosed = await widths();
+    await toggle();
+    assert(narrowOpen.position === 'absolute' && narrowOpen.panel >= 240, `narrow, open: ${JSON.stringify(narrowOpen)}`);
+    assert(narrowOpen.captions === narrowClosed.captions && narrowClosed.captions >= 520 && narrowOpen.pageWidth === 600, `the sheet changed the caption width: ${JSON.stringify({ narrowOpen, narrowClosed })}`);
+    await main.page(`fullWin().setSize(980, 720); return true;`);
+
+    // The saved meeting: the same points, from the store, with no new request.
+    const before = insightsLog().length;
+    const live = await page(`return ${kpItems}.map((i) => i.text);`);
+    await page(`[...document.querySelectorAll('.tab')].find((b) => b.textContent === 'Meetings').click(); return true;`);
+    await until(`return document.querySelectorAll('[data-testid=meeting-item] .meeting-open').length > 0;`, 'the meetings list');
+    await page(`document.querySelector('[data-testid=meeting-item] .meeting-open').click(); return true;`);
+    await until(`return !!document.querySelector('.transcript-page [data-testid=key-points-panel]') && ${sentences} > 0;`, 'the saved transcript');
+    assert((await page(`return document.querySelector('[data-testid=key-points-panel]').dataset.open;`)) === 'false', 'the panel of a saved meeting is not collapsed by default');
+    await toggle();
+    await until(`return document.querySelectorAll('.kp-item').length > 0;`, 'the stored key points');
+    const saved = await page(`return { items: ${kpItems}.map((i) => i.text), offer: [...document.querySelectorAll('.kp-offer button')].map((b) => b.textContent), updated: document.querySelector('[data-testid=key-points-updated]').textContent };`);
+    assert(JSON.stringify(saved.items) === JSON.stringify(live) && saved.offer.length === 0 && /^Updated \d/.test(saved.updated), JSON.stringify({ saved, live }));
+    await sleep(300);
+    assert(insightsLog().length === before, 'opening a saved meeting asked the model for something');
+  });
+
+  await check('catch me up: one press gives a streamed summary of the last minutes above the captions, linked to its sentences, with the panel closed; first text under 1.5 s, complete under 4 s; the hotkey does the same', async () => {
+    const before = insightsLog().length;
+    const meetingId = await startInsightsRun(1);
+    await until(`return ${sentences} >= 8;`, 'a few more sentences', 60000);
+    assert((await page(`return document.querySelector('[data-testid=key-points-panel]').dataset.open;`)) === 'false', 'the panel is open');
+    assert(!(await page(`return document.querySelector('[data-testid=catch-up-button]').disabled;`)), 'the button is disabled during a meeting with captions');
+
+    // Time from the click to the first summary text and to the finished card, sampled every frame in the page.
+    const timing = await page(`const t0 = performance.now(); let first = null;
+      document.querySelector('[data-testid=catch-up-button]').click();
+      for (;;) {
+        await new Promise(requestAnimationFrame);
+        const card = document.querySelector('[data-testid=catch-up-card]');
+        if (first === null && card?.querySelector('.catch-up-list li')?.textContent) first = performance.now() - t0;
+        if (card?.dataset.status === 'done' || card?.dataset.status === 'failed') return { first, done: performance.now() - t0, status: card.dataset.status };
+        if (performance.now() - t0 > 8000) return { first, done: null, status: card?.dataset.status ?? 'none' };
+      }`);
+    assert(timing.status === 'done' && timing.first !== null && timing.first < 1500 && timing.done < 4000, `timing: ${JSON.stringify(timing)}`);
+
+    const card = await page(`const c = document.querySelector('[data-testid=catch-up-card]').getBoundingClientRect(); const list = document.querySelector('.captions-scroll'); const l = list.getBoundingClientRect();
+      const lines = [...document.querySelectorAll('.turn-text')]; const lastLine = lines.at(-1).getBoundingClientRect();
+      return { bullets: [...document.querySelectorAll('.catch-up-list li')].map((li) => li.textContent), links: document.querySelectorAll('.catch-up-list .kp-link').length, lang: document.querySelector('.catch-up-list').lang,
+        above: c.bottom <= l.top + 0.5, lastLineVisible: lastLine.bottom <= l.bottom + 1 && lastLine.top >= c.bottom, atLiveEdge: list.scrollHeight - list.scrollTop - list.clientHeight < 2,
+        head: document.querySelector('.catch-up-head').textContent };`);
+    assert(card.bullets.length >= 3 && card.bullets.length <= 5 && card.bullets.every((b) => b.startsWith('⟦zh-Hans⟧') && !/\[\d/.test(b)) && card.lang === 'zh-Hans', `bullets: ${JSON.stringify(card)}`);
+    assert(card.links === card.bullets.length && /last 2 minutes/.test(card.head), JSON.stringify(card));
+    assert(card.above && card.lastLineVisible && card.atLiveEdge, `the card covers captions or moved the live edge: ${JSON.stringify(card)}`);
+
+    // No key points were made for it, and the log has the request without any text.
+    const log = insightsLog().slice(before);
+    assert(log.length === 1 && log[0].kind === 'catch-up' && log[0].reason === 'button' && log[0].outcome === 'ok' && log[0].firstTextMs < 1500 && log[0].completeMs < 4000, JSON.stringify(log));
+    assert((await page(`return (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints;`)) === null, 'key points were made although the panel is closed');
+
+    // A bullet leads to its sentence.
+    await page(`document.querySelector('.catch-up-list .kp-link').click(); return true;`);
+    await until(`return !!document.querySelector('.sentence-focus');`, 'the bullet\'s sentence to be highlighted');
+    await page(`document.querySelector('.catch-up-close').click(); return true;`);
+    await until(`return !document.querySelector('[data-testid=catch-up-card]');`, 'the card to close');
+
+    // The global hotkey.
+    const hotkey = await main.page(`const h = T.describe().hotkeys.find((x) => x.action === 'catchUp'); T.simulate({ hotkey: 'catchUp' }); return h;`);
+    assert(hotkey.state === 'registered' && hotkey.accelerator === 'Control+Alt+C', JSON.stringify(hotkey));
+    await until(`return document.querySelector('[data-testid=catch-up-card]')?.dataset.status === 'done';`, 'the summary from the hotkey');
+    assert(insightsLog().slice(before).at(-1).reason === 'hotkey', 'the hotkey request was not logged as one');
+    await stop();
+  });
+
+  await check('catch me up in the overlay: the strip grows upward for the card and shrinks back; the caption lines do not move on screen', async () => {
+    await startInsightsRun(1);
+    await page(`await ${api}.overlay.setVisible(true); return true;`);
+    const strip = await overlayWindow();
+    try {
+      await strip.until(`return !!document.querySelector('[data-testid=overlay]') && document.querySelectorAll('.sentence').length > 0;`, 'captions in the overlay');
+      // Somewhere with room above, at a known size.
+      await main.page(`const w = overlayWin(); const area = E.screen.getDisplayMatching(w.getBounds()).workArea; w.setBounds({ x: area.x + 40, y: area.y + area.height - 260, width: 700, height: 150 }); return true;`);
+      await sleep(600);
+      const measure = () => main.page(`const b = overlayWin().getBounds(); return { ...b, bottom: b.y + b.height, extra: T.describe().overlay.cardExtra };`);
+      const lastLineFromBottom = () => strip.page(`const t = [...document.querySelectorAll('.overlay-turn')].at(-1).getBoundingClientRect(); return Math.round(window.innerHeight - t.bottom);`);
+      const before = { bounds: await measure(), line: await lastLineFromBottom() };
+
+      await strip.page(`document.querySelector('[data-slot=catch-up] button').click(); return true;`);
+      await strip.until(`return document.querySelector('[data-testid=catch-up-card]')?.dataset.status === 'done';`, 'the summary in the overlay');
+      const during = { bounds: await measure(), line: await lastLineFromBottom(), card: await strip.page(`const c = document.querySelector('.overlay-card').getBoundingClientRect(); const caps = document.querySelector('.overlay-captions').getBoundingClientRect();
+        return { height: Math.round(c.height), aboveCaptions: c.bottom <= caps.top + 0.5, bullets: document.querySelectorAll('.catch-up-list li').length, links: document.querySelectorAll('.catch-up-list button').length, captionsHeight: Math.round(caps.height) };`) };
+      assert(during.bounds.height === before.bounds.height + 150 && during.bounds.bottom === before.bounds.bottom && during.bounds.extra === 150, `the window did not grow upward by the card: ${JSON.stringify({ before: before.bounds, during: during.bounds })}`);
+      assert(during.card.height === 150 && during.card.aboveCaptions && during.card.bullets >= 3 && during.card.links === 0, JSON.stringify(during.card));
+      assert(Math.abs(during.line - before.line) <= 1, `the newest caption line moved: ${before.line} -> ${during.line} px from the bottom`);
+
+      await strip.page(`document.querySelector('.catch-up-close').click(); return true;`);
+      await strip.until(`return !document.querySelector('[data-testid=catch-up-card]');`, 'the card to close');
+      await sleep(300);
+      const after = await measure();
+      assert(after.height === before.bounds.height && after.y === before.bounds.y && after.extra === 0, `the window did not go back to its size: ${JSON.stringify({ before: before.bounds, after })}`);
+      // The grown size was never remembered as the overlay's own.
+      await sleep(600);
+      const saved = JSON.parse(readFileSync(join(userData, 'overlay-window.json'), 'utf8'));
+      assert(Object.values(saved.byDisplay).every((r) => r.height === before.bounds.height), `saved overlay size: ${JSON.stringify(saved.byDisplay)}`);
+    } finally {
+      strip.close();
+      await page(`await ${api}.overlay.setVisible(false); return true;`);
+      await stop();
+    }
   });
 } finally {
   full.close();

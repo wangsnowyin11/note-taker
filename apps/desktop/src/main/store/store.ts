@@ -30,6 +30,7 @@ import type {
 } from '@shared/domain';
 import type { StoredBookmark } from '@shared/afterMeeting';
 import type { LangCode, SourceLangSetting } from '@shared/lang';
+import type { AskEntry } from '@shared/assistant'; // M3 assistant
 import { MIGRATIONS } from './migrations';
 
 type Row = Record<string, unknown>;
@@ -78,6 +79,9 @@ export type MeetingSearchResult = {
 export type UntranslatedUtterance = Utterance & { speakerKey: SpeakerKey; sourceLang: LangCode };
 
 export type KeyPointsRecord = { meetingId: MeetingId; lang: LangCode; state: KeyPointsState; updatedAt: number };
+
+/** A finalized sentence with its speaker, its language and its place in finalization order (M3-H). */
+export type TranscriptLine = Utterance & { position: number; speakerKey: SpeakerKey; sourceLang: LangCode };
 
 const TRIGRAM_MIN_CHARS = 3;
 
@@ -563,12 +567,6 @@ export class Store {
     }));
   }
 
-  /** End of the last finalized sentence on the meeting's timeline; 0 when nothing was captioned. */
-  lastUtteranceEndMs(meetingId: MeetingId): number {
-    const row = this.one('SELECT MAX(u.end_ms) AS at FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE t.meeting_id = ?', meetingId);
-    return (row?.at as number | null) ?? 0;
-  }
-
   /** Global glossary, reused across meetings. */
   addGlossaryEntry(entry: { id?: string; term: string; note?: string }): GlossaryEntry {
     const row: GlossaryEntry = { id: entry.id ?? randomUUID(), term: entry.term, note: entry.note ?? '' };
@@ -589,6 +587,72 @@ export class Store {
       id: row.id as string,
       term: row.term as string,
       note: row.note as string,
+    }));
+  }
+
+  /* ------------------------------------------------- M3 assistant (Explain and Ask) */
+
+  /** `selection` '' means the whole sentence. Storing again for the same key replaces the text. */
+  putExplanation(e: { utteranceId: UtteranceId; selection: string; lang: LangCode; text: string; createdAt: number }): void {
+    this.run(
+      `INSERT INTO explanations (utterance_id, selection, lang, text, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (utterance_id, selection, lang) DO UPDATE SET text = excluded.text, created_at = excluded.created_at`,
+      e.utteranceId,
+      e.selection,
+      e.lang,
+      e.text,
+      e.createdAt,
+    );
+  }
+
+  getExplanation(utteranceId: UtteranceId, selection: string, lang: LangCode): string | null {
+    const row = this.one('SELECT text FROM explanations WHERE utterance_id = ? AND selection = ? AND lang = ?', utteranceId, selection, lang);
+    return row ? (row.text as string) : null;
+  }
+
+  /** A sentence with its turn's meeting, speaker and language; null when it does not exist. */
+  getUtteranceInfo(utteranceId: UtteranceId): (Utterance & { meetingId: MeetingId; speakerKey: SpeakerKey; sourceLang: LangCode }) | null {
+    const row = this.one(
+      `SELECT u.*, t.meeting_id, t.speaker_key, t.source_lang FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE u.id = ?`,
+      utteranceId,
+    );
+    return row ? { ...toUtterance(row), meetingId: row.meeting_id as string, speakerKey: row.speaker_key as string, sourceLang: row.source_lang as string } : null;
+  }
+
+  /** Every sentence of a meeting in order, with its speaker: the transcript as the assistant reads it. */
+  listTranscript(meetingId: MeetingId): (Utterance & { speakerKey: SpeakerKey })[] {
+    return this.all(
+      `SELECT u.*, t.speaker_key FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE t.meeting_id = ? ORDER BY u.start_ms, u.pk`,
+      meetingId,
+    ).map((row) => ({ ...toUtterance(row), speakerKey: row.speaker_key as string }));
+  }
+
+  addAsk(entry: AskEntry): void {
+    this.run(
+      `INSERT INTO asks (id, meeting_id, question, lang, answer, citations_json, not_in_meeting, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO NOTHING`,
+      entry.id,
+      entry.meetingId,
+      entry.question,
+      entry.lang,
+      entry.answer,
+      JSON.stringify(entry.citations),
+      entry.notInMeeting ? 1 : 0,
+      entry.createdAt,
+    );
+  }
+
+  /** Oldest first. */
+  listAsks(meetingId: MeetingId): AskEntry[] {
+    return this.all('SELECT * FROM asks WHERE meeting_id = ? ORDER BY created_at, rowid', meetingId).map((row) => ({
+      id: row.id as string,
+      meetingId: row.meeting_id as string,
+      question: row.question as string,
+      lang: row.lang as string,
+      answer: row.answer as string,
+      citations: JSON.parse(row.citations_json as string) as AskEntry['citations'],
+      notInMeeting: row.not_in_meeting === 1,
+      createdAt: row.created_at as number,
     }));
   }
 
@@ -662,6 +726,53 @@ export class Store {
     }));
   }
 
+  /* ---- M3-H: read-only helpers for key points and "Catch me up" (src/main/insights) ---- */
+
+  /**
+   * Sentences of a meeting in the order they were finalized, after position
+   * `after` (0 = from the start). `position` is what a key-points state records
+   * as "summarized up to here": finalization order, so a sentence on one channel
+   * that finalizes late is never skipped.
+   */
+  listTranscriptSince(meetingId: MeetingId, after: number, limit = 100_000): TranscriptLine[] {
+    return this.all(
+      `SELECT u.*, t.speaker_key, t.source_lang FROM utterances u JOIN turns t ON t.id = u.turn_id
+       WHERE t.meeting_id = ? AND u.pk > ? ORDER BY u.pk LIMIT ?`,
+      meetingId,
+      Math.max(0, Math.floor(after)),
+      Math.max(0, Math.floor(limit)),
+    ).map(toTranscriptLine);
+  }
+
+  /** Sentences of a meeting that ended at or after `fromMs` on the audio timeline, in spoken order. */
+  listTranscriptFrom(meetingId: MeetingId, fromMs: number): TranscriptLine[] {
+    return this.all(
+      `SELECT u.*, t.speaker_key, t.source_lang FROM utterances u JOIN turns t ON t.id = u.turn_id
+       WHERE t.meeting_id = ? AND u.end_ms >= ? ORDER BY u.start_ms, u.pk`,
+      meetingId,
+      Math.floor(fromMs),
+    ).map(toTranscriptLine);
+  }
+
+  /** End of the last finalized sentence on the audio timeline; null for a meeting with no text. */
+  lastUtteranceEndMs(meetingId: MeetingId): number | null {
+    const row = this.one(
+      'SELECT MAX(u.end_ms) AS end_ms FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE t.meeting_id = ?',
+      meetingId,
+    );
+    return typeof row?.end_ms === 'number' ? row.end_ms : null;
+  }
+
+  /** Every stored key-points state of a meeting (one per language), most recently updated first. */
+  listKeyPoints(meetingId: MeetingId): KeyPointsRecord[] {
+    return this.all('SELECT * FROM keypoints WHERE meeting_id = ? ORDER BY updated_at DESC', meetingId).map((row) => ({
+      meetingId: row.meeting_id as string,
+      lang: row.lang as string,
+      state: JSON.parse(row.state_json as string) as KeyPointsState,
+      updatedAt: row.updated_at as number,
+    }));
+  }
+  /* ---- end M3-H ---- */
   /**
    * Search for the history view: the same matching as `search`, over every
    * meeting, returned per meeting (newest first) with the first few matching
@@ -753,6 +864,12 @@ export class Store {
     return { groups, truncated: meetings.length > maxMeetings };
   }
 }
+
+/* ---- M3-H ---- */
+function toTranscriptLine(row: Row): TranscriptLine {
+  return { ...toUtterance(row), position: row.pk as number, speakerKey: row.speaker_key as string, sourceLang: row.source_lang as string };
+}
+/* ---- end M3-H ---- */
 
 function toMeeting(row: Row): Meeting {
   return {

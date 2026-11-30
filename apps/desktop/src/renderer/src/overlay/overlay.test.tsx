@@ -5,6 +5,7 @@ import {
   DEFAULT_SETTINGS,
   IDLE_SESSION,
   type AppEvent,
+  type AskEntry,
   type HotkeyStatus,
   type MeetingDetail,
   type NoteTakerApi,
@@ -93,6 +94,12 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       translateAll: vi.fn(async (_req: unknown) => ({ total: 0 })),
       cancelAll: vi.fn(async (_id: string) => undefined),
     },
+    assistant: {
+      explain: vi.fn(async (_req: unknown): Promise<{ cached: string | null }> => ({ cached: null })),
+      ask: vi.fn(async (_req: unknown) => undefined),
+      cancel: vi.fn(async (_id: string) => undefined),
+      askHistory: vi.fn(async (_id: string): Promise<AskEntry[]> => []),
+    },
     llm: {
       getStatus: vi.fn(async () => ({ backend: 'claude-subscription' as const, state: 'unknown' as const, error: null, model: 'claude-haiku-5-5' })),
       test: vi.fn(async () => ({ ok: true as const, backend: 'claude-subscription' as const, model: 'claude-haiku-5-5', firstTextMs: 1, totalMs: 2 })),
@@ -102,6 +109,14 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
         uiListeners.add(listener);
         return () => uiListeners.delete(listener);
       },
+    },
+    insights: {
+      openKeyPoints: vi.fn(async (_id: string) => null),
+      closeKeyPoints: vi.fn(async (_id: string) => undefined),
+      refreshKeyPoints: vi.fn(async (_id: string) => undefined),
+      catchUp: vi.fn(async (_req: { meetingId: string; minutes?: number }) => ({ requestId: 'c1' })),
+      cancelCatchUp: vi.fn(async (_id: string) => undefined),
+      setOverlayCardHeight: vi.fn(async (_height: number) => undefined),
     },
   } satisfies NoteTakerApi;
   const emit = (event: AppEvent): void => act(() => listeners.forEach((listener) => listener(event)));
@@ -227,7 +242,7 @@ describe('OverlayApp', () => {
     expect(screen.getByRole('button', { name: 'Pause captions' })).toBeTruthy();
   });
 
-  it('has the expand and hide controls and a reserved, empty slot for "Catch me up"', async () => {
+  it('has the expand and hide controls, and "Catch me up" in its slot (M3-H)', async () => {
     const { api } = fakeApi({ session: LISTENING });
     await mountOverlay(api);
     fireEvent.click(screen.getByRole('button', { name: 'Open the full window' }));
@@ -235,8 +250,7 @@ describe('OverlayApp', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Hide the overlay' }));
     expect(api.overlay.setVisible).toHaveBeenCalledExactlyOnceWith(false);
     const slot = document.querySelector('[data-slot=catch-up]');
-    expect(slot).toBeTruthy();
-    expect(slot?.childElementCount).toBe(0);
+    expect(slot?.querySelector('button')?.textContent).toBe('Catch me up');
   });
 
   it('takes its text size from the settings and follows a change made in another window', async () => {

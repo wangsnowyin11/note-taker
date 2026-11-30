@@ -8,7 +8,7 @@
  * After M1 this file may only change ADDITIVELY: new commands and new optional
  * request fields. Never rename, remove or re-type an existing one.
  */
-import type { DisplayLang, Meeting, MeetingDetail, MeetingId, Scenario, SessionSnapshot, SpeakerKey, TurnId } from './domain';
+import type { DisplayLang, KeyPointsSnapshot, Meeting, MeetingDetail, MeetingId, Scenario, SessionSnapshot, SpeakerKey, TurnId } from './domain';
 import type {
   AddBookmarkRequest,
   AfterMeetingUiEvent,
@@ -26,6 +26,7 @@ import type { AppEvent } from './events';
 import type { HotkeyStatus } from './hotkeys';
 import type { LangCode, SourceLangSetting } from './lang';
 import type { LlmStatus, LlmTestResult } from './llm';
+import type { AskEntry, AskRequest, ExplainRequest, ExplainStarted } from './assistant'; // M3 assistant
 import type { SettingsPatch, SettingsView } from './settings';
 
 export type StartSessionRequest = {
@@ -111,6 +112,17 @@ export type UiEvent =
 export const UI_EVENT_TYPES = ['settings.changed', 'overlay.state', 'bookmarks.changed', 'notes.progress'] as const satisfies readonly UiEvent['type'][];
 /* ---- end workstream G ---- */
 
+/* ---- M3-H: rolling key points and "Catch me up" ---- */
+export type CatchUpRequest = {
+  meetingId: MeetingId;
+  /** Defaults to `settings.catchUpMinutes`. */
+  minutes?: number;
+};
+export type CatchUpStarted = { requestId: string };
+/** Tallest card the overlay window grows for, in CSS pixels. */
+export const OVERLAY_CARD_MAX_HEIGHT = 400;
+/* ---- end M3-H ---- */
+
 export type CommandMap = {
   /** Starts a live session. Resolves once the session is `starting`; progress arrives as `session.state`. */
   'session.start': { req: StartSessionRequest; res: SessionSnapshot };
@@ -190,6 +202,52 @@ export type CommandMap = {
   /** "Test connection": one tiny real request through the selected backend. M2-F. */
   'llm.test': { req: void; res: LlmTestResult };
 
+  /* ---- M3 assistant (Explain and Ask) ---- */
+  /**
+   * Explains a sentence, or a word or phrase selected in it, in `targetLang`.
+   * Resolves with the stored explanation when there is one; otherwise the text
+   * arrives as `explain.delta` events carrying the request's id.
+   */
+  'assistant.explain': { req: ExplainRequest; res: ExplainStarted };
+  /** Answers a question about the meeting; the answer arrives as `ask.delta` events and is stored when complete. */
+  'assistant.ask': { req: AskRequest; res: void };
+  /** Stops an Explain or Ask request by its id. Unknown ids are ignored. */
+  'assistant.cancel': { req: string; res: void };
+  /** The questions asked about a meeting and their answers, oldest first. */
+  'assistant.askHistory': { req: MeetingId; res: AskEntry[] };
+  /* ---- end M3 assistant ---- */
+  /* ---- M3-H ---- */
+  /**
+   * The calling window now shows the meeting's key-points panel. Resolves to the
+   * stored key points (null: none yet). While at least one window has a running
+   * meeting's panel open, the summarizer keeps its key points up to date
+   * (`keypoints.status`, `keypoints.updated`, `keypoints.failed`), starting with
+   * whatever was said since the stored state. For an ended meeting nothing is generated.
+   * The subscription ends with `keypoints.close`, or when the page goes away.
+   */
+  'keypoints.open': { req: MeetingId; res: KeyPointsSnapshot | null };
+  'keypoints.close': { req: MeetingId; res: void };
+  /**
+   * Brings the meeting's key points up to date now: the panel's "Try again", and
+   * "Make key points" for a meeting that has none. Resolves once the work is
+   * started; the outcome arrives as events. A no-op while an update is running.
+   */
+  'keypoints.refresh': { req: MeetingId; res: void };
+  /**
+   * "Catch me up": a few bullets about the last minutes of the meeting, streamed as
+   * `catchup.started`, `catchup.delta`, and `catchup.failed` to every window. Works
+   * with the key-points panel closed. A new request replaces one still running.
+   */
+  'catchup.request': { req: CatchUpRequest; res: CatchUpStarted };
+  /** Cancels the meeting's catch-up if one is running (`catchup.failed` with `aborted`). */
+  'catchup.cancel': { req: MeetingId; res: void };
+  /**
+   * From the overlay page: the height of the card it wants to show above the
+   * captions (0: none). The overlay window grows by that much, upward where there
+   * is room so the caption lines stay where they are, and shrinks back at 0.
+   */
+  'overlay.setCardHeight': { req: number; res: void };
+  /* ---- end M3-H ---- */
   /* ---- M3 "After the meeting": bookmarks, notes, history search ---- */
   /** Marks a moment. With an empty request: now, in the meeting in session. Emits `bookmarks.changed`. */
   'bookmarks.add': { req: AddBookmarkRequest; res: StoredBookmark };
@@ -232,6 +290,12 @@ export const COMMAND_NAMES = [
   'translation.cancelAll',
   'llm.getStatus',
   'llm.test',
+  /* ---- M3 assistant ---- */
+  'assistant.explain',
+  'assistant.ask',
+  'assistant.cancel',
+  'assistant.askHistory',
+  /* ---- end M3 assistant ---- */
   /* ---- M2 workstream G ---- */
   'overlay.getState',
   'overlay.setVisible',
@@ -241,6 +305,14 @@ export const COMMAND_NAMES = [
   'hotkeys.setSuspended',
   'window.showMain',
   /* ---- end workstream G ---- */
+  /* ---- M3-H ---- */
+  'keypoints.open',
+  'keypoints.close',
+  'keypoints.refresh',
+  'catchup.request',
+  'catchup.cancel',
+  'overlay.setCardHeight',
+  /* ---- end M3-H ---- */
   /* ---- M3 "After the meeting" ---- */
   'bookmarks.add',
   'bookmarks.update',
@@ -319,6 +391,14 @@ export type NoteTakerApi = {
     getStatus(): Promise<LlmStatus>;
     test(): Promise<LlmTestResult>;
   };
+  /* ---- M3 assistant (Explain and Ask) ---- */
+  assistant: {
+    explain(req: ExplainRequest): Promise<ExplainStarted>;
+    ask(req: AskRequest): Promise<void>;
+    cancel(requestId: string): Promise<void>;
+    askHistory(meetingId: MeetingId): Promise<AskEntry[]>;
+  };
+  /* ---- end M3 assistant ---- */
   /* ---- M2 workstream G ---- */
   overlay: {
     getState(): Promise<OverlayState>;
@@ -337,6 +417,17 @@ export type NoteTakerApi = {
     subscribe(listener: (event: UiEvent) => void): Unsubscribe;
   };
   /* ---- end workstream G ---- */
+  /* ---- M3-H: key points and "Catch me up" ---- */
+  insights: {
+    openKeyPoints(meetingId: MeetingId): Promise<KeyPointsSnapshot | null>;
+    closeKeyPoints(meetingId: MeetingId): Promise<void>;
+    refreshKeyPoints(meetingId: MeetingId): Promise<void>;
+    catchUp(req: CatchUpRequest): Promise<CatchUpStarted>;
+    cancelCatchUp(meetingId: MeetingId): Promise<void>;
+    /** Overlay page only: room for a card above the captions (0: none). */
+    setOverlayCardHeight(height: number): Promise<void>;
+  };
+  /* ---- end M3-H ---- */
   /* ---- M3 "After the meeting" ---- */
   bookmarks: {
     add(req?: AddBookmarkRequest): Promise<StoredBookmark>;

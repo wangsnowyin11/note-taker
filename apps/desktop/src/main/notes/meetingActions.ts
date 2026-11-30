@@ -51,7 +51,8 @@ export function addBookmark(deps: BookmarkDeps, req: AddBookmarkRequest): Stored
   let atMs = req.atMs;
   if (atMs === undefined) {
     const inSession = running && session.meetingId === meetingId;
-    const spoken = deps.store.lastUtteranceEndMs(meetingId);
+    // (The store's helper, added by M3-H: null for a meeting with no text yet.)
+    const spoken = deps.store.lastUtteranceEndMs(meetingId) ?? 0;
     atMs = inSession && session.mode === 'live' && session.startedAt !== null ? Math.max(spoken, (deps.now?.() ?? Date.now()) - session.startedAt) : spoken;
   }
   const bookmark = deps.store.addBookmark({ meetingId, atMs: Math.max(0, atMs), label: cleanLabel(req.label) });

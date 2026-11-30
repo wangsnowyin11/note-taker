@@ -6,8 +6,10 @@ import { join } from 'node:path';
 import { app, dialog, ipcMain } from 'electron';
 import { replayFromCommandLine, startLaunchReplay } from './cli';
 import { installMenu } from './devMenu';
+import { createInsightsFake, INSIGHTS_LATENCY_FILE_NAME, InsightsLatencyLog, InsightsService } from './insights';
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
+import { ASSISTANT_LATENCY_FILE, AssistantService } from './assistant'; // M3 assistant
 import { createAppLlm } from './llm/setup';
 import { createLogger } from './log';
 import { createPipelineFactory } from './pipeline';
@@ -18,7 +20,7 @@ import { createShell, type Shell } from './shell';
 import { Store } from './store';
 import { LATENCY_FILE_NAME, LatencyLog, TranslationService } from './translation';
 import { createAfterMeeting } from './notes/setup';
-import { broadcast, broadcastUi, getMainWindow, isTrustedSender } from './windows';
+import { broadcast, broadcastUi, getMainWindow, isTrustedSender, onPageGone } from './windows';
 
 const log = createLogger('main');
 
@@ -58,6 +60,21 @@ async function main(): Promise<void> {
     latency: new LatencyLog(join(platform.paths.userData(), LATENCY_FILE_NAME)),
     getPreferredLang: () => settings.get().preferredLang,
   });
+  /* ---- M3 assistant (Explain and Ask) ---- */
+  const assistant = new AssistantService({ store, llm, broadcast, latencyFile: join(platform.paths.userData(), ASSISTANT_LATENCY_FILE) });
+  /* ---- end M3 assistant ---- */
+  /* ---- M3-H: rolling key points and "Catch me up" ---- */
+  const insights = new InsightsService({
+    store,
+    // Dev and automated runs with the fake backend: the insights prompts get their own deterministic answers.
+    llm: !app.isPackaged && process.env.NOTE_TAKER_LLM_BACKEND === 'fake' ? createInsightsFake(process.env) : llm,
+    broadcast,
+    getSettings: () => settings.get(),
+    latency: new InsightsLatencyLog(join(platform.paths.userData(), INSIGHTS_LATENCY_FILE_NAME)),
+  });
+  // A window that closes or reloads no longer shows a key-points panel.
+  onPageGone((pageId) => insights.viewerGone(pageId));
+  /* ---- end M3-H ---- */
   let shell: Shell | null = null;
   let quitting = false;
   /* ---- M3 "After the meeting": notes, bookmarks, history search, export ---- */
@@ -76,6 +93,7 @@ async function main(): Promise<void> {
     broadcast: (event) => {
       broadcast(event);
       translation.onEvent(event);
+      insights.onEvent(event); // M3-H
       // The menu-bar item follows the session state.
       if (event.type === 'session.state') shell?.sessionChanged(event.session);
       // M3 "After the meeting": notes are written when a live meeting ends.
@@ -99,10 +117,25 @@ async function main(): Promise<void> {
     }
   });
 
+  // M3-H: the global "Catch me up" hotkey. The summary shows in the overlay when it is on screen, otherwise in the full window.
+  ui.hotkeys.setHandler('catchUp', () => {
+    try {
+      const started = insights.catchUpLatest();
+      if (!started) log.info('the catch-up hotkey was pressed with no meeting to summarize');
+      else if (!ui.overlay.getState().visible) ui.showMainWindowAt('live');
+    } catch (err) {
+      log.warn('the catch-up hotkey could not start a summary', err);
+    }
+  });
+
   // M3 "After the meeting": the global bookmark hotkey marks "now" in the meeting in session.
   ui.hotkeys.setHandler('bookmark', () => afterMeeting.bookmarkNow());
 
-  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm, shell: ui, afterMeeting: afterMeeting.commands }), isTrustedSender);
+  registerCommandHandlers(
+    ipcMain,
+    createCommandHandlers({ controller, store, settings, translation, llm, assistant, shell: ui, insights, afterMeeting: afterMeeting.commands }),
+    isTrustedSender,
+  );
   installMenu(controller, ui);
 
   const win = ui.openMainWindow();
@@ -131,6 +164,8 @@ async function main(): Promise<void> {
     quitting = true;
     event.preventDefault();
     translation.dispose();
+    assistant.dispose(); // M3 assistant
+    insights.dispose(); // M3-H
     afterMeeting.dispose();
     void llm.dispose();
     void controller
