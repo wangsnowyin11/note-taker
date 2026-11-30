@@ -1280,3 +1280,264 @@ select {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 /* ---- end workstream G ---- */
+
+/* ---- M3-H: key points panel, "Catch me up" card, sentence highlight ---- */
+
+/*
+ * The panel next to the captions. On a wide window it is a column of its own.
+ * Below 860 px the captions keep their full width: the collapsed rail and the
+ * open panel both sit over a strip reserved at the right edge, the open panel
+ * as a sheet over the captions, so opening it re-wraps nothing.
+ */
+.live {
+  position: relative;
+}
+
+.side-panel[data-open='true'] {
+  width: clamp(240px, 32%, 340px);
+}
+
+.side-panel-body {
+  flex: 1;
+  min-height: 0;
+}
+
+@media (max-width: 859px) {
+  .live {
+    padding-right: 36px;
+  }
+
+  .side-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 5;
+  }
+
+  .side-panel[data-open='true'] {
+    width: min(340px, calc(100% - 44px));
+    box-shadow: -10px 0 28px rgb(0 0 0 / 0.2);
+  }
+}
+
+.key-points .side-panel-body {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.kp-updated {
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+
+.kp-empty {
+  margin: 4px 0;
+}
+
+.kp-section {
+  margin: 0 0 14px;
+}
+
+.kp-section h3 {
+  margin: 0 0 3px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  color: var(--text-muted);
+}
+
+.kp-section h3.kp-speaker {
+  display: block;
+  height: auto;
+  margin-left: 0;
+  padding: 0;
+  border: 0;
+  font-size: 13px;
+  color: var(--speaker-color, var(--text-muted));
+}
+
+.kp-items {
+  margin: 0;
+  padding: 0 0 0 16px;
+}
+
+.kp-item {
+  margin: 0 0 5px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* A new or reworded item fades in where it stands; nothing else moves. */
+.kp-item[data-fresh='true'] {
+  animation: kp-in 1.8s ease-out;
+}
+
+@keyframes kp-in {
+  from {
+    opacity: 0;
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
+  }
+  25% {
+    opacity: 1;
+    background: color-mix(in srgb, var(--accent) 26%, transparent);
+  }
+  to {
+    background: transparent;
+  }
+}
+
+.kp-none {
+  margin: 0;
+  font-size: 13px;
+}
+
+.kp-link {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kp-link:hover {
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: 3px;
+}
+
+.kp-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.kp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.kp-meta .speaker-label {
+  height: auto;
+  margin-left: 0;
+  padding: 0;
+  border: 0;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.kp-error,
+.kp-offer {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.kp-error {
+  border-color: var(--error-border);
+  background: var(--error-bg);
+}
+
+.kp-error p,
+.kp-offer p {
+  margin: 0 0 8px;
+}
+
+/* The catch-up summary: in the flow above the captions, so it never covers a caption line. */
+.catch-up-card {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 42%;
+  margin: 10px 16px 0;
+  padding: 8px 8px 10px 14px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.catch-up-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.catch-up-close {
+  margin-left: auto;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.catch-up-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.catch-up-body {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.catch-up-body p {
+  margin: 4px 0 0;
+}
+
+.catch-up-list {
+  margin: 4px 0 0;
+  padding: 0 8px 0 18px;
+}
+
+.catch-up-list li {
+  margin: 2px 0;
+  overflow-wrap: anywhere;
+}
+
+.catch-up-error {
+  color: var(--danger);
+}
+
+/* The sentence a key point or a catch-up bullet came from, for about two seconds. Paint only: no geometry changes. */
+.sentence {
+  transition: background-color 0.5s ease-out, box-shadow 0.5s ease-out;
+}
+
+.sentence-focus {
+  border-radius: 3px;
+  background-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 24%, transparent);
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-item[data-fresh='true'] {
+    animation: none;
+  }
+
+  .sentence {
+    transition: none;
+  }
+}
+/* ---- end M3-H ---- */

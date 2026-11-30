@@ -114,5 +114,15 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
       },
     },
     /* ---- end workstream G ---- */
+    /* ---- M3-H ---- */
+    insights: {
+      openKeyPoints: (meetingId) => call('keypoints.open', meetingId),
+      closeKeyPoints: (meetingId) => call('keypoints.close', meetingId),
+      refreshKeyPoints: (meetingId) => call('keypoints.refresh', meetingId),
+      catchUp: (req) => call('catchup.request', req),
+      cancelCatchUp: (meetingId) => call('catchup.cancel', meetingId),
+      setOverlayCardHeight: (height) => call('overlay.setCardHeight', height),
+    },
+    /* ---- end M3-H ---- */
   };
 }

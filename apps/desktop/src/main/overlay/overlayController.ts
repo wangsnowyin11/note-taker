@@ -53,6 +53,7 @@ export class OverlayController {
     const win = this.getWindow() ?? this.create();
     if (win.isVisible()) return;
     this.place(win);
+    this.reapplyCardHeight(); // M3-H: `place` put the window back to its own size
     this.applySettings();
     // Without taking the focus: the user is typing or talking in another app.
     win.showInactive();
@@ -94,9 +95,15 @@ export class OverlayController {
   }
 
   /** For automated checks: where the window is and how it is configured. */
-  describe(): { visible: boolean; bounds: { x: number; y: number; width: number; height: number } | null; ignoringMouse: boolean; captureExcluded: boolean } {
+  describe(): { visible: boolean; bounds: { x: number; y: number; width: number; height: number } | null; ignoringMouse: boolean; captureExcluded: boolean; cardExtra: number } {
     const win = this.getWindow();
-    return { visible: this.isVisible(), bounds: win ? win.getBounds() : null, ignoringMouse: this.ignoringMouse, captureExcluded: this.captureExcluded };
+    return {
+      visible: this.isVisible(),
+      bounds: win ? win.getBounds() : null,
+      ignoringMouse: this.ignoringMouse,
+      captureExcluded: this.captureExcluded,
+      cardExtra: this.cardExtra.up + this.cardExtra.down, // M3-H
+    };
   }
 
   dispose(): void {
@@ -105,6 +112,45 @@ export class OverlayController {
     this.win = null;
     if (win) win.destroy();
   }
+
+  /* ---- M3-H: room for a card (the catch-up summary) above the captions ---- */
+  /** What the page asked for, and how much the window is currently taller than its own size, above and below. */
+  private cardWanted = 0;
+  private cardExtra = { up: 0, down: 0 };
+
+  /**
+   * Grows the window by `height` pixels for a card, or back with 0. It grows
+   * upward as far as the screen allows, so the caption lines (anchored to the
+   * bottom of the window) stay exactly where they are on screen, and downward
+   * only for the rest. The extra height is never remembered as the overlay's size.
+   */
+  setCardHeight(height: number): void {
+    this.cardWanted = Math.max(0, Math.round(height));
+    const win = this.getWindow();
+    if (!win) return;
+    const base = this.ownBounds(win);
+    const area = screen.getDisplayMatching(base).workArea;
+    const up = Math.min(this.cardWanted, Math.max(0, base.y - area.y));
+    const down = Math.min(this.cardWanted - up, Math.max(0, area.y + area.height - (base.y + base.height)));
+    if (up === this.cardExtra.up && down === this.cardExtra.down) return;
+    this.cardExtra = { up, down };
+    win.setBounds({ x: base.x, y: base.y - up, width: base.width, height: base.height + up + down });
+  }
+
+  private reapplyCardHeight(): void {
+    this.cardExtra = { up: 0, down: 0 };
+    if (this.cardWanted > 0) this.setCardHeight(this.cardWanted);
+  }
+
+  /** The window's bounds without the room it currently gives to a card. */
+  private ownBounds(win: BrowserWindow): { x: number; y: number; width: number; height: number } {
+    const b = win.getBounds();
+    const extra = this.cardExtra.up + this.cardExtra.down;
+    // A window the user made smaller than the card room meanwhile: treat what is left as its own size.
+    if (b.height - extra < OVERLAY_MIN_SIZE.height) return b;
+    return { x: b.x, y: b.y + this.cardExtra.up, width: b.width, height: b.height - extra };
+  }
+  /* ---- end M3-H ---- */
 
   /** Content protection has been switched on for the current window. */
   private captureExcluded = false;
@@ -158,6 +204,9 @@ export class OverlayController {
     this.ignoringMouse = false;
     this.interactive = false;
     this.captureExcluded = false;
+    // M3-H: a new window loads a new page, which asks for card room again if it needs it.
+    this.cardWanted = 0;
+    this.cardExtra = { up: 0, down: 0 };
     win.on('close', (event) => {
       if (this.deps.isQuitting()) return;
       event.preventDefault();
@@ -188,7 +237,7 @@ export class OverlayController {
     const win = this.getWindow();
     // A hidden window has not been moved by the user; a window never shown has nothing to remember.
     if (!win || !win.isVisible()) return;
-    const bounds = win.getBounds();
+    const bounds = this.ownBounds(win); // M3-H: without the room a card takes
     const next = rememberOverlayBounds(this.state, toInfo(screen.getDisplayMatching(bounds)), bounds);
     if (JSON.stringify(next) === JSON.stringify(this.state)) return;
     this.state = next;

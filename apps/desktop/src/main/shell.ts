@@ -43,6 +43,8 @@ export type Shell = {
     toggle(): OverlayState;
     expand(): OverlayState;
     setInteractive(interactive: boolean): void;
+    /** M3-H: room for a card above the captions (0: none). */
+    setCardHeight(height: number): void;
   };
   hotkeys: {
     getStatus(): HotkeyStatus[];
@@ -195,6 +197,7 @@ export function createShell(deps: ShellDeps): Shell {
         return overlayState();
       },
       setInteractive: (interactive) => overlay.setInteractive(interactive),
+      setCardHeight: (height) => overlay.setCardHeight(height), // M3-H
     },
     hotkeys: {
       getStatus: () => hotkeys.status(),

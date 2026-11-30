@@ -25,7 +25,16 @@ type Props = {
   label: string;
   /** Shown instead of the list when there are no turns. */
   empty: React.ReactNode;
+  /**
+   * M3-H: a sentence to show. The list scrolls to it (and stops following the
+   * live edge, like any scroll up) and the sentence is highlighted briefly.
+   * A new `nonce` shows the same sentence again.
+   */
+  focus?: { utteranceId: string; nonce: number } | null;
 };
+
+/** How long a sentence shown through `focus` stays highlighted. */
+export const FOCUS_HIGHLIGHT_MS = 2200;
 
 /** Closer than this to the bottom counts as "at the live edge" when scrolling back down. */
 const RESUME_WITHIN_PX = 24;
@@ -51,6 +60,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
  */
 export function CaptionList(props: Props): React.JSX.Element {
   const { turns, speakers, meetingStartedAt, preferredLang, live, meetingKey, onRename, label, empty } = props;
+  const focus = props.focus ?? null;
   const scrollRef = useRef<HTMLDivElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
@@ -236,6 +246,45 @@ export function CaptionList(props: Props): React.JSX.Element {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [live, jumpToLive]);
+
+  /* ---- M3-H: show the sentence a key point or a catch-up bullet came from ---- */
+  const focusId = focus?.utteranceId;
+  const focusNonce = focus?.nonce;
+  useEffect(() => {
+    if (focusId === undefined) return;
+    const index = turnsRef.current.findIndex((view) => view.utterances.some((u) => u.id === focusId));
+    if (index === -1) return;
+    // Like a scroll up by hand: new captions no longer pull the view back down.
+    if (live) setFollowing(false);
+    virtualizer.scrollToIndex(index, { align: 'center' });
+    let frame = 0;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let marked: Element | null = null;
+    const mark = (): void => {
+      // The row is rendered a frame or two after the scroll (the list is virtualized).
+      const sentence = [...(scrollRef.current?.querySelectorAll('[data-utterance-id]') ?? [])].find(
+        (el) => el.getAttribute('data-utterance-id') === focusId,
+      );
+      if (!sentence) {
+        if (++tries < 40) frame = requestAnimationFrame(mark);
+        return;
+      }
+      // A turn can be taller than the view: bring the sentence itself to the middle.
+      sentence.scrollIntoView?.({ block: 'center' });
+      sentence.classList.add('sentence-focus');
+      marked = sentence;
+      timer = setTimeout(() => sentence.classList.remove('sentence-focus'), FOCUS_HIGHLIGHT_MS);
+    };
+    frame = requestAnimationFrame(mark);
+    return () => {
+      cancelAnimationFrame(frame);
+      clearTimeout(timer);
+      marked?.classList.remove('sentence-focus');
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new focus request is the only trigger
+  }, [focusId, focusNonce]);
+  /* ---- end M3-H ---- */
 
   if (turns.length === 0) {
     return <div className="captions-empty">{empty}</div>;
