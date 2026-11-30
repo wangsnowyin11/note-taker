@@ -1398,7 +1398,7 @@ try {
     const zh = await page(`return [...document.querySelectorAll('article.turn')].filter((a) => a.querySelector('.turn-text').lang.startsWith('zh'))
       .map((a) => ({ lang: a.querySelector('.turn-text').lang, button: a.querySelector('[data-testid=translate-button]')?.getAttribute('aria-label') ?? null }));`);
     assert(zh.length > 0 && zh.every((t) => t.button === null), `Chinese turns: ${JSON.stringify(zh)}`);
-  }, 'M3-D-01');
+  });
 
   // M3-D-02. When a session ends, the "meeting has ended" line is added above the captions; the
   // list must still show the last thing that was said.

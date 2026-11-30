@@ -2,7 +2,7 @@ import type { OverlayState, PrivacyPaneId, MainWindowView } from '@shared/comman
 import type { HotkeyStatus } from '@shared/hotkeys';
 import type { SettingsView } from '@shared/settings';
 import type { AppEvent } from '@shared/events';
-import { sameLang } from '@shared/lang';
+import { canonicalLang } from '@shared/lang';
 import type { AssistantService } from '../assistant'; // M3 assistant
 import type { InsightsService } from '../insights';
 import type { LlmService } from '../llm';
@@ -92,7 +92,7 @@ export function createCommandHandlers(deps: {
       const before = settings.get().preferredLang;
       const view = settings.apply(patch);
       // M2-D-05: a new "my language" puts translated turns back to the original, before any window hears of it.
-      if (!sameLang(before, view.settings.preferredLang)) translation.preferredLangChanged();
+      if (canonicalLang(before) !== canonicalLang(view.settings.preferredLang)) translation.preferredLangChanged();
       shell.settingsChanged(view); // workstream G: other windows, the overlay window and the hotkeys follow
       insights.settingsChanged(); // M3-H: "keep key points updated in the background" may have been switched on
       return view;

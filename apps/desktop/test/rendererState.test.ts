@@ -516,6 +516,23 @@ describe('translation in the transcript reducer', () => {
     expect(translatableTurns(state.turns, 'ja').map((v) => v.turn.id)).toEqual(['t1', 't2']);
   });
 
+  it('a turn the provider tags with another spelling of my language has no translate button, even if it was left in translated view (M3-D-01)', () => {
+    const tagged = (lang: string) =>
+      play([
+        { type: 'turn.started', meetingId: M, turn: turn('t9', ME, 0, lang), speaker: ME },
+        final('t9', 'u9', '我们下周再讨论预算。'),
+        shown(['t9'], 'preferred'),
+        complete('t9', 'u9', '我们下周再讨论预算。'),
+      ]);
+    for (const lang of ['zh', 'ZH', 'cmn', 'zh-CN', 'zh-Hans-CN']) {
+      const state = tagged(lang);
+      expect(turnDisplay(viewOf(state, 't9'), ZH)).toMatchObject({ canTranslate: false, showing: 'source', missing: [] });
+      expect(translatableTurns(state.turns, ZH)).toEqual([]);
+    }
+    expect(turnDisplay(viewOf(tagged('zh-TW'), 't9'), ZH).canTranslate).toBe(true);
+    expect(turnDisplay(viewOf(tagged('en-US'), 't9'), 'en').canTranslate).toBe(false);
+  });
+
   it('keeps translations per language: changing "my language" shows what exists for the new one', () => {
     let state = play([...BASE, shown(['t1'], 'preferred'), complete('t1', 'u1', '一。'), complete('t1', 'u1', 'いち。', 'ja')]);
     expect(shownTexts(state, 't1', ZH)[0]).toEqual(['一。', 'translated']);

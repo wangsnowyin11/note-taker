@@ -276,6 +276,64 @@ describe('TranslationService: language pairs', () => {
     expect(t.of('translation.requested')).toEqual([]);
   });
 
+  it.each([
+    ['zh', 'zh-Hans'],
+    ['cmn', 'zh-Hans'],
+    ['zh-CN', 'zh-Hans'],
+    ['zh', 'zh-Hant'],
+    ['en-US', 'en'],
+    ['en', 'en-GB'],
+  ])('a turn tagged %s is already in %s: no request from a click, a retry, the hotkey or "Translate all" (M3-D-01)', async (source, target) => {
+    const t = setup([{ id: 'x', lang: source, say: ['我们下周再讨论预算。', '可以吗？'] }]);
+    t.show('x', target);
+    t.service.request({ meetingId: M, turnId: 'x', targetLang: target, reason: 'retry' });
+    expect(t.service.toggleLatest(target)).toBe('nothing');
+    expect(t.service.translateAll({ meetingId: M, targetLang: target })).toEqual({ total: 0 });
+    await t.service.idle();
+    expect(t.llm.requests).toHaveLength(0);
+    expect(t.of('translation.requested')).toEqual([]);
+    expect(t.stored('x-1', target)).toBeNull();
+  });
+
+  it('a real difference in script is still translated: Traditional Chinese into Simplified', async () => {
+    const t = setup([{ id: 'x', lang: 'zh-TW', say: ['我們下週再討論預算。'] }]);
+    t.show('x', ZH);
+    await t.service.idle();
+    expect(t.llm.requests).toHaveLength(1);
+    expect(t.stored('x-1')).not.toBeNull();
+  });
+
+  it('"Translate all" skips turns the provider tagged with another spelling of my language, and translates the rest', async () => {
+    const t = setup([
+      { id: 'a', say: ['One.'] },
+      { id: 'z1', speaker: 'ch0:_', lang: 'zh', say: ['我同意。'] },
+      { id: 'z2', speaker: 'ch0:_', lang: 'cmn-Hans-CN', say: ['好的。'] },
+      { id: 'b', lang: 'en-US', say: ['Two.'] },
+    ]);
+    expect(t.service.translateAll({ meetingId: M, targetLang: ZH })).toEqual({ total: 2 });
+    await t.service.idle();
+    expect(t.asked().flat().sort()).toEqual(['One.', 'Two.']);
+    expect(['a', 'z1', 'z2', 'b'].map((id) => t.store.getTurn(id)!.displayLang)).toEqual(['preferred', 'source', 'source', 'preferred']);
+    expect(t.stored('z1-1')).toBeNull();
+    expect(t.stored('z2-1')).toBeNull();
+  });
+
+  it('translations stored by an earlier version are still found, and one stored for a same-language turn is ignored', async () => {
+    const t = setup([
+      { id: 'a', say: ['One.'] },
+      { id: 'z', lang: 'zh', say: ['我同意。'] },
+    ]);
+    // Before the fix a `zh` turn could be "translated" into zh-Hans and left in translated view.
+    t.store.putTranslation({ utteranceId: 'a-1', lang: ZH, text: '一。' });
+    t.store.putTranslation({ utteranceId: 'z-1', lang: ZH, text: '我同意。' });
+    t.store.setTurnsDisplayLang(['z'], 'preferred');
+    expect(t.service.translateAll({ meetingId: M, targetLang: ZH })).toEqual({ total: 0 });
+    await t.service.idle();
+    expect(t.llm.requests).toHaveLength(0);
+    expect(t.store.getTurn('a')!.displayLang).toBe('preferred');
+    expect(t.stored('a-1')).toBe('一。');
+  });
+
   it('the system prompt is constant per language pair and names no other language', () => {
     expect(translationSystemPrompt('en', ZH)).toBe(translationSystemPrompt('en', ZH));
     // Apart from the one illustration that says it is in English, no language other than the pair is named.

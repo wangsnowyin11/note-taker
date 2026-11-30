@@ -392,6 +392,10 @@ describe('translation queries (M2-F)', () => {
     ]);
     // Language codes compare case-insensitively, as `sameLang` does.
     expect(store.listUntranslatedInMeeting('m', 'ZH-HANS').map((u) => u.id)).not.toContain('z1');
+    // Nor does it matter how the same language is spelled (M3-D-01): the turn is tagged zh-Hans.
+    for (const lang of ['zh', 'zh_hans', 'cmn', 'zh-CN']) expect(store.listUntranslatedInMeeting('m', lang).map((u) => u.id)).not.toContain('z1');
+    expect(store.listUntranslatedInMeeting('m', 'zh-Hant').map((u) => u.id)).toContain('z1');
+    expect(store.listFullyTranslatedTurns('m', 'zh')).not.toContain('zh');
     // Another target language: the Chinese turn needs translating, and a translation into Chinese does not count.
     expect(store.listUntranslatedInMeeting('m', 'ja').map((u) => u.id)).toEqual(['a1', 'a2', 'z1', 'b1']);
     // One turn only.

@@ -605,7 +605,7 @@ export function takeChunk(todo: readonly UntranslatedUtterance[]): UntranslatedU
   const chunk: UntranslatedUtterance[] = [];
   let chars = 0;
   for (const u of todo) {
-    if (chunk.length > 0 && (chunk.length >= MAX_SENTENCES_PER_REQUEST || chars + u.text.length > MAX_CHARS_PER_REQUEST || u.sourceLang !== chunk[0]!.sourceLang)) break;
+    if (chunk.length > 0 && (chunk.length >= MAX_SENTENCES_PER_REQUEST || chars + u.text.length > MAX_CHARS_PER_REQUEST || !sameLang(u.sourceLang, chunk[0]!.sourceLang))) break;
     chunk.push(u);
     chars += u.text.length;
   }
