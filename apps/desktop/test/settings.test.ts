@@ -116,7 +116,7 @@ describe('overlay and hotkey settings (workstream G)', () => {
     store.apply({ hotkeys: { ...store.get().hotkeys, toggleOverlay: 'cmd+shift+o', translateLatest: null } });
     const reread = new SettingsStore(file, secrets).get();
     expect(reread).toMatchObject({ overlayOpacity: 0.5, overlayTextScale: 1.4, overlayClickThrough: true, overlayHideFromCapture: false });
-    expect(reread.hotkeys).toEqual({ toggleSession: 'Control+Alt+S', toggleOverlay: 'Shift+Command+O', translateLatest: null, bookmark: 'Control+Alt+B', catchUp: 'Control+Alt+C' });
+    expect(reread.hotkeys).toEqual({ toggleSession: 'Control+Alt+S', toggleOverlay: 'Shift+Command+O', translateLatest: null, bookmark: 'Control+Alt+B', catchUp: 'Control+Alt+C', explainLatest: null });
   });
 
   it.each([

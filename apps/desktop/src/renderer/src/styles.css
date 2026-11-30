@@ -2244,3 +2244,13 @@ mark {
   outline-offset: -2px;
 }
 /* ---- end M4 ---- */
+
+/* ---- M4: the keyboard's place in the transcript. Paint only, and only while the list has the focus. ---- */
+.captions-scroll:focus .sentence-cursor {
+  border-radius: 3px;
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  transition: none;
+}
+
+/* ---- end M4 ---- */

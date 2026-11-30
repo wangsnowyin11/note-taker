@@ -352,7 +352,7 @@ export function commandChannel(name: CommandName): string {
  * channel (they are not part of a meeting's event stream). Added after M1.
  */
 export const IPC_MENU_CHANNEL = 'nt:menu';
-export const MENU_ACTIONS = ['open-settings', 'caption-zoom-in', 'caption-zoom-out', 'caption-zoom-reset', 'open-live'] as const;
+export const MENU_ACTIONS = ['open-settings', 'caption-zoom-in', 'caption-zoom-out', 'caption-zoom-reset', 'open-live', /* M4 */ 'explain-latest'] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 export function isMenuAction(value: unknown): value is MenuAction {
   return typeof value === 'string' && (MENU_ACTIONS as readonly string[]).includes(value);

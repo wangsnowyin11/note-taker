@@ -845,8 +845,8 @@ try {
     const registered = status.filter((s) => s.state === 'registered').map((s) => s.action);
     // Another running app may already hold a default; that is reported, not an error.
     // Five actions since M3: "Catch me up" (H) and the bookmark shortcut (After the meeting) are both available.
-    assert(status.length === 5 && status.some((s) => s.action === 'bookmark') && status.some((s) => s.action === 'catchUp'), JSON.stringify(status));
-    assert(status.every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
+    assert(status.length === 6 && status.some((s) => s.action === 'bookmark') && status.some((s) => s.action === 'catchUp') && status.find((s) => s.action === 'explainLatest').state === 'disabled', JSON.stringify(status)); // M4: the sixth is optional and unset
+    assert(status.filter((s) => s.action !== 'explainLatest').every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
     assert((await main.page(`return ${JSON.stringify(registered)}.length === [${"'Control+Alt+S','Control+Alt+O','Control+Alt+T','Control+Alt+C','Control+Alt+B'"}].filter((a) => E.globalShortcut.isRegistered(a)).length;`)), 'globalShortcut disagrees with the reported status');
     const conflict = await page(`const h = (await ${api}.settings.get()).settings.hotkeys;
       try { await ${api}.settings.set({ hotkeys: { ...h, toggleOverlay: h.toggleSession } }); return 'accepted'; } catch (e) { return e.message; }`);

@@ -131,6 +131,9 @@ async function main(): Promise<void> {
     }
   });
 
+  // M4: the optional "explain the latest sentence" hotkey. Explain lives in the full window, so that is where it goes.
+  ui.hotkeys.setHandler('explainLatest', () => ui.explainLatestSentence());
+
   // M3 "After the meeting": the global bookmark hotkey marks "now" in the meeting in session.
   ui.hotkeys.setHandler('bookmark', () => afterMeeting.bookmarkNow());
 
