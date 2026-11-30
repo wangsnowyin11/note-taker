@@ -17,6 +17,7 @@
  * optional fields. Never rename, remove or re-type an existing field.
  */
 import type {
+  CatchUpBullet,
   DisplayLang,
   KeyPointsState,
   MeetingId,
@@ -165,6 +166,61 @@ export type KeypointsUpdatedEvent = {
   updatedAt: number;
 };
 
+/* ---- M3-H: rolling key points and "Catch me up". Emitted only by the insights service. ---- */
+
+/** The summarizer started or finished working on a meeting's key points. */
+export type KeypointsStatusEvent = {
+  type: 'keypoints.status';
+  meetingId: MeetingId;
+  state: 'updating' | 'idle';
+};
+
+/** Updating the key points failed. The stored state is unchanged; `keypoints.refresh` tries again. */
+export type KeypointsFailedEvent = {
+  type: 'keypoints.failed';
+  meetingId: MeetingId;
+  lang: LangCode;
+  error: LlmError;
+};
+
+/** A catch-up summary was requested (button or hotkey). It replaces any earlier one for the meeting. */
+export type CatchupStartedEvent = {
+  type: 'catchup.started';
+  meetingId: MeetingId;
+  requestId: string;
+  /** Language the summary is written in. */
+  lang: LangCode;
+  /** How many minutes of the meeting it looks back on. */
+  minutes: number;
+  startedAt: number;
+};
+
+/**
+ * The catch-up text so far. A complete snapshot, not a diff: applying it twice,
+ * or missing one, does no harm. The last bullet may still be growing until `done`.
+ * `done` with no bullets: nothing was said in those minutes.
+ */
+export type CatchupDeltaEvent = {
+  type: 'catchup.delta';
+  meetingId: MeetingId;
+  requestId: string;
+  lang: LangCode;
+  minutes: number;
+  bullets: CatchUpBullet[];
+  done: boolean;
+};
+
+/** The catch-up failed or was cancelled (`code: 'aborted'`, shown as nothing). */
+export type CatchupFailedEvent = {
+  type: 'catchup.failed';
+  meetingId: MeetingId;
+  requestId: string;
+  error: LlmError;
+};
+
+export type InsightsEvent = KeypointsStatusEvent | KeypointsFailedEvent | CatchupStartedEvent | CatchupDeltaEvent | CatchupFailedEvent;
+/* ---- end M3-H ---- */
+
 export type AppEvent =
   | SessionStateEvent
   | TurnStartedEvent
@@ -177,7 +233,8 @@ export type AppEvent =
   | TranslationFailedEvent
   | TurnDisplayLangEvent
   | TranslationProgressEvent
-  | KeypointsUpdatedEvent;
+  | KeypointsUpdatedEvent
+  | InsightsEvent;
 
 export type AppEventType = AppEvent['type'];
 export type AppEventOf<T extends AppEventType> = Extract<AppEvent, { type: T }>;
@@ -196,6 +253,13 @@ export const APP_EVENT_TYPES = [
   'turn.displayLang',
   'translation.progress',
   'keypoints.updated',
+  /* ---- M3-H ---- */
+  'keypoints.status',
+  'keypoints.failed',
+  'catchup.started',
+  'catchup.delta',
+  'catchup.failed',
+  /* ---- end M3-H ---- */
 ] as const satisfies readonly AppEventType[];
 
 /**
@@ -203,11 +267,12 @@ export const APP_EVENT_TYPES = [
  * `session.state` is excluded: only the SessionController emits it.
  * `meeting.renamed` is excluded: only the `meetings.rename` command emits it.
  * `translation.failed`, `turn.displayLang` and `translation.progress` are
- * excluded: only the translation service emits them.
+ * excluded: only the translation service emits them. The M3-H events
+ * (`InsightsEvent`) are excluded: only the insights service emits them.
  */
 export type TranscriptEvent = Exclude<
   AppEvent,
-  SessionStateEvent | MeetingRenamedEvent | TranslationFailedEvent | TurnDisplayLangEvent | TranslationProgressEvent
+  SessionStateEvent | MeetingRenamedEvent | TranslationFailedEvent | TurnDisplayLangEvent | TranslationProgressEvent | InsightsEvent
 >;
 
 export function isAppEventType(value: unknown): value is AppEventType {

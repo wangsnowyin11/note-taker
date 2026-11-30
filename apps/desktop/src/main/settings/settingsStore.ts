@@ -1,6 +1,6 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { SCENARIOS, type Scenario } from '@shared/domain';
+import { CATCH_UP_MINUTES_RANGE, SCENARIOS, type Scenario } from '@shared/domain';
 import { validateHotkeys } from '@shared/hotkeys';
 import { isLangCode } from '@shared/lang';
 import {
@@ -125,6 +125,10 @@ function sanitize(input: Record<string, unknown>, onInvalid: 'default' | 'throw'
     overlayHideFromCapture: pick('overlayHideFromCapture', (v) => typeof v === 'boolean'),
     hotkeys: sanitizeHotkeys(input.hotkeys, onInvalid),
     /* ---- end workstream G ---- */
+    /* ---- M3-H ---- */
+    keyPointsBackground: pick('keyPointsBackground', (v) => typeof v === 'boolean'),
+    catchUpMinutes: pick('catchUpMinutes', (v) => Number.isInteger(v) && isInRange(v, CATCH_UP_MINUTES_RANGE)),
+    /* ---- end M3-H ---- */
   };
 }
 

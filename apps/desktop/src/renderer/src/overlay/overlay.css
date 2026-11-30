@@ -176,3 +176,49 @@
   text-align: center;
   padding: 0 14px;
 }
+
+/* ---- M3-H: "Catch me up" in the overlay ---- */
+.overlay-slot {
+  display: flex;
+  align-items: center;
+}
+
+.overlay-button.overlay-catch-up {
+  width: auto;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 600;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+.overlay-button.overlay-catch-up:disabled {
+  opacity: 0.45;
+  cursor: default;
+  background: none;
+}
+
+/* The window grows by exactly this block's height while it is shown (OVERLAY_CARD_HEIGHT). */
+.overlay-card {
+  flex: none;
+  display: flex;
+  box-sizing: border-box;
+  padding: 4px 8px 6px;
+  background: rgb(var(--overlay-rgb) / var(--overlay-backing-alpha, 0.9));
+}
+
+.overlay-card .catch-up-card {
+  flex: 1;
+  max-height: none;
+  margin: 0;
+  padding: 5px 6px 6px 12px;
+  background: var(--bg-raised);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+
+.overlay-card .catch-up-list li {
+  margin: 1px 0;
+}
+/* ---- end M3-H ---- */

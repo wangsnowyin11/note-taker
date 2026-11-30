@@ -4,6 +4,8 @@
  * a value of the wrong shape.
  */
 import {
+  OVERLAY_CARD_MAX_HEIGHT,
+  type CatchUpRequest,
   MAIN_WINDOW_VIEWS,
   PRIVACY_PANE_IDS,
   type MainWindowView,
@@ -20,7 +22,7 @@ import {
   type TranslateTurnRequest,
   type TranslationReason,
 } from '@shared/commands';
-import { MEETING_TITLE_MAX, SCENARIOS, type Scenario } from '@shared/domain';
+import { CATCH_UP_MINUTES_RANGE, MEETING_TITLE_MAX, SCENARIOS, type Scenario } from '@shared/domain';
 import { isLangCode } from '@shared/lang';
 import type { SettingsPatch } from '@shared/settings';
 
@@ -155,6 +157,27 @@ function flag(value: unknown): boolean {
 }
 /* ---- end workstream G ---- */
 
+/* ---- M3-H ---- */
+function catchUp(value: unknown): CatchUpRequest {
+  const obj = asObject(value, 'request');
+  const req: CatchUpRequest = { meetingId: asId(obj.meetingId, 'meetingId') };
+  if (obj.minutes !== undefined) {
+    const { min, max } = CATCH_UP_MINUTES_RANGE;
+    if (typeof obj.minutes !== 'number' || !Number.isInteger(obj.minutes) || obj.minutes < min || obj.minutes > max) {
+      fail(`minutes must be a whole number from ${min} to ${max}`);
+    }
+    req.minutes = obj.minutes;
+  }
+  return req;
+}
+function cardHeight(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > OVERLAY_CARD_MAX_HEIGHT) {
+    fail(`height must be a number from 0 to ${OVERLAY_CARD_MAX_HEIGHT}`);
+  }
+  return Math.round(value);
+}
+/* ---- end M3-H ---- */
+
 export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> } = {
   'session.start': startSession,
   'session.stop': none,
@@ -185,4 +208,12 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
     return raw as MainWindowView;
   },
   /* ---- end workstream G ---- */
+  /* ---- M3-H ---- */
+  'keypoints.open': (raw) => asId(raw, 'meeting id'),
+  'keypoints.close': (raw) => asId(raw, 'meeting id'),
+  'keypoints.refresh': (raw) => asId(raw, 'meeting id'),
+  'catchup.request': catchUp,
+  'catchup.cancel': (raw) => asId(raw, 'meeting id'),
+  'overlay.setCardHeight': cardHeight,
+  /* ---- end M3-H ---- */
 };

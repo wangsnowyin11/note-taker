@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { app, dialog, ipcMain } from 'electron';
 import { replayFromCommandLine, startLaunchReplay } from './cli';
 import { installMenu } from './devMenu';
+import { createInsightsFake, INSIGHTS_LATENCY_FILE_NAME, InsightsLatencyLog, InsightsService } from './insights';
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
 import { createAppLlm } from './llm/setup';
@@ -17,7 +18,7 @@ import { SettingsStore } from './settings/settingsStore';
 import { createShell, type Shell } from './shell';
 import { Store } from './store';
 import { LATENCY_FILE_NAME, LatencyLog, TranslationService } from './translation';
-import { broadcast, isTrustedSender } from './windows';
+import { broadcast, isTrustedSender, onPageGone } from './windows';
 
 const log = createLogger('main');
 
@@ -57,6 +58,18 @@ async function main(): Promise<void> {
     latency: new LatencyLog(join(platform.paths.userData(), LATENCY_FILE_NAME)),
     getPreferredLang: () => settings.get().preferredLang,
   });
+  /* ---- M3-H: rolling key points and "Catch me up" ---- */
+  const insights = new InsightsService({
+    store,
+    // Dev and automated runs with the fake backend: the insights prompts get their own deterministic answers.
+    llm: !app.isPackaged && process.env.NOTE_TAKER_LLM_BACKEND === 'fake' ? createInsightsFake(process.env) : llm,
+    broadcast,
+    getSettings: () => settings.get(),
+    latency: new InsightsLatencyLog(join(platform.paths.userData(), INSIGHTS_LATENCY_FILE_NAME)),
+  });
+  // A window that closes or reloads no longer shows a key-points panel.
+  onPageGone((pageId) => insights.viewerGone(pageId));
+  /* ---- end M3-H ---- */
   let shell: Shell | null = null;
   let quitting = false;
   const controller = new SessionController({
@@ -65,6 +78,7 @@ async function main(): Promise<void> {
     broadcast: (event) => {
       broadcast(event);
       translation.onEvent(event);
+      insights.onEvent(event); // M3-H
       // The menu-bar item follows the session state.
       if (event.type === 'session.state') shell?.sessionChanged(event.session);
     },
@@ -86,7 +100,18 @@ async function main(): Promise<void> {
     }
   });
 
-  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm, shell: ui }), isTrustedSender);
+  // M3-H: the global "Catch me up" hotkey. The summary shows in the overlay when it is on screen, otherwise in the full window.
+  ui.hotkeys.setHandler('catchUp', () => {
+    try {
+      const started = insights.catchUpLatest();
+      if (!started) log.info('the catch-up hotkey was pressed with no meeting to summarize');
+      else if (!ui.overlay.getState().visible) ui.showMainWindowAt('live');
+    } catch (err) {
+      log.warn('the catch-up hotkey could not start a summary', err);
+    }
+  });
+
+  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm, shell: ui, insights }), isTrustedSender);
   installMenu(controller, ui);
 
   const win = ui.openMainWindow();
@@ -115,6 +140,7 @@ async function main(): Promise<void> {
     quitting = true;
     event.preventDefault();
     translation.dispose();
+    insights.dispose(); // M3-H
     void llm.dispose();
     void controller
       .stop()

@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_PREFERRED_LANG, DEFAULT_SETTINGS, type SessionError } from '@shared/index';
+import { DEFAULT_PREFERRED_LANG, DEFAULT_SETTINGS, type NoteTakerApi, type SessionError } from '@shared/index';
 import { useApi } from '../api';
+import { CatchUpButton, CatchUpCard } from '../components/CatchUp';
 import { ListeningIndicator } from '../components/SessionBar';
 import { TurnRow } from '../components/TurnRow';
 import { errorCopy } from '../lib/errors';
 import { CAPTION_FONT_PX, CAPTION_LINE_PX } from '../lib/text';
 import { isSessionActive } from '../state/app';
 import { visibleTurns, type TurnView } from '../state/transcript';
+import { useInsights } from '../state/useInsights';
 import { useLiveSession, useSettings } from '../state/useLiveSession';
 import { NO_FIT, planOverlayFit, type OverlayFit } from './overlayFit';
 import './overlay.css';
@@ -16,6 +18,42 @@ import './overlay.css';
  * overlay's background is set, so it stays readable over any window behind it (M2-D-10).
  */
 export const TEXT_BACKING_MIN_ALPHA = 0.88;
+
+/* ---- M3-H: "Catch me up" in the overlay ---- */
+/**
+ * Height the overlay window grows by while it shows the catch-up card: a
+ * header and five one-line bullets. Fixed, so the window is resized once when
+ * the card appears and once when it goes, not with every line that streams in;
+ * a summary that needs more (a narrow strip wraps its lines) scrolls inside the card.
+ */
+export const OVERLAY_CARD_HEIGHT = 150;
+
+/**
+ * Asks the main process for room above the captions while a card is wanted,
+ * and gives it back afterwards. True once the window has grown: the card is
+ * drawn only then, so it never squeezes the caption lines.
+ */
+function useOverlayCardRoom(api: NoteTakerApi, wanted: boolean): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    if (!wanted) {
+      setReady(false);
+      void api.insights.setOverlayCardHeight(0).catch(() => undefined);
+      return;
+    }
+    // If the window cannot grow, the card is still shown (it then takes room from older lines).
+    void api.insights
+      .setOverlayCardHeight(OVERLAY_CARD_HEIGHT)
+      .catch(() => undefined)
+      .then(() => !cancelled && setReady(true));
+    return () => {
+      cancelled = true;
+    };
+  }, [api, wanted]);
+  return wanted && ready;
+}
+/* ---- end M3-H ---- */
 
 /** How many of the latest turns the strip keeps; older text is clipped off the top. */
 export const OVERLAY_TURNS = 3;
@@ -37,6 +75,10 @@ export function OverlayApp(): React.JSX.Element {
   const active = isSessionActive(session);
 
   const latest = useMemo(() => visibleTurns(live.turns).slice(-OVERLAY_TURNS), [live.turns]);
+  // M3-H: the catch-up card; no key-points subscription from here.
+  const insights = useInsights(api, live.meetingId, false);
+  const catchUpCard = insights.state.catchUp;
+  const cardRoom = useOverlayCardRoom(api, catchUpCard !== null);
   // Pause freezes the lines on screen so they can be read to the end; it does not stop listening.
   const [frozen, setFrozen] = useState<TurnView[] | null>(null);
   const latestRef = useRef(latest);
@@ -137,8 +179,15 @@ export function OverlayApp(): React.JSX.Element {
       <div className="overlay-bar" ref={barRef}>
         <ListeningIndicator session={session} />
         {frozen && <span className="badge badge-warn">Captions paused</span>}
-        {/* Reserved for M3: "Catch me up" goes here. */}
-        <span className="overlay-slot" data-slot="catch-up" />
+        {/* M3-H: "Catch me up". */}
+        <span className="overlay-slot" data-slot="catch-up">
+          <CatchUpButton
+            className="overlay-button overlay-catch-up"
+            enabled={live.meetingId !== null && latest.length > 0}
+            minutes={settings?.settings.catchUpMinutes ?? DEFAULT_SETTINGS.catchUpMinutes}
+            onClick={insights.catchUp}
+          />
+        </span>
         <div className="overlay-controls">
           <button
             type="button"
@@ -181,6 +230,12 @@ export function OverlayApp(): React.JSX.Element {
           <button type="button" className="overlay-button" aria-label="Dismiss this message" title="Dismiss" onClick={() => setDismissed(error)}>
             <span aria-hidden="true">✕</span>
           </button>
+        </div>
+      )}
+      {/* M3-H: the window has grown by exactly this card's height, so the caption lines below do not move. */}
+      {catchUpCard && cardRoom && (
+        <div className="overlay-card" style={{ height: OVERLAY_CARD_HEIGHT }}>
+          <CatchUpCard catchUp={catchUpCard} onDismiss={insights.dismissCatchUp} onRetry={insights.catchUp} />
         </div>
       )}
       <div
