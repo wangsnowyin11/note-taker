@@ -11,6 +11,7 @@ import {
 } from '@shared/index';
 import { failureMessage } from '../lib/failures';
 import { langLabel, PREFERRED_LANG_CHOICES, SOURCE_LANG_CHOICES, withCurrent } from '../lib/langs';
+import { HotkeySettings, OverlaySettings } from './OverlaySettings';
 import { isKeyInUse, providerKeyIds, providerKeyLabel, providerKeyPurpose } from '../lib/providerKeys';
 import { SCENARIO_LABELS } from './SessionBar';
 
@@ -115,6 +116,11 @@ export function SettingsView({ view, onChange, onClose }: Props): React.JSX.Elem
               Off by default. When on, each meeting's audio is saved on this Mac and deleted together with the meeting.
             </p>
           </div>
+
+          {/* ---- M2 workstream G: overlay and global hotkeys ---- */}
+          <OverlaySettings view={view} onChange={apply} />
+          <HotkeySettings view={view} onChange={apply} />
+          {/* ---- end workstream G ---- */}
 
           <h2>Speech recognition</h2>
           <SpeechProviderField id={ids.provider} view={view} onChange={(sttProvider) => applyQuietly({ sttProvider })} />

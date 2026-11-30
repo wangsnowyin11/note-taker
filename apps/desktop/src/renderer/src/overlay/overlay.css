@@ -1,0 +1,121 @@
+/*
+ * The compact overlay. Dark in both appearances, like subtitles: the strip
+ * sits over other apps, so it does not follow the system's light mode.
+ * The values repeat the dark palette of styles.css.
+ */
+:root[data-window='overlay'] {
+  color-scheme: dark;
+  --bg: #161615;
+  --bg-raised: #262625;
+  --bg-hover: #3a3a37;
+  --border: #3b3b38;
+  --text: #f2f1ed;
+  --text-muted: #b0afa9;
+  --text-partial: #9a9993;
+  --accent: #7ea2ff;
+  --accent-text: #10182e;
+  --danger: #ff8a7f;
+  --warn-bg: #4a3a12;
+  --warn-text: #ffd98a;
+  --ok-bg: #1f3d27;
+  --ok-text: #9be0ab;
+  --error-bg: #3b1f1c;
+  --error-border: #6e332d;
+  --live: #ff6b5e;
+  --speaker-self: #8fb0ff;
+  --speaker-1: #ff9a70;
+  --speaker-2: #4fd1c0;
+  --speaker-3: #d49bf2;
+  --speaker-4: #f0b95a;
+  --speaker-5: #ff8fbd;
+  --speaker-6: #8fd481;
+  --speaker-7: #6cc3f0;
+  --speaker-8: #b3a4ff;
+}
+
+:root[data-window='overlay'] body {
+  background: var(--bg);
+}
+
+.overlay {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The bar is the handle the window is dragged by; its buttons are not. */
+.overlay-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 6px 0 12px;
+  font-size: 12px;
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.overlay-bar .indicator {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.overlay-slot {
+  flex: 1;
+  min-width: 0;
+}
+
+.overlay-controls {
+  display: flex;
+  gap: 2px;
+  -webkit-app-region: no-drag;
+}
+
+.overlay-button {
+  width: 26px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.overlay-button:hover,
+.overlay-button[aria-pressed='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+/* Bottom-anchored: the newest line is always the last one, older text leaves at the top. */
+.overlay-captions {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  overflow: hidden;
+  padding-bottom: 6px;
+}
+
+.overlay-captions .turn {
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 2px 14px;
+  flex: none;
+}
+
+.overlay-empty {
+  margin: auto;
+  color: var(--text-muted);
+  font-size: 14px;
+  text-align: center;
+  padding: 0 14px;
+}

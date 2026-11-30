@@ -171,7 +171,8 @@ select {
   background: var(--bg-hover);
 }
 
-.tab[aria-current='page'] {
+.tab[aria-current='page'],
+.tab[aria-pressed='true'] {
   background: var(--bg-hover);
   color: var(--text);
   font-weight: 600;
@@ -1083,3 +1084,56 @@ select {
     grid-row: auto !important;
   }
 }
+
+/* ---- M2 workstream G: Settings > Overlay and Shortcuts ---- */
+.range-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.range-row input[type='range'] {
+  flex: 1;
+  max-width: 260px;
+  min-width: 0;
+  accent-color: var(--accent);
+}
+
+.range-row output {
+  min-width: 44px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.field-label {
+  font-weight: 600;
+}
+
+.hotkey-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hotkey-keys {
+  min-width: 64px;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  font: 600 13px/1.4 var(--font-ui);
+  text-align: center;
+  letter-spacing: 0.08em;
+}
+
+.hotkey-problem {
+  grid-column: 2;
+  margin: 0;
+}
+
+.hotkey-recording {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+/* ---- end workstream G ---- */

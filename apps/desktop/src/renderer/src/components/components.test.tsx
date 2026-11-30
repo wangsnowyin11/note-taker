@@ -144,6 +144,11 @@ function settingsView(patch: Partial<SettingsData> = {}): SettingsData {
   return { settings: { ...DEFAULT_SETTINGS }, providerKeys: {}, secureStorageAvailable: true, ...patch };
 }
 
+/** SettingsView's shortcut section reads the hotkey status through the API. */
+function renderSettings(ui: React.ReactElement): void {
+  render(<ApiProvider value={fakeApi().api}>{ui}</ApiProvider>);
+}
+
 describe('SettingsView', () => {
   it('renders key fields from the contract and the stored ids, and never a key value', async () => {
     const onChange = vi.fn().mockResolvedValue(undefined);
@@ -151,7 +156,7 @@ describe('SettingsView', () => {
       settings: { ...DEFAULT_SETTINGS, sttProvider: 'deepgram' } as SettingsData['settings'],
       providerKeys: { 'stt.acme': { isSet: true } },
     });
-    render(<SettingsView view={view} onChange={onChange} onClose={() => {}} />);
+    renderSettings(<SettingsView view={view} onChange={onChange} onClose={() => {}} />);
 
     expect(screen.getByTestId('provider-key-stt.deepgram').textContent).toContain('No key');
     expect(screen.getByTestId('provider-key-anthropic').textContent).toContain('No key');
@@ -188,7 +193,7 @@ describe('SettingsView', () => {
       settings: { ...DEFAULT_SETTINGS, sttProvider: 'mock' },
       providerKeys: { 'stt.mock': { isSet: false }, 'stt.deepgram': { isSet: false } },
     });
-    render(<SettingsView view={view} onChange={onChange} onClose={() => {}} />);
+    renderSettings(<SettingsView view={view} onChange={onChange} onClose={() => {}} />);
     const select = screen.getByLabelText('Speech service') as HTMLSelectElement;
     expect([...select.options].map((o) => o.value)).toEqual([...STT_PROVIDER_IDS]);
     expect(select.value).toBe('mock');
@@ -200,7 +205,7 @@ describe('SettingsView', () => {
   });
 
   it('marks the key of the selected service and says when it is missing', () => {
-    render(<SettingsView view={settingsView()} onChange={vi.fn().mockResolvedValue(undefined)} onClose={() => {}} />);
+    renderSettings(<SettingsView view={settingsView()} onChange={vi.fn().mockResolvedValue(undefined)} onClose={() => {}} />);
     expect(screen.getByTestId('provider-key-stt.deepgram').textContent).toContain('In use');
     expect(screen.getByTestId('provider-help').textContent).toContain('No key is saved');
   });
@@ -208,7 +213,7 @@ describe('SettingsView', () => {
   it('shows a plain message, never the transport text, when a change is rejected (D-12)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const onChange = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'nt:cmd:settings.set': Error: Invalid value for setting \"preferredLang\"."));
-    render(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} />);
+    renderSettings(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} />);
     await act(async () => {
       fireEvent.change(screen.getByLabelText('My language'), { target: { value: 'ja' } });
     });
@@ -219,7 +224,7 @@ describe('SettingsView', () => {
 
   it('offers the default preferred language first and keeps an unlisted stored value selectable', () => {
     const view = settingsView({ settings: { ...DEFAULT_SETTINGS, preferredLang: 'vi', meetingSourceLang: 'auto' } });
-    render(<SettingsView view={view} onChange={vi.fn().mockResolvedValue(undefined)} onClose={() => {}} />);
+    renderSettings(<SettingsView view={view} onChange={vi.fn().mockResolvedValue(undefined)} onClose={() => {}} />);
     const preferred = screen.getByLabelText('My language') as HTMLSelectElement;
     expect(preferred.options[0]!.value).toBe('zh-Hans');
     expect(preferred.value).toBe('vi');
@@ -229,7 +234,7 @@ describe('SettingsView', () => {
 
   it('saves the raw-audio toggle and a language change', () => {
     const onChange = vi.fn().mockResolvedValue(undefined);
-    render(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} />);
+    renderSettings(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} />);
     fireEvent.click(screen.getByLabelText('Keep raw audio for debugging'));
     expect(onChange).toHaveBeenCalledWith({ keepRawAudio: true });
     fireEvent.change(screen.getByLabelText('My language'), { target: { value: 'ja' } });
@@ -279,6 +284,14 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       },
     },
     system: { openPrivacySettings: vi.fn(async () => undefined) },
+    overlay: {
+      getState: vi.fn(async () => ({ visible: false })),
+      setVisible: vi.fn(async (visible: boolean) => ({ visible })),
+      expand: vi.fn(async () => ({ visible: false })),
+      setInteractive: vi.fn(async () => undefined),
+    },
+    hotkeys: { getStatus: vi.fn(async () => []), setSuspended: vi.fn(async () => []) },
+    ui: { subscribe: () => () => undefined },
     menu: {
       subscribe: (listener: (action: MenuAction) => void) => {
         menuListeners.add(listener);
