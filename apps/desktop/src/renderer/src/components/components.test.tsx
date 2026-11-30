@@ -14,6 +14,8 @@ import {
   type TranslateTurnRequest,
   type MeetingDetail,
   type NoteTakerApi,
+  type NotesEntry,
+  type SearchResults,
   type SessionSnapshot,
   type SettingsView as SettingsData,
   type Speaker,
@@ -291,6 +293,19 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       },
     },
     system: { openPrivacySettings: vi.fn(async () => undefined) },
+    bookmarks: {
+      add: vi.fn(async () => ({ meetingId: 'm1', atMs: 1000, label: '', id: 1 })),
+      update: vi.fn(async (req: { meetingId: string; id: number; label: string }) => ({ meetingId: req.meetingId, atMs: 1000, label: req.label, id: req.id })),
+      remove: vi.fn(async () => undefined),
+    },
+    notes: {
+      get: vi.fn(async (meetingId: string) => ({ meetingId, entries: [] as NotesEntry[] })),
+      generate: vi.fn(async () => undefined),
+      cancel: vi.fn(async () => undefined),
+      copy: vi.fn(async () => undefined),
+      export: vi.fn(async () => ({ saved: true, path: '/tmp/x.md' })),
+    },
+    search: { meetings: vi.fn(async (req: { query: string }): Promise<SearchResults> => ({ query: req.query, groups: [], truncated: false })) },
     translation: {
       request: vi.fn(async (_req: TranslateTurnRequest) => undefined),
       setDisplayLang: vi.fn(async (_req: SetTurnDisplayLangRequest) => undefined),

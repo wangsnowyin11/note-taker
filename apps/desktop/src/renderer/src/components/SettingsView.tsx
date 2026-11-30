@@ -18,6 +18,7 @@ import {
 } from '@shared/index';
 import { failureMessage } from '../lib/failures';
 import { langLabel, PREFERRED_LANG_CHOICES, SOURCE_LANG_CHOICES, withCurrent } from '../lib/langs';
+import { NotesSettings } from './NotesSettings';
 import { HotkeySettings, OverlaySettings } from './OverlaySettings';
 import { isKeyInUse, providerKeyIds, providerKeyLabel, providerKeyPurpose } from '../lib/providerKeys';
 import { SCENARIO_LABELS } from './SessionBar';
@@ -130,6 +131,9 @@ export function SettingsView({ view, onChange, onClose, llm }: Props): React.JSX
           <OverlaySettings view={view} onChange={apply} />
           <HotkeySettings view={view} onChange={apply} />
           {/* ---- end workstream G ---- */}
+          {/* ---- M3 "After the meeting" ---- */}
+          <NotesSettings view={view} onChange={apply} />
+          {/* ---- end "After the meeting" ---- */}
 
           <h2>Speech recognition</h2>
           <SpeechProviderField id={ids.provider} view={view} onChange={(sttProvider) => applyQuietly({ sttProvider })} />

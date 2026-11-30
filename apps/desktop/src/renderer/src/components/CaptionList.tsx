@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import type { LangCode, Speaker, SpeakerKey } from '@shared/index';
+import { formatTimelinePosition, nearestTurnId, type LangCode, type Speaker, type SpeakerKey, type StoredBookmark } from '@shared/index';
 import { useCaptionZoom } from '../lib/captionZoom';
 import { classifyTurnsChange, resolveAnchor } from '../lib/followAnchor';
 import { estimateTurnHeight } from '../lib/text';
@@ -25,6 +25,10 @@ type Props = {
   label: string;
   /** Shown instead of the list when there are no turns. */
   empty: React.ReactNode;
+  /** M3: moments the user marked; each shows as a thin marker above the turn it falls in. */
+  bookmarks?: readonly StoredBookmark[];
+  /** M3: bring this sentence into view and point it out (a search result, a citation, a bookmark). A new `nonce` repeats it. */
+  focus?: { utteranceId?: string; atMs?: number; nonce: number } | null;
 };
 
 /** Closer than this to the bottom counts as "at the live edge" when scrolling back down. */
@@ -50,7 +54,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
  *    are added below and counted on the "Jump to live" button.
  */
 export function CaptionList(props: Props): React.JSX.Element {
-  const { turns, speakers, meetingStartedAt, preferredLang, live, meetingKey, onRename, label, empty } = props;
+  const { turns, speakers, meetingStartedAt, preferredLang, live, meetingKey, onRename, label, empty, bookmarks, focus } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
@@ -197,6 +201,59 @@ export function CaptionList(props: Props): React.JSX.Element {
     return () => observer.disconnect();
   }, [settle, turns.length === 0]);
 
+  /* ---- M3 "After the meeting": bookmark markers, and going to a sentence ---- */
+  const marksByTurn = useMemo(() => {
+    const map = new Map<string, StoredBookmark[]>();
+    if (!bookmarks || bookmarks.length === 0) return map;
+    const spans = turns.map((view) => view.turn);
+    for (const bookmark of bookmarks) {
+      const turnId = nearestTurnId(bookmark.atMs, spans);
+      if (turnId) map.set(turnId, [...(map.get(turnId) ?? []), bookmark]);
+    }
+    return map;
+  }, [bookmarks, turns]);
+
+  const focusNonce = focus?.nonce;
+  const turnCount = turns.length;
+  useEffect(() => {
+    if (!focus || turnCount === 0) return;
+    const all = turnsRef.current;
+    let index = focus.utteranceId ? all.findIndex((view) => view.utterances.some((u) => u.id === focus.utteranceId)) : -1;
+    if (index < 0 && focus.atMs !== undefined) {
+      const turnId = nearestTurnId(focus.atMs, all.map((view) => view.turn));
+      index = all.findIndex((view) => view.turn.id === turnId);
+    }
+    if (index < 0) return;
+    // Going somewhere on purpose ends following, like scrolling up does.
+    if (followingRef.current) setFollowing(false);
+    virtualizer.scrollToIndex(index, { align: 'center' });
+    let tries = 0;
+    let marked: Element | null = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const point = (): void => {
+      const root = scrollRef.current;
+      const turnId = all[index]!.turn.id;
+      const target =
+        (focus.utteranceId ? root?.querySelector(`[data-utterance-id="${CSS.escape(focus.utteranceId)}"]`) : null) ??
+        [...(root?.querySelectorAll('[data-turn-id]') ?? [])].find((el) => (el as HTMLElement).dataset.turnId === turnId);
+      if (!target) {
+        if (tries++ < 20) frame = requestAnimationFrame(point);
+        return;
+      }
+      marked = target;
+      target.classList.add('focus-target');
+      timer = setTimeout(() => target.classList.remove('focus-target'), 2600);
+    };
+    let frame = requestAnimationFrame(point);
+    return () => {
+      cancelAnimationFrame(frame);
+      if (timer) clearTimeout(timer);
+      marked?.classList.remove('focus-target');
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new request (nonce) or the transcript arriving re-runs it
+  }, [focusNonce, turnCount === 0, virtualizer, setFollowing]);
+  /* ---- end "After the meeting" ---- */
+
   const onScroll = (): void => {
     const el = scrollRef.current;
     if (!el) return;
@@ -264,6 +321,12 @@ export function CaptionList(props: Props): React.JSX.Element {
               if (!view) return null;
               return (
                 <div key={item.key} data-index={item.index} ref={virtualizer.measureElement} className="captions-row">
+                  {marksByTurn.get(view.turn.id)?.map((bookmark) => (
+                    <div key={bookmark.id} className="bookmark-marker" data-testid="bookmark-marker" title="You bookmarked this moment">
+                      <span aria-hidden="true">★</span> {formatTimelinePosition(bookmark.atMs)}
+                      {bookmark.label && <span className="bookmark-marker-label">{bookmark.label}</span>}
+                    </div>
+                  ))}
                   <TurnRow
                     view={view}
                     speaker={speakers[view.turn.speakerKey]}

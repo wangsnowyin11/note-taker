@@ -9,6 +9,8 @@ import { isSessionActive } from '../state/app';
 import { visibleTurns, type TurnView } from '../state/transcript';
 import { useLiveSession, useSettings } from '../state/useLiveSession';
 import { NO_FIT, planOverlayFit, type OverlayFit } from './overlayFit';
+import { BookmarkButton } from '../components/Bookmarks';
+import { useBookmarks } from '../state/afterMeeting';
 import './overlay.css';
 
 /**
@@ -35,6 +37,7 @@ export function OverlayApp(): React.JSX.Element {
   const [settings] = useSettings(api);
   const { session, live } = state;
   const active = isSessionActive(session);
+  const bookmarks = useBookmarks(api, live.meetingId);
 
   const latest = useMemo(() => visibleTurns(live.turns).slice(-OVERLAY_TURNS), [live.turns]);
   // Pause freezes the lines on screen so they can be read to the end; it does not stop listening.
@@ -140,6 +143,8 @@ export function OverlayApp(): React.JSX.Element {
         {/* Reserved for M3: "Catch me up" goes here. */}
         <span className="overlay-slot" data-slot="catch-up" />
         <div className="overlay-controls">
+          {/* M3 "After the meeting": mark this moment. */}
+          {active && <BookmarkButton compact count={bookmarks.length} onAdd={() => void api.bookmarks.add().catch(() => undefined)} />}
           <button
             type="button"
             className="overlay-button"

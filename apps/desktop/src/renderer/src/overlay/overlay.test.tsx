@@ -8,6 +8,8 @@ import {
   type HotkeyStatus,
   type MeetingDetail,
   type NoteTakerApi,
+  type NotesEntry,
+  type SearchResults,
   type SessionSnapshot,
   type SettingsPatch,
   type SettingsView as SettingsData,
@@ -60,6 +62,19 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       },
     },
     system: { openPrivacySettings: vi.fn(async () => undefined) },
+    bookmarks: {
+      add: vi.fn(async () => ({ meetingId: 'm1', atMs: 1000, label: '', id: 1 })),
+      update: vi.fn(async (req: { meetingId: string; id: number; label: string }) => ({ meetingId: req.meetingId, atMs: 1000, label: req.label, id: req.id })),
+      remove: vi.fn(async () => undefined),
+    },
+    notes: {
+      get: vi.fn(async (meetingId: string) => ({ meetingId, entries: [] as NotesEntry[] })),
+      generate: vi.fn(async () => undefined),
+      cancel: vi.fn(async () => undefined),
+      copy: vi.fn(async () => undefined),
+      export: vi.fn(async () => ({ saved: true, path: '/tmp/x.md' })),
+    },
+    search: { meetings: vi.fn(async (req: { query: string }): Promise<SearchResults> => ({ query: req.query, groups: [], truncated: false })) },
     menu: { subscribe: () => () => undefined },
     overlay: {
       getState: vi.fn(async () => ({ visible: false })),
@@ -365,15 +380,15 @@ describe('Settings: overlay and shortcuts', () => {
     expect(onChange).toHaveBeenLastCalledWith({ overlayClickThrough: true });
   });
 
-  it('lists every shortcut, with the reserved one switched off', async () => {
+  it('lists every shortcut, the bookmark one included', async () => {
     const { api } = fakeApi();
     await act(async () => renderSection(<HotkeySettings view={settingsView()} onChange={vi.fn().mockResolvedValue(undefined)} />, api));
     const keys = (action: string): string => within(screen.getByTestId(`hotkey-${action}`)).getByTestId('hotkey-keys').textContent ?? '';
     expect(keys('toggleSession')).toMatch(/S$/);
     expect(keys('toggleOverlay')).toMatch(/O$/);
     expect(keys('translateLatest')).toMatch(/T$/);
-    expect(keys('bookmark')).toBe('None');
-    expect((screen.getByRole('button', { name: 'Change the shortcut for Bookmark this moment' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(keys('bookmark')).toMatch(/B$/);
+    expect((screen.getByRole('button', { name: 'Change the shortcut for Bookmark this moment' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it('records a new shortcut with the hotkeys switched off meanwhile, and saves the whole table', async () => {

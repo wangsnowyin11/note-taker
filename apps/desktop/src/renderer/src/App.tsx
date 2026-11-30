@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_PREFERRED_LANG,
   DEFAULT_SETTINGS,
+  formatAccelerator,
   defaultMeetingTitle,
   type MeetingId,
   type PrivacyPaneId,
@@ -16,7 +17,8 @@ import { EditableTitle } from './components/EditableTitle';
 import { ErrorBanner } from './components/ErrorBanner';
 import { KeyPointsPanel } from './components/KeyPointsPanel';
 import { MeetingsView } from './components/MeetingsView';
-import { MeetingTranscript } from './components/MeetingTranscript';
+import { BookmarkButton } from './components/Bookmarks';
+import { MeetingTranscript, type MeetingTab } from './components/MeetingTranscript';
 import { PRIVACY_REMINDER, SessionBar } from './components/SessionBar';
 import { SettingsView } from './components/SettingsView';
 import { FEATURES } from './features';
@@ -24,9 +26,15 @@ import { applyZoomAction } from './lib/captionZoom';
 import { failureMessage } from './lib/failures';
 import { isSessionActive } from './state/app';
 import { visibleTurns } from './state/transcript';
+import { useBookmarks, useNotes } from './state/afterMeeting';
 import { useLiveSession, useOverlayVisible, useSettings } from './state/useLiveSession';
 
-type View = { name: 'live' } | { name: 'meetings' } | { name: 'meeting'; id: MeetingId } | { name: 'settings' };
+type View =
+  | { name: 'live' }
+  | { name: 'meetings' }
+  /** `initial` (M3): the tab to open and a sentence to go to. */
+  | { name: 'meeting'; id: MeetingId; initial?: { tab?: MeetingTab; utteranceId?: string } }
+  | { name: 'settings' };
 type StartOptions = { scenario: Scenario; title: string };
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -176,10 +184,23 @@ export function App(): React.JSX.Element {
   const shownError = error && error !== dismissed ? error : null;
   const defaultStart = { scenario: defaultScenario, title: '' };
 
-  const openMeeting = (id: MeetingId): void => {
+  const openMeeting = (id: MeetingId, target?: { utteranceId: string }): void => {
     // The meeting in session is shown live, not as a saved copy.
-    go(id === session.meetingId ? { name: 'live' } : { name: 'meeting', id });
+    go(id === session.meetingId && active ? { name: 'live' } : { name: 'meeting', id, ...(target ? { initial: { utteranceId: target.utteranceId } } : {}) });
   };
+
+  /* ---- M3 "After the meeting": bookmarks while live, and the way to the notes when it ended ---- */
+  const liveBookmarks = useBookmarks(api, live.meetingId);
+  const endedNotes = useNotes(api, !active ? live.meetingId : null);
+  const addBookmark = (): void => {
+    api.bookmarks.add().catch((err: unknown) => setCommandError({ code: 'internal', message: failureMessage('Could not bookmark this moment.', err) }));
+  };
+  const bookmarkShortcut = settings?.settings.hotkeys.bookmark ?? null;
+  const notesEntries = Object.values(endedNotes.entries);
+  const notesWriting = notesEntries.some((entry) => entry.state === 'generating');
+  const notesFailed = notesEntries.find((entry) => entry.state === 'failed');
+  const notesReady = notesEntries.some((entry) => entry.state === 'done' && entry.markdown !== '');
+  /* ---- end "After the meeting" ---- */
 
   return (
     <div className="app">
@@ -244,7 +265,25 @@ export function App(): React.JSX.Element {
                   }}
                 />
               )}
+              {/* M3: once the meeting has ended, the way to its notes. */}
+              {!active && live.meetingId && turns.length > 0 && (
+                <div className="notes-bar" data-testid="notes-bar" data-state={notesWriting ? 'generating' : notesFailed ? 'failed' : notesReady ? 'done' : 'none'}>
+                  <span role="status">
+                    {notesWriting
+                      ? 'The meeting has ended. Writing the notes…'
+                      : notesFailed
+                        ? `The notes could not be written. ${notesFailed.error?.message ?? ''}`
+                        : notesReady
+                          ? 'The meeting has ended. Its notes are ready.'
+                          : 'The meeting has ended and is saved under Meetings.'}
+                  </span>
+                  <button type="button" className="button" onClick={() => go({ name: 'meeting', id: live.meetingId!, initial: { tab: 'notes' } })}>
+                    {notesWriting || notesReady ? 'Open notes' : 'Notes…'}
+                  </button>
+                </div>
+              )}
               <CaptionList
+                bookmarks={liveBookmarks}
                 turns={turns}
                 speakers={live.speakers}
                 meetingStartedAt={live.meeting?.startedAt ?? (active ? session.startedAt : null)}
@@ -261,12 +300,27 @@ export function App(): React.JSX.Element {
         )}
         {view.name === 'meetings' && <MeetingsView activeMeetingId={session.meetingId} activeMode={session.mode} onOpen={openMeeting} />}
         {view.name === 'meeting' && (
-          <MeetingTranscript key={view.id} meetingId={view.id} preferredLang={preferredLang} onBack={() => go({ name: 'meetings' })} />
+          <MeetingTranscript
+            key={`${view.id}:${view.initial?.tab ?? ''}:${view.initial?.utteranceId ?? ''}`}
+            meetingId={view.id}
+            preferredLang={preferredLang}
+            initial={view.initial}
+            onBack={() => go({ name: 'meetings' })}
+          />
         )}
         {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} />}
       </main>
 
-      <SessionBar session={session} defaultScenario={defaultScenario} busy={busy} onStart={start} onStop={stop} />
+      <SessionBar
+        session={session}
+        defaultScenario={defaultScenario}
+        busy={busy}
+        onStart={start}
+        onStop={stop}
+        whileRunning={
+          <BookmarkButton count={liveBookmarks.length} onAdd={addBookmark} shortcut={bookmarkShortcut ? formatAccelerator(bookmarkShortcut, /Mac/i.test(navigator.platform)) : null} />
+        }
+      />
     </div>
   );
 }
