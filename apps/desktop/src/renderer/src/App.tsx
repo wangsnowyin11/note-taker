@@ -241,9 +241,12 @@ export function App(): React.JSX.Element {
     setAskFocus((n) => n + 1);
   };
 
-  const openMeeting = (id: MeetingId, target?: { utteranceId: string }): void => {
+  const openMeeting = (id: MeetingId, target?: { utteranceId?: string; tab?: 'notes' }): void => {
     // The meeting in session is shown live, not as a saved copy.
-    go(id === session.meetingId && active ? { name: 'live' } : { name: 'meeting', id, ...(target ? { initial: { utteranceId: target.utteranceId } } : {}) });
+    if (id === session.meetingId && active) return go({ name: 'live' });
+    // A search result: a sentence of the transcript, or (M4) the notes.
+    const initial = target?.utteranceId ? { utteranceId: target.utteranceId } : target?.tab ? { tab: target.tab } : undefined;
+    go({ name: 'meeting', id, ...(initial ? { initial } : {}) });
   };
 
   /* ---- M3 "After the meeting": bookmarks while live, and the way to the notes when it ended ---- */

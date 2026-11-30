@@ -2198,3 +2198,13 @@ mark {
     display: none;
   }
 }
+
+/* ---- M4: search results grouped by where they were found ---- */
+.search-kind {
+  margin: 8px 0 2px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+/* ---- end M4 ---- */

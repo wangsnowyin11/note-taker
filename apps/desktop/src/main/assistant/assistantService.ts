@@ -64,6 +64,8 @@ export type AssistantServiceDeps = {
   broadcast: (event: AppEvent) => void;
   /** Where latency lines go; null: app log only. */
   latencyFile?: string | null;
+  /** M4: wording the reader has already seen in a meeting, as a block for a prompt ('' when none). See insights/usedWording.ts. */
+  usedWording?: (options: { meetingId: string; lang: string; focus: readonly string[] }) => string;
   now?: () => number;
   clock?: () => number;
 };
@@ -100,7 +102,9 @@ export class AssistantService {
     const context = around.map((u) => ({ speaker: labels(u.speakerKey), text: u.text, target: u.id === req.utteranceId }));
     const haystack = around.map((u) => u.text).join('\n').toLowerCase();
     const glossary = store.listGlossary().filter((g) => g.term.trim() !== '' && haystack.includes(g.term.trim().toLowerCase())).slice(0, 30);
-    const user = explainUserMessage({ context, glossary, sentence: sentence.text, selection });
+    // M4: the wording the reader has already seen for these sentences (key points, stored translations).
+    const wording = this.deps.usedWording?.({ meetingId: req.meetingId, lang: req.targetLang, focus: [sentence.text, selection] }) ?? '';
+    const user = explainUserMessage({ context, glossary, sentence: sentence.text, selection, wording });
 
     this.run(req.requestId, req.meetingId, 'explain', req.targetLang, EXPLAIN_MODEL, user.length, async (signal, emit) => {
       const stream = this.deps.llm.stream({
@@ -144,7 +148,9 @@ export class AssistantService {
     const byNumber = new Map(transcript.map((u, i) => [i + 1, { utteranceId: u.id, turnId: u.turnId }]));
     const fitted = fitTranscript(all);
     const keyPoints = this.keyPointsText(req.meetingId, req.targetLang, labels);
-    const user = askUserMessage({ question: req.question, lines: fitted.lines, omitted: fitted.omitted, keyPoints });
+    // M4: for a question the focus is the question itself (and so only helps when it is asked in the meeting's words).
+    const wording = this.deps.usedWording?.({ meetingId: req.meetingId, lang: req.targetLang, focus: [req.question] }) ?? '';
+    const user = askUserMessage({ question: req.question, lines: fitted.lines, omitted: fitted.omitted, keyPoints, wording });
 
     this.run(
       req.requestId,

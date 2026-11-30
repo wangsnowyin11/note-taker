@@ -55,6 +55,8 @@ export type InsightsDeps = {
   broadcast: (event: AppEvent) => void;
   getSettings: () => Pick<Settings, 'preferredLang' | 'keyPointsBackground' | 'catchUpMinutes'>;
   latency?: InsightsLatencySink;
+  /** M4: wording the reader has already seen in a meeting, as a block for a prompt (`usedWordingFor`); '' when none. */
+  usedWording?: (options: { meetingId: MeetingId; lang: LangCode; focus: readonly string[] }) => string;
   model?: string;
   /** Wall clock (epoch ms) and a monotonic clock (ms). */
   now?: () => number;
@@ -484,6 +486,8 @@ export class InsightsService {
         keyPoints: record ? readKeyPoints(record.state) : null,
         lang,
         minutes,
+        // M4: translations the reader has already seen of these very sentences (key points go in as background).
+        wording: this.deps.usedWording?.({ meetingId, lang, focus: lines.map((line) => line.text) }) ?? '',
       });
       promptChars = system.length + prompt.user.length;
       const stream = llm.stream({

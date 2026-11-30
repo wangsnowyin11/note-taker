@@ -11,6 +11,7 @@ import {
   SEARCH_HITS_PER_MEETING,
   SEARCH_MAX_MEETINGS,
   type AddBookmarkRequest,
+  type SearchDocSnippet,
   type AfterMeetingUiEvent,
   type ExportNotesRequest,
   type ExportNotesResult,
@@ -95,6 +96,22 @@ export function searchMeetings(store: Pick<Store, 'searchMeetings'>, query: stri
           ...makeSnippet(hit.text, terms),
         };
       }),
+      /* ---- M4: notes and key points ---- */
+      notes: group.notes.hits.map((hit): SearchDocSnippet => ({ kind: 'notes', lang: hit.lang, ...makeSnippet(hit.text, terms) })),
+      totalNotesHits: group.notes.total,
+      keyPoints: group.keyPoints.hits.map((hit): SearchDocSnippet => {
+        const speaker = hit.speakerKey ? group.speakers.get(hit.speakerKey) : undefined;
+        return {
+          kind: 'keyPoint',
+          lang: hit.lang,
+          section: hit.section === 'decision' || hit.section === 'action' ? hit.section : 'point',
+          speaker: speaker ? speakerLabel(speaker) : null,
+          utteranceId: hit.utteranceId,
+          ...makeSnippet(hit.text, terms),
+        };
+      }),
+      totalKeyPointHits: group.keyPoints.total,
+      /* ---- end M4 ---- */
     })),
   };
 }

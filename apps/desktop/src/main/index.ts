@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { app, dialog, ipcMain } from 'electron';
 import { replayFromCommandLine, startLaunchReplay } from './cli';
 import { installMenu } from './devMenu';
-import { createInsightsFake, INSIGHTS_LATENCY_FILE_NAME, InsightsLatencyLog, InsightsService } from './insights';
+import { createInsightsFake, INSIGHTS_LATENCY_FILE_NAME, InsightsLatencyLog, InsightsService, usedWordingFor } from './insights';
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
 import { ASSISTANT_LATENCY_FILE, AssistantService } from './assistant'; // M3 assistant
@@ -61,7 +61,9 @@ async function main(): Promise<void> {
     getPreferredLang: () => settings.get().preferredLang,
   });
   /* ---- M3 assistant (Explain and Ask) ---- */
-  const assistant = new AssistantService({ store, llm, broadcast, latencyFile: join(platform.paths.userData(), ASSISTANT_LATENCY_FILE) });
+  // M4: Explain, Ask and Catch me up are told how this meeting's terms were already worded for the reader.
+  const usedWording = (options: { meetingId: string; lang: string; focus: readonly string[] }): string => usedWordingFor(store, options);
+  const assistant = new AssistantService({ store, llm, broadcast, latencyFile: join(platform.paths.userData(), ASSISTANT_LATENCY_FILE), usedWording });
   /* ---- end M3 assistant ---- */
   /* ---- M3-H: rolling key points and "Catch me up" ---- */
   const insights = new InsightsService({
@@ -71,6 +73,7 @@ async function main(): Promise<void> {
     broadcast,
     getSettings: () => settings.get(),
     latency: new InsightsLatencyLog(join(platform.paths.userData(), INSIGHTS_LATENCY_FILE_NAME)),
+    usedWording,
   });
   // A window that closes or reloads no longer shows a key-points panel.
   onPageGone((pageId) => insights.viewerGone(pageId));

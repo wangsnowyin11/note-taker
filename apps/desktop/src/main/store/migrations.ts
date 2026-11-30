@@ -156,4 +156,34 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE meetings ADD COLUMN mode TEXT;
   ALTER TABLE notes ADD COLUMN updated_at INTEGER;
   `,
+  /* 5: M4 search over notes and key points. One row per line of notes and per key-point item, per
+        language, with the same trigram index as the transcript. The rows are derived data: the store
+        rewrites them whenever notes or key points are stored (and fills them for existing meetings
+        right after this migration, see POST_MIGRATION in store.ts); they go with their meeting. */ `
+  CREATE TABLE search_docs (
+    pk           INTEGER PRIMARY KEY,
+    meeting_id   TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    kind         TEXT NOT NULL,           -- 'notes' | 'keyPoint'
+    lang         TEXT NOT NULL,
+    section      TEXT NOT NULL DEFAULT '',-- keyPoint: 'point' | 'decision' | 'action'
+    ref          TEXT NOT NULL DEFAULT '',-- notes: line number; keyPoint: item id
+    speaker_key  TEXT,                    -- keyPoint: whose point, or the owner of an action item
+    utterance_id TEXT,                    -- keyPoint: the first sentence it came from
+    text         TEXT NOT NULL
+  );
+  CREATE INDEX search_docs_owner ON search_docs(meeting_id, kind, lang);
+
+  CREATE VIRTUAL TABLE search_docs_fts USING fts5(
+    text, content='search_docs', content_rowid='pk', tokenize='trigram'
+  );
+  CREATE TRIGGER search_docs_fts_ai AFTER INSERT ON search_docs BEGIN
+    INSERT INTO search_docs_fts(rowid, text) VALUES (new.pk, new.text);
+  END;
+  CREATE TRIGGER search_docs_fts_ad AFTER DELETE ON search_docs BEGIN
+    INSERT INTO search_docs_fts(search_docs_fts, rowid, text) VALUES ('delete', old.pk, old.text);
+  END;
+  `,
 ];
+
+/** The number (1-based) of the migration that added the notes and key-points search rows. */
+export const SEARCH_DOCS_MIGRATION = 5;

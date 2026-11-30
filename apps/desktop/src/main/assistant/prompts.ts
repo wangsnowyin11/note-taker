@@ -56,9 +56,12 @@ export function explainUserMessage(input: {
   glossary: readonly Pick<GlossaryEntry, 'term' | 'note'>[];
   sentence: string;
   selection: string;
+  /** M4: a ready block of wording the reader has already seen (`usedWordingBlock`), or ''. */
+  wording?: string;
 }): string {
   const parts = ['<context>', ...input.context.map((line) => `${line.target ? '>> ' : ''}${oneLine(line.speaker)}: ${oneLine(line.text)}`), '</context>'];
   if (input.glossary.length > 0) parts.push('<glossary>', ...input.glossary.map((g) => (g.note ? `${oneLine(g.term)}: ${oneLine(g.note)}` : oneLine(g.term))), '</glossary>');
+  if (input.wording) parts.push(input.wording); // M4
   parts.push(input.selection ? `<explain kind="phrase">${oneLine(input.selection)}</explain>` : `<explain kind="sentence">${oneLine(input.sentence)}</explain>`);
   return parts.join('\n');
 }
@@ -104,11 +107,13 @@ export function fitTranscript(lines: readonly TranscriptLine[], budgetChars = AS
   return { lines: lines.slice(from), omitted: from };
 }
 
-export function askUserMessage(input: { question: string; lines: readonly TranscriptLine[]; omitted: number; keyPoints: string | null }): string {
+export function askUserMessage(input: { question: string; lines: readonly TranscriptLine[]; omitted: number; keyPoints: string | null; /** M4: see `explainUserMessage`. */ wording?: string }): string {
   const parts: string[] = [];
   if (input.keyPoints) parts.push('<key_points>', input.keyPoints, '</key_points>');
   parts.push('<transcript>');
   if (input.omitted > 0) parts.push(`(The first ${input.omitted} lines of the meeting are not included here; only the key points cover them.)`);
-  parts.push(...input.lines.map((line) => `[${line.n}] ${oneLine(line.speaker)}: ${oneLine(line.text)}`), '</transcript>', `<question>${oneLine(input.question)}</question>`);
+  parts.push(...input.lines.map((line) => `[${line.n}] ${oneLine(line.speaker)}: ${oneLine(line.text)}`), '</transcript>');
+  if (input.wording) parts.push(input.wording); // M4
+  parts.push(`<question>${oneLine(input.question)}</question>`);
   return parts.join('\n');
 }

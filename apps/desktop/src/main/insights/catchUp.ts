@@ -76,6 +76,8 @@ export function buildCatchUpPrompt(input: {
   keyPoints: KeyPointsState | null;
   lang: LangCode;
   minutes: number;
+  /** M4: a ready block of wording the reader has already seen (`usedWordingBlock`), or ''. */
+  wording?: string;
 }): CatchUpPrompt {
   const { lines, partials, speakers, keyPoints, lang, minutes } = input;
   const { aliasOf, lines: speakerLines } = speakerAliases(speakers, [
@@ -89,6 +91,7 @@ export function buildCatchUpPrompt(input: {
     ...speakerLines,
     '</speakers>',
     ...(context.length > 0 ? ['<background>', ...context, '</background>'] : []),
+    ...(input.wording ? [input.wording] : []),
     `<recent_transcript minutes="${minutes}" write_in="${lang}">`,
     ...lines.map((line, i) => transcriptLine(i + 1, aliasOf.get(line.speakerKey)!, line)),
     ...partials.map((p) => `[-] ${aliasOf.get(p.speakerKey)!} (${p.sourceLang}, still speaking): ${noTags(oneLine(p.text))}`),
