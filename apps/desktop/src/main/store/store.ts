@@ -29,7 +29,7 @@ import type {
   SessionMode,
 } from '@shared/domain';
 import type { StoredBookmark } from '@shared/afterMeeting';
-import type { LangCode, SourceLangSetting } from '@shared/lang';
+import { sameLang, type LangCode, type SourceLangSetting } from '@shared/lang';
 import type { AskEntry } from '@shared/assistant'; // M3 assistant
 import { MIGRATIONS } from './migrations';
 
@@ -427,16 +427,19 @@ export class Store {
    * Turns already spoken in `lang` are left out. Optionally one turn only. (M2-F)
    */
   listUntranslatedInMeeting(meetingId: MeetingId, lang: LangCode, turnId?: TurnId): UntranslatedUtterance[] {
-    const params: SQLInputValue[] = [meetingId, lang, lang];
+    const params: SQLInputValue[] = [meetingId, lang];
     if (turnId !== undefined) params.push(turnId);
+    // "Already in that language" is `sameLang` (a turn tagged `zh` needs no translation into `zh-Hans`), which SQL cannot say.
     return this.all(
       `SELECT u.*, t.speaker_key, t.source_lang FROM utterances u JOIN turns t ON t.id = u.turn_id
-       WHERE t.meeting_id = ? AND LOWER(t.source_lang) <> LOWER(?)
+       WHERE t.meeting_id = ?
          AND NOT EXISTS (SELECT 1 FROM translations x WHERE x.utterance_id = u.id AND x.lang = ?)
          ${turnId !== undefined ? 'AND t.id = ?' : ''}
        ORDER BY u.start_ms, u.pk`,
       ...params,
-    ).map((row) => ({ ...toUtterance(row), speakerKey: row.speaker_key as string, sourceLang: row.source_lang as string }));
+    )
+      .filter((row) => !sameLang(row.source_lang as string, lang))
+      .map((row) => ({ ...toUtterance(row), speakerKey: row.speaker_key as string, sourceLang: row.source_lang as string }));
   }
 
   /**
@@ -476,8 +479,8 @@ export class Store {
   /** Turns of a meeting not spoken in `lang` whose every sentence has a translation in `lang`. (M2-F) */
   listFullyTranslatedTurns(meetingId: MeetingId, lang: LangCode): TurnId[] {
     return this.all(
-      `SELECT t.id FROM turns t
-       WHERE t.meeting_id = ? AND LOWER(t.source_lang) <> LOWER(?)
+      `SELECT t.id, t.source_lang FROM turns t
+       WHERE t.meeting_id = ?
          AND EXISTS (SELECT 1 FROM utterances u WHERE u.turn_id = t.id)
          AND NOT EXISTS (
            SELECT 1 FROM utterances u WHERE u.turn_id = t.id
@@ -485,8 +488,9 @@ export class Store {
        ORDER BY t.start_ms, t.rowid`,
       meetingId,
       lang,
-      lang,
-    ).map((row) => row.id as string);
+    )
+      .filter((row) => !sameLang(row.source_lang as string, lang))
+      .map((row) => row.id as string);
   }
 
   /* ---------------------------------------- key points, notes, bookmarks, glossary */

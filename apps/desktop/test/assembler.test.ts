@@ -236,6 +236,27 @@ describe('TranscriptAssembler: turns', () => {
     ]);
   });
 
+  it('does not split a turn when the provider only spells the same language differently (M3-D-01)', () => {
+    const b = bench();
+    b.push(final(1000, 'One more thing.', { speaker: '1', lang: 'en' }));
+    b.push(final(2000, 'About the budget.', { speaker: '1', lang: 'en-US' }));
+    b.push(final(3000, 'Does that work?', { speaker: '1', lang: 'EN' }));
+    b.push(final(4000, '我们下周再讨论预算。', { speaker: '1', lang: 'zh' }));
+    b.push(final(5000, '可以吗？', { speaker: '1', lang: 'cmn-Hans-CN' }));
+    b.push(final(6000, '好的。', { speaker: '1', lang: 'zh-CN' }));
+    // The turn keeps the code it started with.
+    expect(b.turns.map((t) => [t.lang, t.sentences])).toEqual([
+      ['en', ['One more thing.', 'About the budget.', 'Does that work?']],
+      ['zh', ['我们下周再讨论预算。', '可以吗？', '好的。']],
+    ]);
+  });
+
+  it('does not split one final whose words carry differently spelled codes of one language', () => {
+    const b = bench();
+    b.push(final(1000, 'Thank you all today.', { wordLangs: ['en', 'en-US', 'en', 'en-GB'] }));
+    expect(b.turns.map((t) => [t.lang, t.sentences])).toEqual([['en', ['Thank you all today.']]]);
+  });
+
   it('never assumes a language: any code is carried through, and an unknown one continues the turn', () => {
     const b = bench();
     b.push(final(1000, 'Guten Morgen zusammen.', { lang: 'de' }), final(2200, 'Fangen wir an.', { lang: 'und' }));

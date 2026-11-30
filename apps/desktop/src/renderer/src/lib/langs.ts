@@ -6,7 +6,7 @@
 import {
   DEFAULT_MEETING_SOURCE_LANG,
   DEFAULT_PREFERRED_LANG,
-  sameLang,
+  canonicalLang,
   type LangCode,
   type SourceLangSetting,
 } from '@shared/index';
@@ -33,7 +33,7 @@ export const SOURCE_LANG_CHOICES: readonly SourceLangSetting[] = [DEFAULT_MEETIN
 
 /** The listed choices, plus the stored value when it is not among them. */
 export function withCurrent<T extends string>(choices: readonly T[], current: T): T[] {
-  return choices.some((choice) => sameLang(choice, current)) ? [...choices] : [...choices, current];
+  return choices.some((choice) => canonicalLang(choice) === canonicalLang(current)) ? [...choices] : [...choices, current];
 }
 
 /** A language's name in the app's language and in its own, e.g. "Chinese (Simplified) · 简体中文". */

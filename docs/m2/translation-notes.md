@@ -311,3 +311,26 @@ that matters and has not been run.
 6. **The Agent SDK is at 0.3.x** and moves fast (it changed its credential and option surface
    several times this year); the dependency is pinned by the lockfile and should be upgraded on
    purpose, with the `test/llm.test.ts` option test as the tripwire.
+
+## Language matching (M3-D-01, 2026-11-30)
+
+"Is this turn already in my language" is `sameLang` in `src/shared/lang.ts`; the rule is written out
+there. In short: case and separators do not matter; the primary language must be the same, with
+three-letter codes folded onto two-letter ones and Mandarin (`cmn`, `zho`) counted as `zh`; a script
+only makes a difference when both sides state one (for Chinese a region states it: `zh-TW` is
+Traditional); region and everything else is ignored. So `zh`, `cmn` and `zh-CN` need no button when
+"My language" is `zh-Hans`; `zh-Hant` and `zh-TW` do; `en-US`, `en-GB` and `en` are one language.
+
+- The match is not transitive (`zh` matches both `zh-Hans` and `zh-Hant`), so it is never used as a
+  key. Stored rows (translations, explanations, key points, notes) stay keyed by the target code as
+  written, which always comes from the "My language" setting, never from a speech provider; rows
+  from earlier versions are found unchanged. "Did the setting change" compares `canonicalLang`.
+- Speech adapters, the mock and replay logs pass the provider's code through untouched; nothing is
+  rewritten on the way in, and a turn keeps the code it started with. The assembler starts a new
+  turn only when `sameLang` says the language changed, so `en` then `en-US` stays one turn.
+- The two store queries behind "Translate all" used `LOWER(a) <> LOWER(b)` in SQL; they now filter
+  with `sameLang` in code.
+- A `zh` turn that an earlier version left in translated view (with a stored zh to zh-Hans
+  "translation") shows its original and has no button; the stored row is ignored, not deleted.
+- Not changed: `NotesPanel.tsx` marks a language button pressed with `sameLang`; if notes exist in
+  both `zh` and `zh-Hans` both would be marked. Left to the UI session.
