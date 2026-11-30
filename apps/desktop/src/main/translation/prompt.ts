@@ -5,6 +5,7 @@
  */
 import type { GlossaryEntry } from '@shared/domain';
 import type { LangCode } from '@shared/lang';
+import { punctuationNote } from './punctuation';
 
 /** "Simplified Chinese (zh-Hans)". Falls back to the bare code for a tag the runtime does not know. */
 export function describeLang(code: LangCode): string {
@@ -30,7 +31,7 @@ How to translate
 - Write natural, concise ${target} in the register of a work meeting, as a good human interpreter would say it. Carry the meaning and the speaker's intent, not the word order. Translate idioms and workplace expressions by what they mean, not word by word.
 - Keep in their original spelling: names of people, companies, teams and products; code, file and command names; acronyms; and technical or business terms that professionals working in ${target} normally leave untranslated. Translate ordinary vocabulary normally. When unsure whether a term is normally left untranslated, keep the original term. Give one or the other, never both: no original term in brackets after its translation, and no explanation.
 - Numbers, dates, times, amounts, percentages, versions and units must be exact, and are written with digits ("60%", "400 ms", "the 18th" in the form ${target} uses), also when the speaker's number was recognised as words.
-- Use the punctuation marks of ${target} throughout, never those of ${source}.
+- Use the punctuation marks of ${target} throughout, never those of ${source}.${punctuationNote(targetLang)}
 - If a word is obviously misrecognised and the conversation makes the intended word clear, translate what was meant. Otherwise translate what is written. Never comment on the recognition.
 - If a <glossary> is given, follow it: use the rendering it gives for a term, or keep the term as written when no rendering is given.
 

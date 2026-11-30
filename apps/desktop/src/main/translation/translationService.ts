@@ -188,6 +188,23 @@ export class TranslationService {
     this.batches.get(meetingId)?.abort.abort();
   }
 
+  /**
+   * "My language" was changed in Settings. Changing a setting must never call
+   * the model: everything in flight (it targets the old language) is
+   * cancelled, nothing is followed any more, and every turn in translated view
+   * goes back to its original, where its button offers the new language.
+   * Translations already stored in the old language stay in the store.
+   * Call this before the windows learn the new language.
+   */
+  preferredLangChanged(): void {
+    for (const runner of this.runners.values()) runner.abort.abort();
+    for (const batch of this.batches.values()) batch.abort.abort();
+    this.following.clear();
+    for (const [meetingId, turnIds] of this.deps.store.resetTranslatedView()) {
+      this.deps.broadcast({ type: 'turn.displayLang', meetingId, turnIds, displayLang: 'source' });
+    }
+  }
+
   /** Stops everything that concerns one meeting (it is about to be deleted). */
   cancelMeeting(meetingId: MeetingId): void {
     this.cancelAll(meetingId);

@@ -23,8 +23,11 @@ type Props = {
  *
  * The text is either the source or the translation, never both: clicking the
  * button swaps it in place and clicking again swaps back. While a translation
- * is on its way, each sentence keeps showing its original (dimmed) until its
- * own translation starts to arrive, so the turn never collapses to nothing.
+ * is on its way, each sentence shows its original in the grey in-progress
+ * style until its own translation starts to arrive: the turn never collapses
+ * to nothing, and in a turn kept in translation a new sentence is never shown
+ * as finished source text and then rewritten. A sentence whose translation
+ * failed is finished source text, with the retry under the turn.
  * The in-progress line is always in the source language and always uses the
  * same font metrics as finalized text.
  *
@@ -57,7 +60,7 @@ export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, 
         {shown.map((sentence, i) => (
           <span
             key={sentence.id}
-            className={sentence.state === 'waiting' && display.busy ? 'sentence sentence-waiting' : 'sentence'}
+            className={sentence.state === 'waiting' ? 'sentence sentence-waiting' : 'sentence'}
             lang={sentence.lang}
             data-utterance-id={sentence.id}
             data-state={sentence.state}
@@ -88,7 +91,8 @@ export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, 
 /** Labelled with the language a click switches to: the preferred one, or back to the turn's own. */
 function TranslateButton(props: { display: TurnDisplay; sourceLang: LangCode; preferredLang: LangCode; onClick: () => void }): React.JSX.Element {
   const { display, sourceLang, preferredLang, onClick } = props;
-  const translated = display.showing === 'preferred';
+  // What the reader sees, not what was asked for: after a failure the turn is in its original again.
+  const translated = display.reads === 'preferred';
   const target = translated ? sourceLang : preferredLang;
   const label = translated ? `Show the original (${langName(sourceLang)})` : `Show this turn in ${langName(preferredLang)}`;
   return (
@@ -134,7 +138,7 @@ function useTurnTranslation(view: TurnView, display: TurnDisplay, preferredLang:
       .catch((err: unknown) => setFailure(failureMessage('Could not translate this turn.', err)));
   };
 
-  const missingKey = display.showing === 'preferred' && display.missing.length > 0 && !display.error ? `${preferredLang}\n${display.missing.join('\n')}` : null;
+  const missingKey = display.showing === 'preferred' && display.missing.length > 0 ? `${preferredLang}\n${display.missing.join('\n')}` : null;
   useEffect(() => {
     if (missingKey === null || requested.current === missingKey) return;
     // Right after a click (in this window or another) main is already on it and says so within
@@ -151,6 +155,11 @@ function useTurnTranslation(view: TurnView, display: TurnDisplay, preferredLang:
   const toggle = (): void => {
     setFailure(null);
     requested.current = null;
+    // Set to translated view but reading as the original (everything failed): the button offers the translation, so a click tries again.
+    if (display.showing === 'preferred' && display.reads === 'source') {
+      request('retry');
+      return;
+    }
     const next = display.showing === 'preferred' ? 'source' : 'preferred';
     api.translation
       .setDisplayLang({ meetingId, turnIds: [turnId], displayLang: next, targetLang: preferredLang })

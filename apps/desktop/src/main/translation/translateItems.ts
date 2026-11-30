@@ -7,6 +7,7 @@ import type { GlossaryEntry, Utterance } from '@shared/domain';
 import type { LangCode } from '@shared/lang';
 import { LlmFailure, toLlmFailure, type LlmClient, type LlmResult } from '../llm/types';
 import { NumberedOutputParser } from './outputParser';
+import { StreamingPunctuation, usesFullWidthPunctuation } from './punctuation';
 import { maxTokensFor, translationSystemPrompt, translationUserMessage, type PromptContextLine } from './prompt';
 
 export type TranslationItem = { utterance: Utterance; speaker: string };
@@ -103,10 +104,20 @@ async function requestOnce(
   items: readonly TranslationItem[],
   context: readonly PromptContextLine[],
 ): Promise<{ missing: TranslationItem[]; result: LlmResult; droppedChars: number }> {
+  // Chinese and Japanese: half-width marks the model left after target-script text become full-width, as the text streams.
+  const punctuation = usesFullWidthPunctuation(input.targetLang) ? items.map(() => new StreamingPunctuation()) : null;
   const parser = new NumberedOutputParser(
     items.length,
-    (index, delta) => input.onDelta(items[index]!, delta),
-    (index, text) => input.onDone(items[index]!, text),
+    (index, delta) => {
+      const piece = punctuation ? punctuation[index]!.push(delta) : delta;
+      if (piece !== '') input.onDelta(items[index]!, piece);
+    },
+    (index, text) => {
+      if (!punctuation) return input.onDone(items[index]!, text);
+      const rest = punctuation[index]!.finish(text);
+      if (rest !== '') input.onDelta(items[index]!, rest);
+      input.onDone(items[index]!, punctuation[index]!.text);
+    },
   );
   const sentences = items.map((item) => ({ text: item.utterance.text, speaker: item.speaker }));
   const stream = input.llm.stream({

@@ -34,6 +34,12 @@ export type TurnTranslation = {
   pending: UtteranceId[];
   /** The last failure, until another request is made. Never set for a cancellation. */
   error: LlmError | null;
+  /**
+   * Sentences whose translation failed and has not been asked for again. They
+   * are shown as plain source text with the retry; every other untranslated
+   * sentence of a turn in translated view is on its way (see `lib/turnDisplay.ts`).
+   */
+  failed?: UtteranceId[];
 };
 
 /** Progress of "Translate all" for the meeting (`translation.progress`). */
@@ -189,8 +195,11 @@ function applyEvent(state: TranscriptState, event: AppEvent): TranscriptState {
       const view = state.turns[at]!;
       const tr = translationOf(view, event.targetLang);
       const add = event.utteranceIds.filter((id) => !tr.sentences[id]?.done && !tr.pending.includes(id));
-      if (add.length === 0 && tr.error === null) return state;
-      return withTranslation(state, at, event.targetLang, { ...tr, pending: [...tr.pending, ...add], error: null });
+      const asked = new Set(event.utteranceIds);
+      const failed = (tr.failed ?? []).filter((id) => !asked.has(id));
+      if (add.length === 0 && tr.error === null && failed.length === (tr.failed ?? []).length) return state;
+      // The message goes when nothing that failed is left unasked.
+      return withTranslation(state, at, event.targetLang, { ...tr, pending: [...tr.pending, ...add], error: failed.length > 0 ? tr.error : null, failed });
     }
 
     case 'translation.delta': {
@@ -215,6 +224,7 @@ function applyEvent(state: TranscriptState, event: AppEvent): TranscriptState {
         ...tr,
         sentences: { ...tr.sentences, [event.utteranceId]: { text, done: event.done } },
         pending: event.done ? tr.pending.filter((id) => id !== event.utteranceId) : tr.pending,
+        ...(event.done && tr.failed?.includes(event.utteranceId) ? { failed: tr.failed.filter((id) => id !== event.utteranceId) } : {}),
       });
     }
 
@@ -228,8 +238,10 @@ function applyEvent(state: TranscriptState, event: AppEvent): TranscriptState {
       const sameError = tr.error?.code === event.error.code && tr.error.message === event.error.message;
       const error = event.error.code === 'aborted' || sameError ? tr.error : event.error;
       const pending = tr.pending.filter((id) => !failed.has(id));
-      if (pending.length === tr.pending.length && error === tr.error && Object.keys(sentences).length === Object.keys(tr.sentences).length) return state;
-      return withTranslation(state, at, event.lang, { sentences, pending, error });
+      // A cancellation (the user switched back) is not a failure: those sentences are simply not translated.
+      const failedIds = event.error.code === 'aborted' ? (tr.failed ?? []) : [...new Set([...(tr.failed ?? []), ...event.utteranceIds.filter((id) => !tr.sentences[id]?.done)])];
+      if (pending.length === tr.pending.length && error === tr.error && Object.keys(sentences).length === Object.keys(tr.sentences).length && failedIds.length === (tr.failed ?? []).length) return state;
+      return withTranslation(state, at, event.lang, { sentences, pending, error, failed: failedIds });
     }
 
     case 'turn.displayLang': {

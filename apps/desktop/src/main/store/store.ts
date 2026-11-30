@@ -387,6 +387,24 @@ export class Store {
   }
 
   /**
+   * Puts every turn that is in translated view, in every meeting, back to its
+   * source text. Stored translations are untouched. Used when "my language"
+   * changes: `preferred` would otherwise mean another language than the one
+   * the user asked for. @returns the turns that changed, by meeting. (M2-F)
+   */
+  resetTranslatedView(): Map<MeetingId, TurnId[]> {
+    return this.transaction(() => {
+      const byMeeting = new Map<MeetingId, TurnId[]>();
+      for (const row of this.all(`SELECT id, meeting_id FROM turns WHERE display_lang = 'preferred' ORDER BY start_ms, rowid`)) {
+        const meetingId = row.meeting_id as string;
+        byMeeting.set(meetingId, [...(byMeeting.get(meetingId) ?? []), row.id as string]);
+      }
+      if (byMeeting.size > 0) this.run(`UPDATE turns SET display_lang = 'source' WHERE display_lang = 'preferred'`);
+      return byMeeting;
+    });
+  }
+
+  /**
    * Every sentence of a meeting that has no translation in `lang`, in meeting
    * order, with what a translation request needs to know about its turn.
    * Turns already spoken in `lang` are left out. Optionally one turn only. (M2-F)
