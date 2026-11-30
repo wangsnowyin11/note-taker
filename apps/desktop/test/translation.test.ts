@@ -143,6 +143,16 @@ describe('TranslationService: one turn on click', () => {
     expect(t.llm.requests[1]!.messages[0]!.content).not.toContain('<context>');
   });
 
+  it('gives a context sentence together with the translation the reader already saw, so wording stays consistent', async () => {
+    const t = setup([{ id: 'a', say: ['One.', 'Two.'] }, { id: 'b', speaker: 'ch1:1', say: ['Three.'] }]);
+    t.store.putTranslation({ utteranceId: 'a-1', lang: ZH, text: '一。' });
+    t.store.putTranslation({ utteranceId: 'a-2', lang: 'ja', text: '別の言語' }); // another language: not shown
+    t.show('b');
+    await t.service.idle();
+    const context = /<context>\n([\s\S]*?)\n<\/context>/.exec(t.llm.requests[0]!.messages[0]!.content)![1]!.split('\n');
+    expect(context).toEqual(['Sarah: One.', '=> 一。', 'Sarah: Two.']);
+  });
+
   it('adds glossary terms that occur in the text, and only those', async () => {
     const t = setup([{ id: 't1', say: ['The Kestrel rollout slips to Q2.'] }]);
     t.store.addGlossaryEntry({ term: 'Kestrel', note: 'project name, keep in English' });
@@ -268,7 +278,8 @@ describe('TranslationService: language pairs', () => {
 
   it('the system prompt is constant per language pair and names no other language', () => {
     expect(translationSystemPrompt('en', ZH)).toBe(translationSystemPrompt('en', ZH));
-    expect(translationSystemPrompt('ja', 'de')).not.toMatch(/English|Chinese/);
+    // Apart from the one illustration that says it is in English, no language other than the pair is named.
+    expect(translationSystemPrompt('ja', 'de').replace(/Illustrations, in English:[^\n]*/, '')).not.toMatch(/English|Chinese/);
     expect(describeLang('zh-Hans')).toBe('Simplified Chinese (zh-Hans)');
     expect(describeLang('xx-unknown')).toContain('xx-unknown');
   });

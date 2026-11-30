@@ -378,7 +378,11 @@ export class TranslationService {
       const labels = new Map(store.listSpeakers(meetingId).map((s) => [s.speakerKey, speakerLabel(s)]));
       const label = (speakerKey: string): string => labels.get(speakerKey) ?? 'Speaker';
       const items: TranslationItem[] = chunk.map((u) => ({ utterance: u, speaker: label(u.speakerKey) }));
-      const context = store.listUtterancesBefore(chunk[0]!.id, CONTEXT_SENTENCES).map((u) => ({ speaker: label(u.speakerKey), text: u.text }));
+      // Context sentences come with the translation the reader already saw, so wording stays consistent from turn to turn.
+      const context = store.listUtterancesBefore(chunk[0]!.id, CONTEXT_SENTENCES).map((u) => {
+        const translation = store.getTranslation(u.id, lang)?.text;
+        return { speaker: label(u.speakerKey), text: u.text, ...(translation ? { translation } : {}) };
+      });
       out = await translateItems({
         llm: this.deps.llm,
         model: this.model,
@@ -412,11 +416,13 @@ export class TranslationService {
       // translateItems reports model failures in its result; this is a bug or a store error.
       log.error('a translation request could not be made', err);
       const failure = new LlmFailure('failed');
-      out = { failed: chunk.map((u) => ({ item: { utterance: u, speaker: '' }, error: failure })), requests: 0, first: null };
+      out = { failed: chunk.map((u) => ({ item: { utterance: u, speaker: '' }, error: failure })), requests: 0, first: null, droppedChars: 0 };
     } finally {
       for (const u of chunk) this.inflight.delete(pairKey(u.id, lang));
     }
 
+    // Text before the first sentence marker is thrown away, but the user waited for it. Worth knowing; never the text itself.
+    if (out.droppedChars > 80) log.warn(`the model wrote ${out.droppedChars} characters that belong to no sentence before or between the translations`);
     const failedIds = out.failed.map((f) => f.item.utterance.id);
     const error = out.failed[0]?.error ?? null;
     if (error) {

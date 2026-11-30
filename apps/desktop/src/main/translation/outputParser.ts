@@ -31,6 +31,8 @@ export class NumberedOutputParser {
   private readonly started: boolean[];
   private readonly finished: boolean[];
   private sawMarker = false;
+  /** Characters the model wrote that belong to no sentence (a preamble, stray lines). */
+  droppedChars = 0;
 
   constructor(
     private readonly count: number,
@@ -134,7 +136,10 @@ export class NumberedOutputParser {
 
   private emit(raw: string): void {
     const index = this.current;
-    if (index === null) return; // preamble
+    if (index === null) {
+      this.droppedChars += raw.length; // preamble
+      return;
+    }
     let text = raw.replace(/\r/g, '');
     if (this.texts[index] === '') text = text.trimStart();
     if (text === '') return;

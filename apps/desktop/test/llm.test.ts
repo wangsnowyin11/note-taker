@@ -502,6 +502,55 @@ describe('ClaudeSubscriptionClient', () => {
     await llm.dispose();
   });
 
+  it('a warm helper that died while waiting is replaced without the request failing', async () => {
+    // The first helper (the warm one) cannot be written to any more; later ones work.
+    const { sdk, helpers } = fakeSdk((_prompt, n) => (n === 1 ? new Error('ProcessTransport is not ready for writing') : [init, textDelta('你好'), success('你好')]));
+    const llm = subscription(sdk, { poolSize: 1 });
+    llm.prepare(REQ);
+    await new Promise((r) => setTimeout(r, 5));
+    const result = await llm.stream(REQ).result;
+    expect(result.text).toBe('你好');
+    expect(result.detail).toMatchObject({ warm: false, replacedDeadHelper: true });
+    expect(helpers.filter((h) => h.queries.length === 1)).toHaveLength(2);
+    await llm.dispose();
+  });
+
+  it('a helper that stops in the middle of an answer fails the request with its own message; text already shown is not repeated', async () => {
+    let calls = 0;
+    const sdk: AgentSdk = {
+      startup: async () =>
+        ({
+          query: () => {
+            calls++;
+            return Object.assign(
+              (async function* () {
+                yield init as never;
+                yield textDelta('[1] 你') as never;
+                throw new Error('Claude Code process terminated by signal SIGKILL');
+              })(),
+              { close: () => undefined },
+            );
+          },
+          close: () => undefined,
+        }) as never,
+    };
+    const llm = subscription(sdk, { poolSize: 1 });
+    llm.prepare(REQ);
+    await new Promise((r) => setTimeout(r, 5));
+    const stream = llm.stream(REQ);
+    const seen: string[] = [];
+    const err = await failureOf(
+      (async () => {
+        for await (const delta of stream) seen.push(delta);
+      })(),
+    );
+    expect(err.code).toBe('backend-unavailable');
+    expect(err.message).toBe('The Claude helper stopped unexpectedly. Try again.');
+    expect(seen).toEqual(['[1] 你']);
+    expect(calls).toBe(1); // no silent second attempt once text was shown
+    await llm.dispose();
+  });
+
   it('aborts the helper when the request is cancelled', async () => {
     const { sdk, helpers } = fakeSdk(() => [init, textDelta('a'), textDelta('b'), textDelta('c'), success('abc')]);
     const llm = subscription(sdk, { poolSize: 0 });

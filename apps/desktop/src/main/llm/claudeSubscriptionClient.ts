@@ -84,6 +84,8 @@ export function textOnlyOptions(
   };
 }
 
+const HELPER_STOPPED = 'The Claude helper stopped unexpectedly. Try again.';
+
 type Warm = { ready: Promise<WarmQuery>; settled: boolean; spawnMs: number | null; abort: AbortController };
 
 /**
@@ -140,51 +142,69 @@ export class ClaudeSubscriptionClient implements LlmClient {
       if (req.signal?.aborted) throw new LlmFailure('aborted');
       this.touch();
 
-      const key = poolKey(req);
-      const taken = this.pools.get(key)?.shift();
-      const warm = taken ?? this.spawn(req);
-      const wasReady = taken?.settled === true;
+      const taken = this.pools.get(poolKey(req))?.shift();
       this.fill(req); // replace the helper this request uses
 
-      const onAbort = (): void => warm.abort.abort();
-      req.signal?.addEventListener('abort', onAbort, { once: true });
-      const startedAt = this.now();
-      let query: ReturnType<WarmQuery['query']> | null = null;
+      let emitted = false;
+      const emitOnce = (delta: string): void => {
+        emitted = true;
+        emit(delta);
+      };
       try {
-        let handle: WarmQuery;
-        try {
-          handle = await warm.ready;
-        } catch (err) {
-          if (req.signal?.aborted || isAbortError(err)) throw new LlmFailure('aborted');
-          throw new LlmFailure('backend-unavailable', undefined, describe(err));
-        }
-        if (req.signal?.aborted) {
-          handle.close();
-          throw new LlmFailure('aborted');
-        }
-        const waitedForHelperMs = this.now() - startedAt;
-        query = handle.query(promptOf(req));
-        const outcome = await readAnswer(query, emit);
-        return {
-          warm: wasReady,
-          helperStartMs: warm.spawnMs === null ? null : Math.round(warm.spawnMs),
-          waitedForHelperMs: Math.round(waitedForHelperMs),
-          ...outcome,
-        };
+        return await this.answer(req, taken ?? this.spawn(req), taken?.settled === true, emitOnce);
       } catch (err) {
-        if (err instanceof LlmFailure) throw err;
-        if (req.signal?.aborted || isAbortError(err)) throw new LlmFailure('aborted');
-        throw new LlmFailure('backend-unavailable', undefined, describe(err));
-      } finally {
-        req.signal?.removeEventListener('abort', onAbort);
-        // One request per helper: make sure it is gone whatever happened.
-        try {
-          query?.close();
-        } catch {
-          /* already closed */
-        }
+        // A helper that was kept warm can have died while it waited (killed, crashed, the Mac slept).
+        // If it failed before producing any text, the request has lost nothing: run it once on a fresh helper.
+        const died = err instanceof LlmFailure && err.code === 'backend-unavailable';
+        if (!taken || !died || emitted || req.signal?.aborted || this.disposed) throw err;
+        log.warn(`a warm helper was no longer usable (${err.detail ?? 'no detail'}); starting a fresh one`);
+        const retried = await this.answer(req, this.spawn(req), false, emitOnce);
+        return { ...retried, replacedDeadHelper: true };
       }
     });
+  }
+
+  /** One request on one helper. Throws `LlmFailure`; `backend-unavailable` when the helper could not start or stopped. */
+  private async answer(req: LlmRequest, warm: Warm, wasReady: boolean, emit: (delta: string) => void): Promise<Record<string, number | boolean | string | null>> {
+    const onAbort = (): void => warm.abort.abort();
+    req.signal?.addEventListener('abort', onAbort, { once: true });
+    const startedAt = this.now();
+    let query: ReturnType<WarmQuery['query']> | null = null;
+    try {
+      let handle: WarmQuery;
+      try {
+        handle = await warm.ready;
+      } catch (err) {
+        if (req.signal?.aborted || isAbortError(err)) throw new LlmFailure('aborted');
+        throw new LlmFailure('backend-unavailable', undefined, describe(err));
+      }
+      if (req.signal?.aborted) {
+        handle.close();
+        throw new LlmFailure('aborted');
+      }
+      const waitedForHelperMs = this.now() - startedAt;
+      query = handle.query(promptOf(req));
+      const outcome = await readAnswer(query, emit);
+      return {
+        warm: wasReady,
+        helperStartMs: warm.spawnMs === null ? null : Math.round(warm.spawnMs),
+        waitedForHelperMs: Math.round(waitedForHelperMs),
+        ...outcome,
+      };
+    } catch (err) {
+      if (err instanceof LlmFailure) throw err;
+      if (req.signal?.aborted || isAbortError(err)) throw new LlmFailure('aborted');
+      // It had started: this is a helper that stopped while answering (or before it could be written to).
+      throw new LlmFailure('backend-unavailable', HELPER_STOPPED, describe(err));
+    } finally {
+      req.signal?.removeEventListener('abort', onAbort);
+      // One request per helper: make sure it is gone whatever happened.
+      try {
+        query?.close();
+      } catch {
+        /* already closed */
+      }
+    }
   }
 
   async dispose(): Promise<void> {
@@ -322,7 +342,7 @@ export async function readAnswer(messages: AsyncIterable<SDKMessage>, emit: (del
         break;
     }
   }
-  throw new LlmFailure('backend-unavailable', undefined, 'the helper ended without a result');
+  throw new LlmFailure('backend-unavailable', HELPER_STOPPED, 'the helper ended without a result');
 }
 
 const NOT_LOGGED_IN = /not logged in|please run \/login|invalid api key|login reached its time limit|oauth token (has )?(expired|revoked)|authentication_error/i;
