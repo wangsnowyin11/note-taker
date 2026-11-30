@@ -306,6 +306,7 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       setVisible: vi.fn(async (visible: boolean) => ({ visible })),
       expand: vi.fn(async () => ({ visible: false })),
       setInteractive: vi.fn(async () => undefined),
+      showMainWindow: vi.fn(async (_view: 'live' | 'settings') => undefined),
     },
     hotkeys: { getStatus: vi.fn(async () => []), setSuspended: vi.fn(async () => []) },
     ui: { subscribe: () => () => undefined },

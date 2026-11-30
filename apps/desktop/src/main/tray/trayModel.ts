@@ -2,7 +2,7 @@
  * What the menu-bar (tray) item shows for a session state. Pure, so the
  * mapping is unit-tested; `tray.ts` turns it into an Electron Tray.
  */
-import type { SessionSnapshot, SessionStatus } from '@shared/domain';
+import type { SessionError, SessionSnapshot, SessionStatus } from '@shared/domain';
 
 /** `working` covers starting and stopping: not yet, or no longer, listening. */
 export type TrayState = 'idle' | 'working' | 'listening' | 'reconnecting' | 'error';
@@ -45,10 +45,26 @@ const STATUS_LABEL: Record<SessionStatus, string> = {
   error: 'Stopped: something went wrong',
 };
 
-export function trayModel(session: Pick<SessionSnapshot, 'status' | 'mode' | 'keepingRawAudio'>, overlayVisible: boolean): TrayModel {
+/** One short line per error code: what stopped the session, in the menu bar's own words. */
+export const TRAY_ERROR_LABEL: Record<SessionError['code'], string> = {
+  'pipeline-unavailable': 'Stopped: live captions are not available in this build',
+  'mic-permission': 'Stopped: the microphone is not allowed',
+  'system-audio-permission': 'Stopped: system audio capture is not allowed',
+  'audio-failed': 'Stopped: audio capture failed',
+  'stt-auth': 'Stopped: the speech service key is missing or was not accepted',
+  'stt-failed': 'Stopped: the speech service could not be reached',
+  'replay-failed': 'Stopped: the replay log could not be played',
+  internal: 'Stopped: something went wrong',
+};
+
+export function trayModel(
+  session: Pick<SessionSnapshot, 'status' | 'mode' | 'keepingRawAudio'> & Partial<Pick<SessionSnapshot, 'error'>>,
+  overlayVisible: boolean,
+): TrayModel {
   const { status } = session;
   const running = status !== 'idle' && status !== 'error';
   let statusLabel = STATUS_LABEL[status];
+  if (status === 'error' && session.error) statusLabel = TRAY_ERROR_LABEL[session.error.code] ?? STATUS_LABEL.error;
   if (running && session.mode === 'replay') statusLabel += ' (replay)';
   if (running && session.keepingRawAudio) statusLabel += ' · keeping audio';
   return {

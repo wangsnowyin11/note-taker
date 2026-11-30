@@ -5,7 +5,7 @@
  */
 import { join } from 'node:path';
 import { app, globalShortcut, type BrowserWindow } from 'electron';
-import type { OverlayState } from '@shared/commands';
+import { IPC_MENU_CHANNEL, type MainWindowView, type OverlayState } from '@shared/commands';
 import { IDLE_SESSION, type SessionSnapshot } from '@shared/domain';
 import { HOTKEY_INFO, type HotkeyAction, type HotkeyStatus } from '@shared/hotkeys';
 import type { SettingsView } from '@shared/settings';
@@ -20,7 +20,7 @@ import type { SessionController } from './session/sessionController';
 import type { SettingsStore } from './settings/settingsStore';
 import { TrayItemView } from './tray/tray';
 import { trayModel, type TrayItemId, type TrayModel } from './tray/trayModel';
-import { broadcastUi, confirmStopAndClose, createMainWindow, getMainWindow } from './windows';
+import { broadcastUi, confirmStopAndClose, createMainWindow, getMainWindow, onPageGone } from './windows';
 
 const log = createLogger('shell');
 
@@ -46,7 +46,8 @@ export type Shell = {
   };
   hotkeys: {
     getStatus(): HotkeyStatus[];
-    setSuspended(suspended: boolean): HotkeyStatus[];
+    /** `owner` is the id of the page that asked; its suspension ends when that page goes away. */
+    setSuspended(suspended: boolean, owner: number): HotkeyStatus[];
     /**
      * Hook for a hotkey whose action is implemented elsewhere. Workstream F
      * (translation) calls `setHandler('translateLatest', …)`; until then the
@@ -54,6 +55,8 @@ export type Shell = {
      */
     setHandler(action: HotkeyAction, handler: () => void): void;
   };
+  /** Brings the full window to the front on a view (used by the overlay's error message). */
+  showMainWindowAt(view: MainWindowView): void;
   /** Call with every session snapshot the controller broadcasts. */
   sessionChanged(session: SessionSnapshot): void;
   /** Call after settings were changed: applies them and tells every window. */
@@ -174,6 +177,8 @@ export function createShell(deps: ShellDeps): Shell {
       if (s.state === 'unavailable') log.warn(`hotkey ${s.accelerator} (${s.action}) is taken by another app or the system`);
     }
   };
+  // M2-D-01: a window that closes, reloads or crashes while it records a shortcut gives the hotkeys back.
+  onPageGone((pageId) => void hotkeys.release(pageId));
   reportUnavailable(hotkeys.apply(settings.get().hotkeys));
   refreshTray();
 
@@ -193,8 +198,14 @@ export function createShell(deps: ShellDeps): Shell {
     },
     hotkeys: {
       getStatus: () => hotkeys.status(),
-      setSuspended: (suspended) => hotkeys.setSuspended(suspended),
+      setSuspended: (suspended, owner) => hotkeys.setSuspended(suspended, owner),
       setHandler: (action, handler) => void hotkeyHandlers.set(action, handler),
+    },
+    showMainWindowAt: (view) => {
+      const win = showMainWindow();
+      const action = view === 'settings' ? 'open-settings' : 'open-live';
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => win.webContents.send(IPC_MENU_CHANNEL, action));
+      else win.webContents.send(IPC_MENU_CHANNEL, action);
     },
     sessionChanged: (next) => {
       session = next;

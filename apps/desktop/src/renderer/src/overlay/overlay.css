@@ -33,8 +33,21 @@
   --speaker-8: #b3a4ff;
 }
 
+/*
+ * The window itself is transparent. "Opacity" in Settings fades only the strip's
+ * background (--overlay-bg-alpha); the bar and every turn sit on their own backing
+ * (--overlay-backing-alpha, never below 0.88), so text keeps its contrast over a
+ * white page as well as over a dark one.
+ */
+:root[data-window='overlay'],
 :root[data-window='overlay'] body {
-  background: var(--bg);
+  background: transparent;
+}
+
+:root[data-window='overlay'] {
+  --overlay-rgb: 22 22 21;
+  /* A little lighter than in the full window: the in-progress line is the one being read. */
+  --text-partial: #aaa9a3;
 }
 
 .overlay {
@@ -42,6 +55,9 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
+  border-radius: 10px;
+  overflow: hidden;
+  background: rgb(var(--overlay-rgb) / var(--overlay-bg-alpha, 0.9));
 }
 
 /* The bar is the handle the window is dragged by; its buttons are not. */
@@ -53,6 +69,7 @@
   height: 26px;
   padding: 0 6px 0 12px;
   font-size: 12px;
+  background: rgb(var(--overlay-rgb) / var(--overlay-backing-alpha, 0.9));
   -webkit-app-region: drag;
   user-select: none;
 }
@@ -104,12 +121,52 @@
   padding-bottom: 6px;
 }
 
+.overlay-turn {
+  flex: none;
+  /* The backing hugs the text: a short line does not darken the whole width of the strip. */
+  width: fit-content;
+  max-width: 100%;
+  border-radius: 8px;
+  background: rgb(var(--overlay-rgb) / var(--overlay-backing-alpha, 0.9));
+}
+
 .overlay-captions .turn {
   width: 100%;
   max-width: none;
   margin: 0;
   padding: 2px 14px;
+}
+
+/* Why the session stopped, when the overlay may be the only window on screen. */
+.overlay-error {
   flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 6px 4px 12px;
+  font-size: 13px;
+  line-height: 1.35;
+  background: color-mix(in srgb, var(--error-bg) 92%, transparent);
+  border-top: 1px solid var(--error-border);
+  border-bottom: 1px solid var(--error-border);
+}
+
+.overlay-error p {
+  flex: 1;
+  min-width: 0;
+}
+
+.overlay-action {
+  flex: none;
+  padding: 2px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--accent);
+  color: var(--accent-text);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .overlay-empty {

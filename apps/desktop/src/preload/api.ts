@@ -96,6 +96,7 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
       setVisible: (visible) => call('overlay.setVisible', visible),
       expand: () => call('overlay.expand'),
       setInteractive: (interactive) => call('overlay.setInteractive', interactive),
+      showMainWindow: (view) => call('window.showMain', view),
     },
     hotkeys: {
       getStatus: () => call('hotkeys.getStatus'),

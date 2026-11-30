@@ -215,6 +215,7 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.overlay.setInteractive(true);
   void api.hotkeys.getStatus();
   void api.hotkeys.setSuspended(true);
+  void api.overlay.showMainWindow('settings');
 }
 
 describe('preload bridge', () => {
@@ -235,6 +236,7 @@ describe('preload bridge', () => {
         'overlay.setVisible',
         'overlay.expand',
         'overlay.setInteractive',
+        'overlay.showMainWindow',
         'hotkeys.getStatus',
         'hotkeys.setSuspended',
         'system.openPrivacySettings',
@@ -359,6 +361,9 @@ describe('additions after M1', () => {
       expect(() => validators[name](undefined)).toThrow('Invalid request');
     }
     expect(() => validators['overlay.expand']({ everything: true })).toThrow('Invalid request');
+    expect(validators['window.showMain']('settings')).toBe('settings');
+    expect(validators['window.showMain']('live')).toBe('live');
+    expect(() => validators['window.showMain']('meetings')).toThrow('Invalid request');
   });
 
   it('accepts only the known privacy panes', () => {
@@ -423,7 +428,7 @@ describe('main command registration', () => {
       handlers,
       () => trusted,
     );
-    return { channels, calls, invoke: (name: CommandName, raw?: unknown) => channels.get(commandChannel(name))!({}, raw) };
+    return { channels, calls, invoke: (name: CommandName, raw?: unknown) => channels.get(commandChannel(name))!({ sender: { id: 7 } }, raw) };
   }
 
   it('registers exactly the contract channels, matching what the preload invokes', () => {
@@ -431,6 +436,15 @@ describe('main command registration', () => {
     const ipc = fakeIpcRenderer();
     exerciseApi(createApi(ipc as never));
     expect([...channels.keys()].sort()).toEqual(ipc.invoke.mock.calls.map((call) => call[0]).sort());
+  });
+
+  it('tells a handler which page called, so a page-bound request can end with that page', async () => {
+    const channels = new Map<string, Invoke>();
+    const seen: unknown[] = [];
+    const handlers = Object.fromEntries(COMMAND_NAMES.map((name) => [name, (_req: unknown, context: unknown) => void seen.push(context)])) as unknown as CommandHandlers;
+    registerCommandHandlers({ handle: (channel: string, fn: Invoke) => void channels.set(channel, fn) } as never, handlers, () => true);
+    await channels.get(commandChannel('hotkeys.setSuspended'))!({ sender: { id: 42 } }, true);
+    expect(seen).toEqual([{ senderId: 42 }]);
   });
 
   it('has a validator for every command', () => {

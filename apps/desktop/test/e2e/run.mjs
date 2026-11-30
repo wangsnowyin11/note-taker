@@ -45,11 +45,35 @@ function writeToneWav(file, seconds = 6) {
 const tone = join(work, 'tone.wav');
 writeToneWav(tone);
 
+/**
+ * A replay log for the M2-D-07 check: 24 turns of different lengths within two seconds, then
+ * nothing for two minutes. While it plays at 1x the list is following the live edge and no
+ * caption arrives, so any movement after a translate click is caused by that click alone.
+ */
+function writeQuietReplay(file) {
+  const lines = [JSON.stringify({ replay: 1, title: 'e2e quiet replay', scenario: 'online', sourceLang: 'en' })];
+  const speaker = (n) => ({ speakerKey: `ch1:${n}`, displayName: null, isSelf: false, ordinal: n + 1 });
+  for (let i = 0; i < 24; i++) {
+    const id = `q${i}`;
+    const at = 100 + i * 100;
+    // Sixteen two-line turns fill the list; the last eight are 3 characters apart around the width of one line
+    // (about 100 characters in the default window), so the fake translation's 10 extra characters give one of them a second line.
+    const text = ('ab cd ef gh ij kl mn op qr st uv wx yz '.repeat(8)).slice(0, i < 16 ? 150 : 88 + (i - 16) * 3).trim() + '.';
+    lines.push(JSON.stringify({ atMs: at, event: { type: 'turn.started', meetingId: 'replay', turn: { id, meetingId: 'replay', speakerKey: `ch1:${i % 3}`, sourceLang: 'en', startMs: at, endMs: null, displayLang: 'source' }, speaker: speaker(i % 3) } }));
+    lines.push(JSON.stringify({ atMs: at + 50, event: { type: 'utterance.final', meetingId: 'replay', turnId: id, utterance: { id: `${id}u`, turnId: id, startMs: at, endMs: at + 50, text } } }));
+  }
+  lines.push(JSON.stringify({ atMs: 120000, event: { type: 'turn.started', meetingId: 'replay', turn: { id: 'qz', meetingId: 'replay', speakerKey: 'ch1:0', sourceLang: 'en', startMs: 120000, endMs: null, displayLang: 'source' }, speaker: speaker(0) } }));
+  writeFileSync(file, lines.join('\n') + '\n');
+}
+const quietReplay = join(work, 'quiet.jsonl');
+writeQuietReplay(quietReplay);
+
 const mainPort = port + 500;
 let appLog = '';
 /** Starts the app on the throwaway data directory. `--inspect` lets the checks read window state from the main process. */
-function launchApp(extraEnv = {}) {
+function launchApp(extraEnv = {}, cwd = undefined) {
   const child = spawn(electronBin, [`--inspect=${mainPort}`, root, `--remote-debugging-port=${port}`], {
+    ...(cwd ? { cwd } : {}),
     env: {
       ...process.env,
       NOTE_TAKER_USER_DATA: userData,
@@ -639,8 +663,8 @@ try {
     await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the reopened window');
   };
 
-  // docs/m2/test-report.md, M2-D-01. Settings switches every global hotkey off while a shortcut is
-  // being recorded; the window going away in that state must switch them back on.
+  // M2-D-01 (fixed). Settings switches every global hotkey off while a shortcut is being recorded;
+  // the window going away in that state (closed, reloaded) switches them back on.
   await check('hotkeys: closing the window while a shortcut is being recorded does not leave them switched off', async () => {
     let states = null;
     try {
@@ -654,12 +678,20 @@ try {
       await page(`await ${api}.hotkeys.setSuspended(false);`);
     }
     assert(states.length > 0 && states.every((s) => !s.endsWith(':suspended')), `after the window closed: ${states.join(', ')}`);
-  }, 'M2-D-01');
+    // The same for a reload of the page that was recording.
+    await page(`await ${api}.hotkeys.setSuspended(true);`);
+    assert((await main.page(`return T.describe().hotkeys[0].state;`)) === 'suspended', 'recording did not suspend the hotkeys');
+    await send('Page.reload');
+    await main.until(`return T.describe().hotkeys.filter((h) => h.accelerator).every((h) => h.state !== 'suspended');`, 'the hotkeys to come back after a reload');
+    await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the reloaded window');
+  });
 
-  // docs/m2/test-report.md, M2-D-02. A start from the menu bar or a hotkey with no window open shows
-  // the overlay; when that start fails the overlay is the only place that can say why.
+  // M2-D-02 (fixed). A start from the menu bar or a hotkey with no window open shows the overlay;
+  // when that start fails the overlay says why and leads to the place to fix it, and so does the menu-bar item.
   await check('overlay: a Start that fails with only the overlay on screen says why', async () => {
     let text = '';
+    let trayLabel = '';
+    let opened = null;
     try {
       await page(`await ${api}.settings.set({ sttProvider: 'deepgram' });`); // no key is stored
       await main.page(`fullWin().close(); return true;`);
@@ -670,13 +702,24 @@ try {
       await sleep(500);
       const strip = await overlayWindow();
       text = await strip.page(`return document.body.innerText;`);
+      trayLabel = await main.page(`return T.describe().tray.statusLabel;`);
+      // The action opens the full window on Settings and leaves the overlay where it is.
+      await strip.page(`[...document.querySelectorAll('[data-testid=overlay-error] button')].find((b) => b.textContent.trim() === 'Open Settings').click();`);
+      await main.until(`return !!fullWin();`, 'the full window to open from the overlay');
+      full.close();
+      full = await fullWindow();
+      ({ send, page, until } = full);
+      await until(`return document.querySelector('h1')?.textContent === 'Settings';`, 'the full window to open on Settings');
+      opened = await main.page(`return { overlayStillVisible: overlayWin().isVisible() };`);
       strip.close();
     } finally {
-      await reopenFullWindow();
+      if (!opened) await reopenFullWindow();
       await page(`await ${api}.settings.set({ sttProvider: 'mock' }); await ${api}.overlay.setVisible(false);`);
     }
-    assert(/key|Settings/i.test(text), `the overlay shows only: ${text.replace(/\s+/g, ' ').trim()}`);
-  }, 'M2-D-02');
+    assert(/speech service key is missing or was not accepted/i.test(text) && /Open Settings/.test(text), `the overlay shows only: ${text.replace(/\s+/g, ' ').trim()}`);
+    assert(/speech service key/.test(trayLabel), `the menu-bar item says "${trayLabel}"`);
+    assert(opened?.overlayStillVisible, 'the overlay went away');
+  });
 
   await check('overlay: position, size and settings persist across a restart', async () => {
     assert(overlay, 'the overlay did not open');
@@ -691,7 +734,8 @@ try {
     const saved = JSON.parse(readFileSync(join(userData, 'overlay-window.json'), 'utf8'));
     assert(Object.values(saved.byDisplay).some((r) => r.x === moved.x && r.y === moved.y && r.width === 520 && r.height === 180), JSON.stringify(saved));
 
-    app = launchApp();
+    // The relaunch also plays the quiet replay used by the next check.
+    app = launchApp({ NOTE_TAKER_REPLAY: quietReplay, NOTE_TAKER_REPLAY_SPEED: '1' });
     full = await fullWindow();
     ({ send, page, until } = full);
     main = await mainProcess();
@@ -700,13 +744,106 @@ try {
     await page(`await ${api}.overlay.setVisible(true);`);
     overlay = await overlayWindow();
     await overlay.until(`return !!document.querySelector('[data-testid=overlay]');`, 'the overlay page after the restart');
-    const again = await main.page(`const w = overlayWin(); return { bounds: w.getBounds(), opacity: Math.round(w.getOpacity() * 100) / 100 };`);
+    const again = await main.page(`const w = overlayWin(); return { bounds: w.getBounds(), windowOpacity: w.getOpacity() };`);
     assert(JSON.stringify(again.bounds) === JSON.stringify(moved), `was ${JSON.stringify(moved)}, now ${JSON.stringify(again.bounds)}`);
-    assert(again.opacity === 0.6, `opacity ${again.opacity}`);
+    // M2-D-10: opacity fades the strip's background only; the window itself, and so the text, stays solid.
+    const look = await overlay.page(`const o = document.querySelector('[data-testid=overlay]');
+      return { bg: o.style.getPropertyValue('--overlay-bg-alpha'), backing: o.style.getPropertyValue('--overlay-backing-alpha'), painted: getComputedStyle(o).backgroundColor };`);
+    assert(again.windowOpacity === 1 && look.bg === '0.6' && Number(look.backing) >= 0.88 && /0\.6\)$/.test(look.painted), JSON.stringify({ again, look }));
     await overlay.until(`return document.querySelector('[data-testid=overlay]').style.getPropertyValue('--caption-size') === '22.1px';`, 'the saved text size');
     const hotkeys = await page(`return (await ${api}.settings.get()).settings.hotkeys;`);
     assert(hotkeys.translateLatest === 'Control+Alt+Shift+Y', JSON.stringify(hotkeys));
+    await page(`await ${api}.overlay.setVisible(false);`);
     overlay.close();
+  });
+
+  // M2-D-07 (fixed). Deterministic: the quiet replay is running (the list follows the live edge) and
+  // no caption arrives for two minutes, so the translate click is the only thing that changes a height.
+  await check('caption list: at the live edge, a turn that gets longer or shorter does not move the turns above it', async () => {
+    // All 24 turns have arrived (the burst takes 2.5 s); from here on the log is silent for two minutes.
+    await until(`return [...document.querySelectorAll('[data-testid=turn]')].some((t) => t.dataset.turnId.endsWith('q23')) && document.querySelector('[data-testid=session-status]').dataset.status === 'listening';`, 'the quiet replay on screen');
+    await sleep(1000); // every row measured
+    const r = await page(`
+      const list = document.querySelector('.captions-scroll');
+      const turns = () => [...document.querySelectorAll('[data-testid=turn]')];
+      const byId = (id) => turns().find((t) => t.dataset.turnId === id);
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const snap = (id) => { const all = turns(); const i = all.findIndex((t) => t.dataset.turnId === id);
+        return { h: byId(id).getBoundingClientRect().height, scroll: list.scrollTop, max: list.scrollHeight - list.clientHeight,
+          sentences: document.querySelectorAll('.sentence').length, partials: document.querySelectorAll('.partial').length,
+          above: Object.fromEntries(all.slice(0, i).map((t) => [t.dataset.turnId, t.getBoundingClientRect().top])) }; };
+      const moved = (a, b) => Math.max(0, ...Object.keys(a.above).filter((id) => id in b.above).map((id) => Math.abs(a.above[id] - b.above[id])));
+      const toggle = async (id, display) => { byId(id).querySelector('[data-testid=translate-button]').click();
+        for (let i = 0; i < 100; i++) { const t = byId(id); if (!t) return false; if (t.dataset.display === display && !t.querySelector('[data-testid=translate-button]').dataset.busy) break; await wait(50); }
+        await wait(600); return !!byId(id); };
+      const atStart = { scroll: list.scrollTop, max: list.scrollHeight - list.clientHeight, jump: !!document.querySelector('.jump-to-live'), turns: turns().length };
+      // Turns on screen with at least two turns above them and one below (not the last: that one is the live edge itself),
+      // nearest the bottom first.
+      const top = list.getBoundingClientRect().top;
+      const candidates = turns().slice(2, -1).filter((t) => t.getBoundingClientRect().top >= top).map((t) => t.dataset.turnId).reverse();
+      let found = null;
+      for (const id of candidates) {
+        if (!byId(id)) continue; // scrolled out of the rendered range meanwhile
+        const before = snap(id);
+        if (!(await toggle(id, 'preferred'))) continue;
+        const longer = snap(id);
+        if (longer.h - before.h < 20) { await toggle(id, 'source'); continue; }
+        if (!(await toggle(id, 'source'))) continue;
+        const shorter = snap(id);
+        // Once more from exactly the bottom: grow, press End (jump to live) so the list is pinned with the long
+        // text in place, then shrink. Nothing above may move: the list keeps empty room under its last line instead.
+        if (!(await toggle(id, 'preferred'))) continue;
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+        await wait(400);
+        const pinned = snap(id);
+        if (!(await toggle(id, 'source'))) continue;
+        const afterPinned = snap(id);
+        const slack = parseFloat(document.querySelector('.captions-slack').style.height) || 0;
+        const fromBottom = { pinnedAtBottom: Math.abs(pinned.scroll - pinned.max) <= 1, movedOnShrinkFromBottom: moved(pinned, afterPinned), slack, scrollKept: Math.abs(pinned.scroll - afterPinned.scroll) <= 0.5 };
+        found = { ...fromBottom, id, grewBy: longer.h - before.h, shrankBy: longer.h - shorter.h, movedOnGrow: moved(before, longer), movedOnShrink: moved(longer, shorter), movedOverall: moved(before, shorter),
+          compared: Object.keys(before.above).length, scroll: [before.scroll, longer.scroll, shorter.scroll], sentences: [before.sentences, longer.sentences, shorter.sentences], partials: before.partials + longer.partials + shorter.partials };
+        break;
+      }
+      return { atStart, found, tried: candidates.length, stillFollowing: !document.querySelector('.jump-to-live'), status: document.querySelector('[data-testid=session-status]').dataset.status };`);
+    assert(Math.abs(r.atStart.scroll - r.atStart.max) <= 1 && r.atStart.max > 0 && !r.atStart.jump, `the list was not at the live edge: ${JSON.stringify(r.atStart)}`);
+    assert(r.found, `no turn changed height among ${r.tried} tried`);
+    console.log(`      turn grew by ${r.found.grewBy}px then shrank by ${r.found.shrankBy}px; the ${r.found.compared} turns above moved ${r.found.movedOnGrow}px and ${r.found.movedOnShrink}px`);
+    assert(r.found.compared >= 2 && r.found.movedOnGrow <= 0.5 && r.found.movedOnShrink <= 0.5 && r.found.movedOverall <= 0.5, JSON.stringify(r.found));
+    console.log(`      shrinking from exactly the bottom: turns above moved ${r.found.movedOnShrinkFromBottom}px; ${r.found.slack}px of room kept under the last line`);
+    assert(r.found.pinnedAtBottom && r.found.movedOnShrinkFromBottom <= 0.5 && r.found.scrollKept && r.found.slack >= 20, JSON.stringify(r.found));
+    assert(new Set(r.found.sentences).size === 1 && r.found.partials === 0, `captions changed during the measurement: ${JSON.stringify(r.found)}`);
+    assert(r.status === 'listening' && r.stillFollowing, `no longer following: ${JSON.stringify(r)}`);
+    await stop();
+    await until(`return (await ${api}.session.getState()).status === 'idle';`, 'the quiet replay to stop');
+  });
+
+  const relaunch = async (env, cwd) => {
+    full.close();
+    main.close();
+    await quitApp();
+    app = launchApp(env, cwd);
+    full = await fullWindow();
+    ({ send, page, until } = full);
+    main = await mainProcess();
+    await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer after a relaunch');
+  };
+
+  // M2-D-08 (fixed).
+  await check('launch replay: a path relative to the app directory is found from any working directory', async () => {
+    const before = await page(`return (await ${api}.meetings.list()).filter((m) => m.title.startsWith('Sample: mixed')).length;`);
+    await relaunch({ NOTE_TAKER_REPLAY: 'fixtures/replay/mixed-language.jsonl', NOTE_TAKER_REPLAY_SPEED: '20' }, '/');
+    await until(`return (await ${api}.meetings.list()).filter((m) => m.title.startsWith('Sample: mixed')).length === ${before} + 1 && (await ${api}.session.getState()).status === 'idle';`, 'the replay to run');
+    assert((await page(`return document.querySelectorAll('[data-testid=turn]').length;`)) === 6, 'the replayed turns are not on screen');
+  });
+
+  await check('launch replay: a log that cannot be read shows the replay-failed banner, and saves no meeting', async () => {
+    const before = await page(`return (await ${api}.meetings.list()).length;`);
+    await relaunch({ NOTE_TAKER_REPLAY: 'fixtures/replay/no-such-log.jsonl' }, '/');
+    await until(`return document.querySelector('[data-testid=session-error]')?.dataset.errorCode === 'replay-failed';`, 'the replay-failed banner');
+    const seen = await page(`return { banner: document.querySelector('[data-testid=session-error]').textContent, status: document.querySelector('[data-testid=session-status]').textContent, meetings: (await ${api}.meetings.list()).length };`);
+    assert(/could not be played/.test(seen.banner) && seen.banner.includes(join(root, 'fixtures/replay/no-such-log.jsonl')), seen.banner);
+    assert(seen.meetings === before, `meetings ${before} -> ${seen.meetings}`);
+    assert(/replay log could not be played/.test(await main.page(`return T.describe().tray.statusLabel;`)), 'the menu-bar item does not name the replay failure');
   });
 } finally {
   full.close();
