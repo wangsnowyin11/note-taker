@@ -149,5 +149,18 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
       meetings: (req) => call('meetings.search', req),
     },
     /* ---- end "After the meeting" ---- */
+    /* ---- M4-A ---- */
+    setup: {
+      getStatus: () => call('setup.getStatus'),
+      setProgress: (patch) => call('setup.setProgress', patch),
+      testCapture: (req) => call('setup.testCapture', req),
+      verifySpeech: () => call('setup.verifySpeech'),
+      soundCheck: (action) => call('setup.soundCheck', action),
+      copySignInCommand: () => call('setup.copySignInCommand'),
+    },
+    audio: {
+      getState: () => call('audio.getState'),
+    },
+    /* ---- end M4-A ---- */
   };
 }

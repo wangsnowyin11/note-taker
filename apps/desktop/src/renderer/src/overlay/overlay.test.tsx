@@ -22,6 +22,7 @@ import { App } from '../App';
 import { HotkeySettings, OverlaySettings } from '../components/OverlaySettings';
 import { OverlayApp, OVERLAY_TURNS, TEXT_BACKING_MIN_ALPHA } from './OverlayApp';
 import { planOverlayFit } from './overlayFit';
+import { fakeSetupApi } from '../components/onboarding/testSupport'; // M4-A
 
 afterEach(cleanup);
 
@@ -75,6 +76,7 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       copy: vi.fn(async () => undefined),
       export: vi.fn(async () => ({ saved: true, path: '/tmp/x.md' })),
     },
+    ...fakeSetupApi(), // M4-A
     search: { meetings: vi.fn(async (req: { query: string }): Promise<SearchResults> => ({ query: req.query, groups: [], truncated: false })) },
     menu: { subscribe: () => () => undefined },
     overlay: {

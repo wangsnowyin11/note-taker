@@ -2,7 +2,7 @@
  * App-level state: the session snapshot plus the transcript of the meeting in
  * session (kept on screen after Stop until another session starts).
  */
-import { IDLE_SESSION, type AppEvent, type MeetingDetail, type SessionSnapshot } from '@shared/index';
+import { IDLE_SESSION, type AppEvent, type MeetingDetail, type MeetingId, type SessionSnapshot } from '@shared/index';
 import { emptyTranscript, transcriptReducer, type TranscriptState } from './transcript';
 
 export type AppState = {
@@ -10,11 +10,20 @@ export type AppState = {
   live: TranscriptState;
 };
 
-export type AppAction = { kind: 'event'; event: AppEvent } | { kind: 'hydrate'; detail: MeetingDetail };
+export type AppAction =
+  | { kind: 'event'; event: AppEvent }
+  | { kind: 'hydrate'; detail: MeetingDetail }
+  /** M4-A: the meeting was deleted (onboarding's sound check); its transcript must not stay in the live view. */
+  | { kind: 'forget'; meetingId: MeetingId };
 
 export const INITIAL_APP_STATE: AppState = { session: IDLE_SESSION, live: emptyTranscript() };
 
 export function appReducer(state: AppState, action: AppAction): AppState {
+  if (action.kind === 'forget') {
+    // Only a meeting that is over: one in session keeps its transcript.
+    if (state.live.meetingId !== action.meetingId || state.session.meetingId === action.meetingId) return state;
+    return { ...state, live: emptyTranscript() };
+  }
   if (action.kind === 'event' && action.event.type === 'session.state') {
     const session = action.event.session;
     let live = state.live;

@@ -1,4 +1,4 @@
-import type { PrivacyPaneId, SessionError } from '@shared/index';
+import type { OnboardingStepId, PrivacyPaneId, SessionError } from '@shared/index';
 import { errorCopy, type ErrorAction } from '../lib/errors';
 import { stripTransport } from '../lib/failures';
 
@@ -9,6 +9,9 @@ type Props = {
   /** Opens the macOS privacy pane where the missing permission is granted. */
   onOpenPrivacy: (pane: PrivacyPaneId) => void;
   onDismiss: () => void;
+  /** M4-A: the step of guided setup that deals with this error (from the setup status), and the way there. */
+  setupStep?: OnboardingStepId | null;
+  onOpenSetup?: (step: OnboardingStepId) => void;
 };
 
 const ACTION_LABEL: Record<ErrorAction, string> = {
@@ -19,7 +22,7 @@ const ACTION_LABEL: Record<ErrorAction, string> = {
 };
 
 /** Explains a failed session and offers the next step. Sits above the captions without covering them. */
-export function ErrorBanner({ error, onRetry, onOpenSettings, onOpenPrivacy, onDismiss }: Props): React.JSX.Element {
+export function ErrorBanner({ error, onRetry, onOpenSettings, onOpenPrivacy, onDismiss, setupStep, onOpenSetup }: Props): React.JSX.Element {
   const copy = errorCopy(error);
   const run: Record<ErrorAction, () => void> = {
     retry: onRetry,
@@ -52,6 +55,12 @@ export function ErrorBanner({ error, onRetry, onOpenSettings, onOpenPrivacy, onD
             {ACTION_LABEL[action]}
           </button>
         ))}
+        {/* M4-A: guided setup shows what is missing and tests it. */}
+        {setupStep && onOpenSetup && (
+          <button type="button" className="button" data-testid="error-open-setup" onClick={() => onOpenSetup(setupStep)}>
+            Check setup
+          </button>
+        )}
         <button type="button" className="button" onClick={onDismiss}>
           Dismiss
         </button>

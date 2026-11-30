@@ -66,6 +66,11 @@ function platform(helper: string | null = null): Platform {
     secureStore: secrets,
     openPrivacySettings: async () => {},
     overlay: { windowOptions: () => ({}), raise: () => {}, setCaptureExcluded: () => {} },
+    // M4-A
+    permissions: { microphone: () => 'granted', systemAudio: async () => 'granted' },
+    sound: { play: () => ({ done: Promise.resolve(), stop: () => {} }), synthesizeSpeech: async () => false },
+    claudeBinary: () => null,
+    shellCommand: (executable, args) => [executable, ...args].join(' '),
   };
 }
 

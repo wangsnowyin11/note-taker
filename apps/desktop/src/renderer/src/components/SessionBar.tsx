@@ -26,6 +26,8 @@ type Props = {
   showStart?: boolean;
   /** M3: something to show next to Stop while a session runs (the bookmark button). */
   whileRunning?: React.ReactNode;
+  /** M4-A: the input level meter, next to the listening indicator. */
+  levels?: React.ReactNode;
 };
 
 /**
@@ -36,7 +38,7 @@ type Props = {
  *    window those two are the tabs of the strip right above the bar instead);
  *  - always, on the right: the listening indicator and the privacy note.
  */
-export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist, whileRunning, showStart = true }: Props): React.JSX.Element {
+export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist, whileRunning, levels, showStart = true }: Props): React.JSX.Element {
   const [scenario, setScenario] = useState<Scenario | null>(null);
   const [title, setTitle] = useState('');
   const active = isSessionActive(session);
@@ -117,6 +119,7 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
       )}
 
       <div className="indicator-group">
+        {levels}
         <ListeningIndicator session={session} />
         <PrivacyNote />
       </div>

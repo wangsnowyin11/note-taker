@@ -3,7 +3,7 @@
  * the window. All network access and all storage live in this process.
  */
 import { join } from 'node:path';
-import { app, dialog, ipcMain } from 'electron';
+import { app, clipboard, dialog, ipcMain } from 'electron';
 import { replayFromCommandLine, startLaunchReplay } from './cli';
 import { installMenu } from './devMenu';
 import { createInsightsFake, INSIGHTS_LATENCY_FILE_NAME, InsightsLatencyLog, InsightsService } from './insights';
@@ -20,6 +20,11 @@ import { createShell, type Shell } from './shell';
 import { Store } from './store';
 import { LATENCY_FILE_NAME, LatencyLog, TranslationService } from './translation';
 import { createAfterMeeting } from './notes/setup';
+/* ---- M4-A ---- */
+import { LevelMonitor, withLevelMonitor } from './audio/levels';
+import { SetupService, SetupStateFile, setupOptionsFromEnv } from './setup';
+import { verifySttKey } from './stt';
+/* ---- end M4-A ---- */
 import { broadcast, broadcastUi, getMainWindow, isTrustedSender, onPageGone } from './windows';
 
 const log = createLogger('main');
@@ -87,6 +92,17 @@ async function main(): Promise<void> {
     getDialogParent: getMainWindow,
   });
   /* ---- end "After the meeting" ---- */
+  /* ---- M4-A: input levels and the silent-input hint. The pipeline is unchanged: the monitor is one more listener on its audio source. ---- */
+  const hintMs = Number(process.env.NOTE_TAKER_SILENCE_HINT_MS);
+  const levelMonitor = new LevelMonitor({
+    onLevels: (meetingId, channels) => broadcastUi({ type: 'audio.levels', meetingId, channels }),
+    onHint: (hint) => broadcastUi({ type: 'audio.hint', hint }),
+    onSystemAudioHeard: () => setup.systemAudioHeard(),
+    // Development and automated runs: the hint without the 10 s wait.
+    ...(!app.isPackaged && Number.isFinite(hintMs) && hintMs > 0 ? { silenceMs: hintMs } : {}),
+  });
+  const basePipeline = createPipelineFactory({ platform, settings, store });
+  /* ---- end M4-A ---- */
   const controller = new SessionController({
     store,
     getSettings: () => settings.get(),
@@ -97,11 +113,52 @@ async function main(): Promise<void> {
       // The menu-bar item follows the session state.
       if (event.type === 'session.state') shell?.sessionChanged(event.session);
       // M3 "After the meeting": notes are written when a live meeting ends.
-      if (event.type === 'session.state') afterMeeting.sessionChanged(event.session);
+      // M4-A: the throwaway session of onboarding's sound check gets no notes.
+      if (event.type === 'session.state' && !setup.isSoundCheck(event.session)) afterMeeting.sessionChanged(event.session);
+      if (event.type === 'session.state') setup.sessionChanged(event.session); // M4-A
     },
-    pipeline: createPipelineFactory({ platform, settings, store }),
+    pipeline: withLevelMonitor(basePipeline, levelMonitor), // M4-A
     meetingAudioDir: platform.paths.meetingAudioDir,
   });
+
+  /* ---- M4-A: setup status, onboarding progress, capture test, key check, sound check ---- */
+  const setup: SetupService = new SetupService({
+    stateFile: new SetupStateFile(join(platform.paths.userData(), 'setup-state.json')),
+    platform,
+    settings,
+    llm,
+    controller,
+    // The same audio source a session gets, feeding the level meter (no meeting: `null`).
+    createAudioSource: (scenario) => {
+      const source = basePipeline.createAudioSource({
+        meetingId: 'setup-capture-test',
+        scenario,
+        sourceLang: settings.get().meetingSourceLang,
+        preferredLang: settings.get().preferredLang,
+        keyterms: [],
+        rawAudioDir: null,
+      });
+      levelMonitor.begin(null, scenario);
+      source.onFrame((frame) => levelMonitor.onFrame(frame));
+      return source;
+    },
+    monitor: levelMonitor,
+    deleteMeeting: async (id) => {
+      translation.cancelMeeting(id);
+      insights.cancelMeeting(id);
+      afterMeeting.commands.cancelMeeting(id);
+      await controller.deleteMeeting(id);
+    },
+    hasLiveMeetings: () => store.listMeetings().some((meeting) => meeting.mode !== 'replay'),
+    broadcast: broadcastUi,
+    writeClipboard: (text) => clipboard.writeText(text),
+    verifySttKey,
+    soundDir: join(platform.paths.userData(), 'onboarding'),
+    options: setupOptionsFromEnv(process.env, app.isPackaged),
+  });
+  // A sound check that a previous run could not clean up (the app quit mid-check).
+  void setup.removeSoundCheckMeetings().catch((err: unknown) => log.warn('could not remove a leftover sound-check meeting', err));
+  /* ---- end M4-A ---- */
 
   // Windows, overlay, menu-bar item and global hotkeys (see shell.ts).
   const ui = (shell = createShell({ controller, settings, platform, isQuitting: () => quitting, quit: () => app.quit() }));
@@ -133,7 +190,28 @@ async function main(): Promise<void> {
 
   registerCommandHandlers(
     ipcMain,
-    createCommandHandlers({ controller, store, settings, translation, llm, assistant, shell: ui, insights, afterMeeting: afterMeeting.commands }),
+    createCommandHandlers({
+      controller,
+      store,
+      settings,
+      translation,
+      llm,
+      assistant,
+      shell: ui,
+      insights,
+      afterMeeting: afterMeeting.commands,
+      // M4-A
+      setup: {
+        view: () => setup.view(),
+        setProgress: (patch) => setup.setProgress(patch),
+        testCapture: (req) => setup.testCapture(req),
+        verifySpeech: () => setup.verifySpeech(),
+        soundCheck: (action) => setup.soundCheck(action),
+        copySignInCommand: () => setup.copySignInCommand(),
+        settingsChanged: (patch) => setup.settingsChanged(patch),
+        audioState: () => levelMonitor.state(),
+      },
+    }),
     isTrustedSender,
   );
   installMenu(controller, ui);
@@ -167,6 +245,7 @@ async function main(): Promise<void> {
     assistant.dispose(); // M3 assistant
     insights.dispose(); // M3-H
     afterMeeting.dispose();
+    setup.dispose(); // M4-A
     void llm.dispose();
     void controller
       .stop()

@@ -130,7 +130,15 @@ assertType<Equal<NoteTakerApi['settings']['set'], Method<'settings.set'>>>();
 assertType<Equal<NoteTakerApi['session']['start'], (req?: CommandReq<'session.start'>) => Promise<SessionSnapshot>>>();
 
 // No generic passthrough: the API has these groups and nothing else.
-assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui' | 'insights' | 'assistant' | 'bookmarks' | 'notes' | 'search'>>();
+assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui' | 'insights' | 'assistant' | 'bookmarks' | 'notes' | 'search' | /* M4-A */ 'setup' | 'audio'>>();
+// M4-A.
+assertType<Equal<NoteTakerApi['setup']['getStatus'], Method<'setup.getStatus'>>>();
+assertType<Equal<NoteTakerApi['setup']['setProgress'], Method<'setup.setProgress'>>>();
+assertType<Equal<NoteTakerApi['setup']['testCapture'], Method<'setup.testCapture'>>>();
+assertType<Equal<NoteTakerApi['setup']['verifySpeech'], Method<'setup.verifySpeech'>>>();
+assertType<Equal<NoteTakerApi['setup']['soundCheck'], Method<'setup.soundCheck'>>>();
+assertType<Equal<NoteTakerApi['setup']['copySignInCommand'], Method<'setup.copySignInCommand'>>>();
+assertType<Equal<NoteTakerApi['audio']['getState'], Method<'audio.getState'>>>();
 // M3 "After the meeting".
 assertType<Equal<NoteTakerApi['notes']['generate'], Method<'notes.generate'>>>();
 assertType<Equal<NoteTakerApi['notes']['export'], Method<'notes.export'>>>();
@@ -283,6 +291,14 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.notes.copy({ meetingId: 'm', lang: 'zh-Hans', includeTranscript: false });
   void api.notes.export({ meetingId: 'm', lang: null, includeTranscript: true });
   void api.search.meetings({ query: 'vendor' });
+  // M4-A
+  void api.setup.getStatus();
+  void api.setup.setProgress({ step: 'speech' });
+  void api.setup.testCapture({ systemAudio: true });
+  void api.setup.verifySpeech();
+  void api.setup.soundCheck('start');
+  void api.setup.copySignInCommand();
+  void api.audio.getState();
   void api.overlay.getState();
   void api.overlay.setVisible(true);
   void api.overlay.expand();
@@ -357,6 +373,14 @@ describe('preload bridge', () => {
         'notes.copy',
         'notes.export',
         'search.meetings',
+        // M4-A
+        'setup.getStatus',
+        'setup.setProgress',
+        'setup.testCapture',
+        'setup.verifySpeech',
+        'setup.soundCheck',
+        'setup.copySignInCommand',
+        'audio.getState',
       ].sort(),
     );
     expect(paths).toHaveLength(COMMAND_NAMES.length + 3);
@@ -656,5 +680,45 @@ describe('main command registration', () => {
     const { invoke, calls } = setup(false);
     for (const name of COMMAND_NAMES) await expect(invoke(name, 'm1')).rejects.toThrow('Forbidden');
     expect(calls).toEqual([]);
+  });
+});
+
+describe('setup and input-level commands (M4-A)', () => {
+  it('validates setup.setProgress: a known step and plain switches; unknown fields are dropped', () => {
+    const validate = validators['setup.setProgress'];
+    expect(validate({ step: 'speech' })).toEqual({ step: 'speech' });
+    expect(validate({ finished: true, closed: false, extra: 1 })).toEqual({ finished: true });
+    expect(validate({ restart: true })).toEqual({ restart: true });
+    expect(validate({})).toEqual({});
+    expect(() => validate({ step: 'payment' })).toThrow(/unknown onboarding step/);
+    expect(() => validate({ finished: 'yes' })).toThrow(/finished/);
+    expect(() => validate('done')).toThrow(/Invalid request/);
+  });
+
+  it('validates setup.testCapture and setup.soundCheck; the others take no argument', () => {
+    expect(validators['setup.testCapture']({ systemAudio: true, seconds: 900 })).toEqual({ systemAudio: true });
+    expect(() => validators['setup.testCapture']({})).toThrow(/systemAudio/);
+    expect(validators['setup.soundCheck']('start')).toBe('start');
+    expect(validators['setup.soundCheck']('stop')).toBe('stop');
+    expect(() => validators['setup.soundCheck']('loop')).toThrow(/unknown sound-check action/);
+    for (const name of ['setup.getStatus', 'setup.verifySpeech', 'setup.copySignInCommand', 'audio.getState'] as const) {
+      expect(validators[name](undefined)).toBeUndefined();
+      expect(() => validators[name]({ command: 'rm -rf' })).toThrow(/no argument/);
+    }
+  });
+
+  it('delivers levels, the hint and setup changes on the ui channel; the menu can open setup', () => {
+    const ipc = fakeIpcRenderer();
+    const api = createApi(ipc as never);
+    const seen: UiEvent[] = [];
+    api.ui.subscribe((event) => seen.push(event));
+    const levels: UiEvent = { type: 'audio.levels', meetingId: 'm1', channels: [{ channel: 0, peak: 0.2, flat: false }] };
+    const hint: UiEvent = { type: 'audio.hint', hint: { code: 'mic-zeros', meetingId: 'm1' } };
+    ipc.send(IPC_UI_CHANNEL, levels);
+    ipc.send(IPC_UI_CHANNEL, hint);
+    ipc.send(IPC_UI_CHANNEL, { type: 'audio.raw', pcm: 'never' });
+    expect(seen).toEqual([levels, hint]);
+    expect(UI_EVENT_TYPES).toEqual(expect.arrayContaining(['audio.levels', 'audio.hint', 'setup.changed']));
+    expect(MENU_ACTIONS).toContain('open-onboarding');
   });
 });

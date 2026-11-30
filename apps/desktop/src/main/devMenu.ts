@@ -78,6 +78,8 @@ export function installMenu(controller: SessionController, shell: MenuShell): vo
     accelerator: 'CmdOrCtrl+,',
     click: menuAction('open-settings'),
   };
+  /* M4-A: reopens the guided setup at any time. */
+  const setupItem: MenuItemConstructorOptions = { id: 'onboarding', label: 'Set Up Note Taker…', click: menuAction('open-onboarding') };
   // The macOS app menu, spelled out (instead of `role: 'appMenu'`) so it can carry "Settings…".
   const appMenu: MenuItemConstructorOptions = {
     label: app.name,
@@ -85,6 +87,7 @@ export function installMenu(controller: SessionController, shell: MenuShell): vo
       { role: 'about' },
       { type: 'separator' },
       settingsItem,
+      setupItem, // M4-A
       { type: 'separator' },
       { role: 'services' },
       { type: 'separator' },
@@ -115,7 +118,7 @@ export function installMenu(controller: SessionController, shell: MenuShell): vo
   const isMac = process.platform === 'darwin';
   const template: MenuItemConstructorOptions[] = [
     ...(isMac ? [appMenu] : []),
-    isMac ? { role: 'fileMenu' } : { label: 'File', submenu: [settingsItem, { type: 'separator' }, { role: 'quit' }] },
+    isMac ? { role: 'fileMenu' } : { label: 'File', submenu: [settingsItem, setupItem, { type: 'separator' }, { role: 'quit' }] },
     { role: 'editMenu' },
     view,
     { role: 'windowMenu' },

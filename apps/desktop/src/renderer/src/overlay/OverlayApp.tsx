@@ -14,6 +14,8 @@ import { NO_FIT, planOverlayFit, type OverlayFit } from './overlayFit';
 import { CATCH_UP_STALE_MS, type CatchUpView } from '../state/insights';
 import { BookmarkButton } from '../components/Bookmarks';
 import { useBookmarks } from '../state/afterMeeting';
+import { HINT_COPY, LevelMeter } from '../components/LevelMeter'; // M4-A
+import { useAudioLevels } from '../state/useSetup'; // M4-A
 import './overlay.css';
 
 /**
@@ -102,6 +104,9 @@ export function OverlayApp(): React.JSX.Element {
   const { session, live } = state;
   const active = isSessionActive(session);
   const bookmarks = useBookmarks(api, live.meetingId);
+  // M4-A: input levels and the silent-input hint, in the bar (which has a fixed height).
+  const audio = useAudioLevels(api);
+  const audioHint = active && audio.hint && audio.hint.meetingId === session.meetingId ? HINT_COPY[audio.hint.code] : null;
 
   const latest = useMemo(() => visibleTurns(live.turns).slice(-OVERLAY_TURNS), [live.turns]);
   // M3-H: the catch-up card; no key-points subscription from here.
@@ -215,6 +220,13 @@ export function OverlayApp(): React.JSX.Element {
     <div className="overlay" style={sizeVars} data-testid="overlay" data-paused={frozen !== null}>
       <div className="overlay-bar" ref={barRef}>
         <ListeningIndicator session={session} />
+        {/* M4-A */}
+        {active && audio.meetingId === session.meetingId && <LevelMeter channels={audio.channels} />}
+        {audioHint && (
+          <button type="button" className="overlay-hint badge badge-warn" data-testid="overlay-audio-hint" title={`${audioHint.long} Click to open the full window.`} onClick={() => void api.overlay.showMainWindow('live')}>
+            {audioHint.short}
+          </button>
+        )}
         {frozen && <span className="badge badge-warn">Captions paused</span>}
         {/* M3-H: "Catch me up". */}
         <span className="overlay-slot" data-slot="catch-up">

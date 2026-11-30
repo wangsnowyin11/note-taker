@@ -56,3 +56,4 @@ export {
   createAssemblyAiConnector,
   parseAssemblyaiTurn,
 } from './providers/assemblyai';
+export { verifySttKey, type VerifySttOptions, type VerifySttResult } from './verify'; // M4-A

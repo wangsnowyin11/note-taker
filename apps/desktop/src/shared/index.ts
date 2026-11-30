@@ -12,3 +12,4 @@ export * from './llm';
 export * from './assistant'; // M3 assistant (Explain and Ask)
 export * from './hotkeys';
 export * from './afterMeeting';
+export * from './setup'; // M4-A
