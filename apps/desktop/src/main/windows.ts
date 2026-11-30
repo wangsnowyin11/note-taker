@@ -1,10 +1,12 @@
 import { join } from 'node:path';
-import { BrowserWindow, dialog, shell, type IpcMainInvokeEvent } from 'electron';
-import { IPC_EVENT_CHANNEL } from '@shared/commands';
+import { BrowserWindow, dialog, shell, type BrowserWindowConstructorOptions, type IpcMainInvokeEvent } from 'electron';
+import { IPC_EVENT_CHANNEL, IPC_UI_CHANNEL, type UiEvent } from '@shared/commands';
 import type { AppEvent } from '@shared/events';
 
-/** Every window that shows session data. The compact overlay (M2) registers here too. */
+/** Every window that shows session data: the full window and the compact overlay. */
 const windows = new Set<BrowserWindow>();
+/** The full window, when one is open. The overlay is never "the main window". */
+let mainWindow: BrowserWindow | null = null;
 
 const WEB_PREFERENCES: Electron.WebPreferences = {
   preload: join(__dirname, '../preload/index.js'),
@@ -13,6 +15,9 @@ const WEB_PREFERENCES: Electron.WebPreferences = {
   nodeIntegration: false,
   webSecurity: true,
 };
+
+/** Hash of the renderer page that shows the compact overlay instead of the full window. */
+export const OVERLAY_ROUTE = 'overlay';
 
 /** Locks a window to the app's own page and joins it to the event broadcast. */
 export function registerWindow(win: BrowserWindow): void {
@@ -26,6 +31,14 @@ export function registerWindow(win: BrowserWindow): void {
   });
 }
 
+/** Loads the app's one page into a window; `route` selects the view (see renderer/src/main.tsx). */
+function loadRenderer(win: BrowserWindow, route?: string): void {
+  // electron-vite sets ELECTRON_RENDERER_URL to the dev server in `npm run dev`.
+  const devUrl = process.env.ELECTRON_RENDERER_URL;
+  if (devUrl) void win.loadURL(route ? `${devUrl}#${route}` : devUrl);
+  else void win.loadFile(join(__dirname, '../renderer/index.html'), route ? { hash: route } : undefined);
+}
+
 export function createMainWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 980,
@@ -37,13 +50,35 @@ export function createMainWindow(): BrowserWindow {
     webPreferences: WEB_PREFERENCES,
   });
   registerWindow(win);
+  mainWindow = win;
+  win.on('closed', () => {
+    if (mainWindow === win) mainWindow = null;
+  });
   win.once('ready-to-show', () => win.show());
-
-  // electron-vite sets ELECTRON_RENDERER_URL to the dev server in `npm run dev`.
-  const devUrl = process.env.ELECTRON_RENDERER_URL;
-  if (devUrl) void win.loadURL(devUrl);
-  else void win.loadFile(join(__dirname, '../renderer/index.html'));
+  loadRenderer(win);
   return win;
+}
+
+/**
+ * The compact overlay: the same page on its overlay route, in a frameless
+ * window. Everything that makes it float, and everything OS-specific, is
+ * passed in by the overlay controller (from the platform module).
+ */
+export function createOverlayWindow(options: BrowserWindowConstructorOptions): BrowserWindow {
+  const win = new BrowserWindow({
+    ...options,
+    show: false,
+    title: 'Note Taker captions',
+    webPreferences: WEB_PREFERENCES,
+  });
+  registerWindow(win);
+  loadRenderer(win, OVERLAY_ROUTE);
+  return win;
+}
+
+/** The full window if one is open (it may be minimized or hidden behind others). */
+export function getMainWindow(): BrowserWindow | null {
+  return mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
 }
 
 /** The question asked before the last window closes during a session. True = stop and close. */
@@ -69,6 +104,13 @@ export function getWindows(): BrowserWindow[] {
 export function broadcast(event: AppEvent): void {
   for (const win of windows) {
     if (!win.isDestroyed()) win.webContents.send(IPC_EVENT_CHANNEL, event);
+  }
+}
+
+/** Sends an app-level change (settings, overlay shown or hidden) to every registered window. */
+export function broadcastUi(event: UiEvent): void {
+  for (const win of windows) {
+    if (!win.isDestroyed()) win.webContents.send(IPC_UI_CHANNEL, event);
   }
 }
 

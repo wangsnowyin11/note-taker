@@ -4,6 +4,7 @@
  * implementing the same interface (TECH_DESIGN section 8). No other file in
  * `src/main` may branch on `process.platform` or call a Mac-only API.
  */
+import type { BrowserWindow, BrowserWindowConstructorOptions } from 'electron';
 import type { MeetingId } from '@shared/domain';
 import type { ProviderKeyId } from '@shared/settings';
 
@@ -39,10 +40,25 @@ export interface SecureStore {
   delete(id: ProviderKeyId): void;
 }
 
+/**
+ * What differs per OS about the compact overlay window: how it is made to
+ * float above other apps (including full-screen ones), and how it is kept out
+ * of screen sharing.
+ */
+export interface OverlayPlatform {
+  /** Extra window options (window type, behaviour in the OS window switcher). */
+  windowOptions(): BrowserWindowConstructorOptions;
+  /** Called each time the overlay is shown: puts it above everything the OS allows. */
+  raise(win: BrowserWindow): void;
+  /** Excludes the window from (or returns it to) screen sharing, recordings and screenshots. */
+  setCaptureExcluded(win: BrowserWindow, excluded: boolean): void;
+}
+
 export interface Platform {
   readonly id: NodeJS.Platform;
   readonly paths: PlatformPaths;
   readonly secureStore: SecureStore;
   /** Opens the OS settings page where the user grants the given permission. */
   openPrivacySettings(pane: PrivacyPane): Promise<void>;
+  readonly overlay: OverlayPlatform;
 }

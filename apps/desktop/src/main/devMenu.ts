@@ -1,10 +1,9 @@
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, Menu, type BaseWindow, type MenuItemConstructorOptions } from 'electron';
+import { app, dialog, Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
 import { IPC_MENU_CHANNEL, type MenuAction } from '@shared/commands';
 import { createLogger } from './log';
 import { startReplay } from './replay';
 import type { SessionController } from './session/sessionController';
-import { createMainWindow, getWindows } from './windows';
 
 const log = createLogger('dev-menu');
 
@@ -12,29 +11,29 @@ export function sampleReplayPath(name: string): string {
   return join(app.getAppPath(), 'fixtures', 'replay', name);
 }
 
+/** What the menu needs from the shell: the full window (never the overlay) and the overlay switch. */
+export type MenuShell = {
+  showMainWindow(): BrowserWindow;
+  overlay: { getState(): { visible: boolean }; toggle(): unknown };
+};
+let menuShell: MenuShell | null = null;
+
 /**
- * Sends a menu choice to the window it was made in (or the app's window; a
- * new one if none is open, as "Settings…" must work with no window on macOS).
+ * Sends a menu choice to the full window, opening one if there is none
+ * ("Settings…" must work with no window on macOS). Never to the overlay.
  */
-function sendMenuAction(action: MenuAction, from?: BaseWindow): void {
-  const windows = getWindows();
-  const target = windows.find((win) => win === from) ?? BrowserWindow.getFocusedWindow() ?? windows[0];
-  if (target && windows.includes(target)) {
-    if (target.isMinimized()) target.restore();
-    target.webContents.send(IPC_MENU_CHANNEL, action);
-    return;
-  }
-  const created = createMainWindow();
-  created.webContents.once('did-finish-load', () => created.webContents.send(IPC_MENU_CHANNEL, action));
+function sendMenuAction(action: MenuAction): void {
+  if (!menuShell) return;
+  const target = menuShell.showMainWindow();
+  if (target.webContents.isLoading()) target.webContents.once('did-finish-load', () => target.webContents.send(IPC_MENU_CHANNEL, action));
+  else target.webContents.send(IPC_MENU_CHANNEL, action);
 }
 
-const menuAction =
-  (action: MenuAction) =>
-  (_item: unknown, window: BaseWindow | undefined): void =>
-    sendMenuAction(action, window);
+const menuAction = (action: MenuAction) => (): void => sendMenuAction(action);
 
 /** Application menu. The Developer submenu exists only in unpackaged (dev) runs. */
-export function installMenu(controller: SessionController): void {
+export function installMenu(controller: SessionController, shell: MenuShell): void {
+  menuShell = shell;
   const replay = (file: string, speed: number) => (): void => {
     void (async () => {
       await controller.stop();
@@ -105,6 +104,9 @@ export function installMenu(controller: SessionController): void {
       { label: 'Zoom In', accelerator: 'CmdOrCtrl+=', visible: false, acceleratorWorksWhenHidden: true, click: menuAction('caption-zoom-in') },
       { id: 'caption-zoom-out', label: 'Zoom Out', accelerator: 'CmdOrCtrl+-', click: menuAction('caption-zoom-out') },
       { id: 'caption-zoom-reset', label: 'Actual Size', accelerator: 'CmdOrCtrl+0', click: menuAction('caption-zoom-reset') },
+      { type: 'separator' },
+      // No accelerator here: the overlay's shortcut is a global hotkey, set in Settings.
+      { id: 'toggle-overlay', label: 'Show or Hide Overlay', click: () => void shell.overlay.toggle() },
       { type: 'separator' },
       { role: 'togglefullscreen' },
     ],

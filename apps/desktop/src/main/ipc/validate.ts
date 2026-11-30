@@ -102,6 +102,13 @@ function privacyPane(value: unknown): PrivacyPaneId {
   return value as PrivacyPaneId;
 }
 
+/* ---- M2 workstream G ---- */
+function flag(value: unknown): boolean {
+  if (typeof value !== 'boolean') fail('expected true or false');
+  return value;
+}
+/* ---- end workstream G ---- */
+
 export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> } = {
   'session.start': startSession,
   'session.stop': none,
@@ -114,4 +121,12 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'settings.set': settingsPatch,
   'system.openPrivacySettings': privacyPane,
   'meetings.rename': renameMeeting,
+  /* ---- M2 workstream G ---- */
+  'overlay.getState': none,
+  'overlay.setVisible': flag,
+  'overlay.expand': none,
+  'overlay.setInteractive': flag,
+  'hotkeys.getStatus': none,
+  'hotkeys.setSuspended': flag,
+  /* ---- end workstream G ---- */
 };
