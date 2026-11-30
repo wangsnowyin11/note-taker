@@ -34,7 +34,7 @@ export type Settings = {
   llmBackend: LlmBackendId;
 
   /* ---- M2 workstream G: compact overlay and global hotkeys ---- */
-  /** Opacity of the overlay window, 0.3 (faint) to 1 (solid). */
+  /** Opacity of the overlay's background, 0.3 (faint) to 1 (solid). Caption text keeps its own, nearly solid backing. */
   overlayOpacity: number;
   /** Caption text size in the overlay, relative to the full window's normal size (0.8 to 2). */
   overlayTextScale: number;

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { IDLE_SESSION, type SessionSnapshot, type SessionStatus } from '@shared/domain';
+import { IDLE_SESSION, type SessionError, type SessionSnapshot, type SessionStatus } from '@shared/domain';
 import { trayIconBitmap } from '../src/main/tray/trayIcon';
-import { trayModel, trayState, type TrayItem, type TrayState } from '../src/main/tray/trayModel';
+import { TRAY_ERROR_LABEL, trayModel, trayState, type TrayItem, type TrayState } from '../src/main/tray/trayModel';
 
 const session = (patch: Partial<SessionSnapshot>): SessionSnapshot => ({ ...IDLE_SESSION, ...patch });
 const item = (items: TrayItem[], id: string) => items.find((i) => i.kind === 'item' && i.id === id) as Extract<TrayItem, { kind: 'item' }>;
@@ -13,7 +13,7 @@ describe('menu-bar item', () => {
     ['listening', 'listening', 'Listening'],
     ['reconnecting', 'reconnecting', 'Listening (reconnecting to the speech service…)'],
     ['stopping', 'working', 'Stopping…'],
-    ['error', 'error', 'Stopped: something went wrong'],
+    ['error', 'error', 'Stopped: something went wrong'], // no error code known
   ])('shows %s as %s: "%s"', (status, state, label) => {
     const model = trayModel(session({ status, mode: 'live' }), false);
     expect(trayState(status)).toBe(state);
@@ -21,6 +21,24 @@ describe('menu-bar item', () => {
     expect(model.statusLabel).toBe(label);
     expect(model.tooltip).toBe(`Note Taker: ${label}`);
     expect(item(model.items, 'status')).toMatchObject({ label, enabled: false });
+  });
+
+  it('names what stopped the session, one label per error code (M2-D-02)', () => {
+    const label = (code: SessionError['code']): string => trayModel(session({ status: 'error', error: { code, message: 'detail for developers' } }), false).statusLabel;
+    expect(label('stt-auth')).toBe('Stopped: the speech service key is missing or was not accepted');
+    expect(label('mic-permission')).toBe('Stopped: the microphone is not allowed');
+    expect(label('system-audio-permission')).toBe('Stopped: system audio capture is not allowed');
+    const codes = Object.keys(TRAY_ERROR_LABEL) as SessionError['code'][];
+    expect(codes).toHaveLength(8);
+    const labels = codes.map(label);
+    expect(new Set(labels).size).toBe(codes.length);
+    for (const text of labels) {
+      expect(text.startsWith('Stopped: ')).toBe(true);
+      expect(text).not.toContain('detail for developers');
+    }
+    expect(trayModel(session({ status: 'error', error: { code: 'stt-auth', message: '' } }), false).tooltip).toBe(`Note Taker: ${label('stt-auth')}`);
+    // An error left over in the snapshot does not label a session that is running again.
+    expect(trayModel(session({ status: 'listening', error: { code: 'stt-auth', message: '' } }), false).statusLabel).toBe('Listening');
   });
 
   it('offers Start only when nothing runs and Stop only while something does', () => {

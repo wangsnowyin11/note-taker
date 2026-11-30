@@ -4,7 +4,9 @@
  * a value of the wrong shape.
  */
 import {
+  MAIN_WINDOW_VIEWS,
   PRIVACY_PANE_IDS,
+  type MainWindowView,
   SET_DISPLAY_LANG_MAX_TURNS,
   TRANSLATION_REASONS,
   type CommandName,
@@ -178,5 +180,9 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'overlay.setInteractive': flag,
   'hotkeys.getStatus': none,
   'hotkeys.setSuspended': flag,
+  'window.showMain': (raw) => {
+    if (!(MAIN_WINDOW_VIEWS as readonly unknown[]).includes(raw)) fail('unknown view');
+    return raw as MainWindowView;
+  },
   /* ---- end workstream G ---- */
 };

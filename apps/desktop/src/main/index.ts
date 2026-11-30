@@ -4,7 +4,7 @@
  */
 import { join } from 'node:path';
 import { app, dialog, ipcMain } from 'electron';
-import { replayFromCommandLine } from './cli';
+import { replayFromCommandLine, startLaunchReplay } from './cli';
 import { installMenu } from './devMenu';
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
@@ -12,7 +12,6 @@ import { createAppLlm } from './llm/setup';
 import { createLogger } from './log';
 import { createPipelineFactory } from './pipeline';
 import { getPlatform } from './platform';
-import { startReplay } from './replay';
 import { SessionController } from './session/sessionController';
 import { SettingsStore } from './settings/settingsStore';
 import { createShell, type Shell } from './shell';
@@ -97,7 +96,7 @@ async function main(): Promise<void> {
   if (replay) {
     win.webContents.once('did-finish-load', () => {
       log.info(`replaying ${replay.file} at ${replay.speed}x`);
-      startReplay(controller, replay).catch((err: unknown) => log.error('replay failed', err));
+      startLaunchReplay(controller, replay).catch((err: unknown) => log.error('replay failed', err));
     });
   }
 

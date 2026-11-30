@@ -17,7 +17,8 @@ import {
 import { ApiProvider } from '../api';
 import { App } from '../App';
 import { HotkeySettings, OverlaySettings } from '../components/OverlaySettings';
-import { OverlayApp, OVERLAY_TURNS } from './OverlayApp';
+import { OverlayApp, OVERLAY_TURNS, TEXT_BACKING_MIN_ALPHA } from './OverlayApp';
+import { planOverlayFit } from './overlayFit';
 
 afterEach(cleanup);
 
@@ -65,6 +66,7 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       setVisible: vi.fn(async (visible: boolean) => ({ visible })),
       expand: vi.fn(async () => ({ visible: false })),
       setInteractive: vi.fn(async (_interactive: boolean) => undefined),
+      showMainWindow: vi.fn(async (_view: 'live' | 'settings') => undefined),
     },
     hotkeys: {
       getStatus: vi.fn(async () => options.status ?? []),
@@ -258,6 +260,67 @@ describe('OverlayApp', () => {
   });
 });
 
+describe('OverlayApp: defects from the M2 test report', () => {
+  const failed = (code: 'stt-auth' | 'mic-permission'): SessionSnapshot => ({ ...IDLE_SESSION, status: 'error', mode: 'live', error: { code, message: 'developer detail' } });
+
+  it('says why a start failed and opens the full window on Settings for a key problem (M2-D-02)', async () => {
+    const { api } = fakeApi({ session: failed('stt-auth') });
+    await mountOverlay(api);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('The speech service key is missing or was not accepted');
+    expect(alert.textContent).not.toContain('developer detail');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Open Settings' }));
+    expect(api.overlay.showMainWindow).toHaveBeenCalledExactlyOnceWith('settings');
+    expect(api.overlay.expand).not.toHaveBeenCalled(); // the overlay stays
+  });
+
+  it('sends a permission problem to the full window, where the steps and the System Settings button are', async () => {
+    const { api, emit } = fakeApi({ session: failed('mic-permission') });
+    await mountOverlay(api);
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('not allowed to use the microphone');
+    fireEvent.click(within(alert).getByRole('button', { name: 'Show details' }));
+    expect(api.overlay.showMainWindow).toHaveBeenCalledExactlyOnceWith('live');
+    // Dismissed, it stays away for that error; a new session clears it anyway.
+    fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss this message' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    emit({ type: 'session.state', session: LISTENING });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('fades only the background: the text backing never goes below its minimum (M2-D-10)', async () => {
+    const { api, emitUi } = fakeApi({ session: LISTENING, settings: settingsView({ overlayOpacity: 0.3 }) });
+    await mountOverlay(api);
+    const root = screen.getByTestId('overlay');
+    expect(root.style.getPropertyValue('--overlay-bg-alpha')).toBe('0.3');
+    expect(root.style.getPropertyValue('--overlay-backing-alpha')).toBe(String(TEXT_BACKING_MIN_ALPHA));
+    emitUi({ type: 'settings.changed', view: settingsView({ overlayOpacity: 0.95 }) });
+    expect(root.style.getPropertyValue('--overlay-bg-alpha')).toBe('0.95');
+    expect(root.style.getPropertyValue('--overlay-backing-alpha')).toBe('0.95');
+  });
+});
+
+describe('overlay fit (M2-D-11)', () => {
+  const last = { lineHeight: 28, belowText: 2 };
+  it('shows every turn when all fit', () => {
+    expect(planOverlayFit([52, 52], 122, last)).toEqual({ hidden: 0, topInset: 0 });
+    expect(planOverlayFit([], 122, last)).toEqual({ hidden: 0, topInset: 0 });
+  });
+  it('leaves out the oldest turns as a whole when they do not fit, never a part of one', () => {
+    expect(planOverlayFit([52, 80, 52], 140, last)).toEqual({ hidden: 1, topInset: 0 });
+    expect(planOverlayFit([52, 80, 52], 100, last)).toEqual({ hidden: 2, topInset: 0 });
+    expect(planOverlayFit([200, 52, 52], 104, last)).toEqual({ hidden: 1, topInset: 0 });
+  });
+  it('cuts a newest turn that is taller than the strip exactly between two lines', () => {
+    // 122 px of room, 2 px under the text: 4 whole lines (112 px) fit, 8 px are clipped off the top.
+    expect(planOverlayFit([52, 52, 250], 122, last)).toEqual({ hidden: 2, topInset: 8 });
+    expect(planOverlayFit([250], 58, last)).toEqual({ hidden: 0, topInset: 0 });
+    // Always at least one line, even in a strip shorter than a line.
+    expect(planOverlayFit([250], 20, last)).toEqual({ hidden: 0, topInset: 0 });
+    expect(planOverlayFit([250], 122, { lineHeight: 42, belowText: 2 })).toEqual({ hidden: 0, topInset: 36 });
+  });
+});
+
 describe('full window: overlay switch', () => {
   it('shows and hides the overlay from the top bar and follows changes made elsewhere', async () => {
     const { api, emitUi } = fakeApi();
@@ -291,7 +354,7 @@ describe('Settings: overlay and shortcuts', () => {
   it('saves opacity, text size, capture exclusion and click-through', () => {
     const onChange = vi.fn().mockResolvedValue(undefined);
     renderSection(<OverlaySettings view={settingsView()} onChange={onChange} />, fakeApi().api);
-    fireEvent.change(screen.getByLabelText('Opacity'), { target: { value: '0.6' } });
+    fireEvent.change(screen.getByLabelText('Background opacity'), { target: { value: '0.6' } });
     expect(onChange).toHaveBeenLastCalledWith({ overlayOpacity: 0.6 });
     fireEvent.change(screen.getByLabelText('Text size'), { target: { value: '1.4' } });
     expect(onChange).toHaveBeenLastCalledWith({ overlayTextScale: 1.4 });
@@ -366,6 +429,20 @@ describe('Settings: overlay and shortcuts', () => {
     const row = screen.getByTestId('hotkey-translateLatest');
     expect(within(row).getByRole('alert').textContent).toBe('Shortcut ⌃⌥S is already used for "Start or stop listening".');
     expect(within(row).getByTestId('hotkey-keys').textContent).toMatch(/T$/); // unchanged
+  });
+
+  it('restores the default shortcuts in one step, and offers it only when something differs', async () => {
+    const { api } = fakeApi();
+    const onChange = vi.fn().mockResolvedValue(undefined);
+    const changed = settingsView({ hotkeys: { ...DEFAULT_SETTINGS.hotkeys, toggleOverlay: 'Control+Alt+P', translateLatest: null } });
+    await act(async () => renderSection(<HotkeySettings view={changed} onChange={onChange} />, api));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Restore defaults' }));
+    });
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({ hotkeys: DEFAULT_SETTINGS.hotkeys });
+    cleanup();
+    await act(async () => renderSection(<HotkeySettings view={settingsView()} onChange={onChange} />, api));
+    expect((screen.getByRole('button', { name: 'Restore defaults' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('says when another app already holds a shortcut', async () => {

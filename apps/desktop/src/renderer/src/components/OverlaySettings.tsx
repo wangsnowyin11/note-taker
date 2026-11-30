@@ -1,5 +1,6 @@
 import { useId } from 'react';
 import {
+  DEFAULT_HOTKEYS,
   HOTKEY_ACTIONS,
   HOTKEY_INFO,
   OVERLAY_OPACITY_RANGE,
@@ -36,7 +37,7 @@ export function OverlaySettings({ view, onChange }: Props): React.JSX.Element {
         window, the menu-bar icon, or its shortcut below. Drag it by its top bar; resize it from its edges.
       </p>
       <div className="field">
-        <label htmlFor={ids.opacity}>Opacity</label>
+        <label htmlFor={ids.opacity}>Background opacity</label>
         <div className="range-row">
           <input
             id={ids.opacity}
@@ -143,6 +144,21 @@ export function HotkeySettings({ view, onChange }: Props): React.JSX.Element {
     <>
       <h2>Shortcuts</h2>
       <p className="field-help">These work in any app while Note Taker is running. Press Change, then the new key combination.</p>
+      <div className="hotkey-restore">
+        <button
+          type="button"
+          className="button"
+          disabled={HOTKEY_ACTIONS.every((action) => hotkeys[action] === DEFAULT_HOTKEYS[action])}
+          onClick={() => {
+            onChange({ hotkeys: { ...DEFAULT_HOTKEYS } }).then(
+              () => setProblem(null),
+              () => undefined,
+            );
+          }}
+        >
+          Restore defaults
+        </button>
+      </div>
       {HOTKEY_ACTIONS.map((action) => {
         const info = HOTKEY_INFO[action];
         const accelerator = hotkeys[action];

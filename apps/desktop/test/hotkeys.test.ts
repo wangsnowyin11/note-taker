@@ -176,6 +176,38 @@ describe('HotkeyService', () => {
     expect(run).toHaveBeenCalledExactlyOnceWith('toggleSession');
   });
 
+  it('ends a suspension when its owner goes away, whatever it was doing (M2-D-01)', () => {
+    const { registry, run, service } = setup();
+    service.apply(DEFAULT_HOTKEYS);
+    service.setSuspended(true, 7); // window 7 starts recording a shortcut
+    expect(registry.callbacks.size).toBe(0);
+    // The window closes, reloads or crashes without ever sending "false".
+    expect(service.release(7).filter((s) => s.accelerator).every((s) => s.state === 'registered')).toBe(true);
+    registry.press('Control+Alt+S');
+    expect(run).toHaveBeenCalledExactlyOnceWith('toggleSession');
+    // Releasing an owner that suspended nothing changes nothing.
+    const registrations = registry.register.mock.calls.length;
+    service.release(99);
+    expect(registry.register.mock.calls.length).toBe(registrations);
+  });
+
+  it('stays suspended while any owner still records, and only that owner can lift its own request', () => {
+    const { registry, service } = setup();
+    service.apply(DEFAULT_HOTKEYS);
+    service.setSuspended(true, 1);
+    service.setSuspended(true, 2);
+    service.setSuspended(false, 3); // someone who never asked
+    service.release(1);
+    expect(registry.callbacks.size).toBe(0);
+    expect(service.status()[0]?.state).toBe('suspended');
+    service.setSuspended(false, 2);
+    expect(service.status()[0]?.state).toBe('registered');
+    // Asking twice is still one request.
+    service.setSuspended(true, 2);
+    service.setSuspended(true, 2);
+    expect(service.setSuspended(false, 2)[0]?.state).toBe('registered');
+  });
+
   it('gives every shortcut back on dispose', () => {
     const { registry, service } = setup();
     service.apply(DEFAULT_HOTKEYS);

@@ -16,6 +16,18 @@ const WEB_PREFERENCES: Electron.WebPreferences = {
   webSecurity: true,
 };
 
+const pageGoneListeners = new Set<(pageId: number) => void>();
+function notifyPageGone(pageId: number): void {
+  for (const listener of pageGoneListeners) listener(pageId);
+}
+/**
+ * Calls `listener` with the id of a window's page (`webContents.id`, the id a
+ * command's sender has) when that page closes, reloads or crashes.
+ */
+export function onPageGone(listener: (pageId: number) => void): void {
+  pageGoneListeners.add(listener);
+}
+
 /** Hash of the renderer page that shows the compact overlay instead of the full window. */
 export const OVERLAY_ROUTE = 'overlay';
 
@@ -23,6 +35,13 @@ export const OVERLAY_ROUTE = 'overlay';
 export function registerWindow(win: BrowserWindow): void {
   windows.add(win);
   win.on('closed', () => windows.delete(win));
+  // Whatever a page had switched on in the main process ends with that page.
+  const pageId = win.webContents.id;
+  win.on('closed', () => notifyPageGone(pageId));
+  win.webContents.on('render-process-gone', () => notifyPageGone(pageId));
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) notifyPageGone(pageId); // a reload
+  });
   // The renderer never navigates and never opens windows; links go to the system browser.
   win.webContents.on('will-navigate', (event) => event.preventDefault());
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -90,7 +109,8 @@ export async function confirmStopAndClose(win: BrowserWindow): Promise<boolean> 
     message: 'Stop listening and close?',
     detail: 'A session is running. Closing the window stops it and saves the meeting.',
     buttons: ['Stop and Close', 'Cancel'],
-    defaultId: 0,
+    // Enter must not end a meeting: Cancel is the default (as for every confirmation in the app).
+    defaultId: 1,
     cancelId: 1,
   });
   return response === 0;

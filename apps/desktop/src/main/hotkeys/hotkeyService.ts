@@ -17,7 +17,15 @@ export class HotkeyService {
   private hotkeys: HotkeySettings | null = null;
   private registered = new Map<HotkeyAction, string>();
   private refused = new Set<HotkeyAction>();
-  private suspended = false;
+  /**
+   * Who asked for the hotkeys to be switched off (a window recording a shortcut),
+   * by an id of the caller's choosing. Suspended while anyone is in here; an owner
+   * that goes away is released, so the hotkeys can never stay off by accident.
+   */
+  private readonly suspenders = new Set<number>();
+  private get suspended(): boolean {
+    return this.suspenders.size > 0;
+  }
 
   constructor(
     private readonly registry: ShortcutRegistry,
@@ -33,14 +41,31 @@ export class HotkeyService {
     return this.status();
   }
 
-  /** While suspended nothing is registered, so a shortcut being recorded in Settings does not fire. */
-  setSuspended(suspended: boolean): HotkeyStatus[] {
-    if (suspended !== this.suspended) {
-      this.suspended = suspended;
-      this.unregisterAll();
-      if (!suspended) this.registerAll();
-    }
+  /**
+   * While suspended nothing is registered, so a shortcut being recorded in Settings
+   * does not fire. `owner` identifies who asked (the window's id); only that owner's
+   * own request is lifted by `false`.
+   */
+  setSuspended(suspended: boolean, owner = 0): HotkeyStatus[] {
+    const before = this.suspended;
+    if (suspended) this.suspenders.add(owner);
+    else this.suspenders.delete(owner);
+    this.afterSuspensionChange(before);
     return this.status();
+  }
+
+  /** The owner closed, reloaded or crashed: whatever it suspended is switched back on. */
+  release(owner: number): HotkeyStatus[] {
+    const before = this.suspended;
+    this.suspenders.delete(owner);
+    this.afterSuspensionChange(before);
+    return this.status();
+  }
+
+  private afterSuspensionChange(before: boolean): void {
+    if (before === this.suspended) return;
+    this.unregisterAll();
+    if (!this.suspended) this.registerAll();
   }
 
   status(): HotkeyStatus[] {
@@ -56,6 +81,7 @@ export class HotkeyService {
   }
 
   dispose(): void {
+    this.suspenders.clear();
     this.unregisterAll();
     this.hotkeys = null;
   }

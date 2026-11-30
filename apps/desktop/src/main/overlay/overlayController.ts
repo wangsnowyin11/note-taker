@@ -11,7 +11,7 @@ import {
 } from './overlayBounds';
 import type { OverlayStateFile } from './windowStateFile';
 
-type OverlaySettings = Pick<Settings, 'overlayOpacity' | 'overlayClickThrough' | 'overlayHideFromCapture'>;
+type OverlaySettings = Pick<Settings, 'overlayClickThrough' | 'overlayHideFromCapture'>;
 
 export type OverlayControllerDeps = {
   platform: Pick<Platform, 'overlay'>;
@@ -68,7 +68,7 @@ export class OverlayController {
     this.deps.onVisibilityChanged(false);
   }
 
-  /** Applies opacity, click-through and capture exclusion. Called on show and when settings change. */
+  /** Applies click-through and capture exclusion. (Opacity and text size are applied by the page.) Called on show and when settings change. */
   applySettings(): void {
     const win = this.getWindow();
     if (!win) return;
@@ -80,7 +80,6 @@ export class OverlayController {
       this.recreate();
       return;
     }
-    win.setOpacity(settings.overlayOpacity);
     if (settings.overlayHideFromCapture && !this.captureExcluded) {
       this.deps.platform.overlay.setCaptureExcluded(win, true);
       this.captureExcluded = true;
@@ -150,8 +149,9 @@ export class OverlayController {
       fullscreenable: false,
       skipTaskbar: true,
       alwaysOnTop: true,
-      // The strip is dark in both appearances, like subtitles.
-      backgroundColor: '#161615',
+      // Transparent: the page paints the strip. "Opacity" fades its background only, never the text (M2-D-10).
+      transparent: true,
+      hasShadow: false,
       ...this.deps.platform.overlay.windowOptions(),
     });
     this.win = win;

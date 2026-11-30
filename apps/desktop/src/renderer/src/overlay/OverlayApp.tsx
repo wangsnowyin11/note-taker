@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_PREFERRED_LANG, DEFAULT_SETTINGS } from '@shared/index';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { DEFAULT_PREFERRED_LANG, DEFAULT_SETTINGS, type SessionError } from '@shared/index';
 import { useApi } from '../api';
 import { ListeningIndicator } from '../components/SessionBar';
 import { TurnRow } from '../components/TurnRow';
+import { errorCopy } from '../lib/errors';
 import { CAPTION_FONT_PX, CAPTION_LINE_PX } from '../lib/text';
 import { isSessionActive } from '../state/app';
 import { visibleTurns, type TurnView } from '../state/transcript';
 import { useLiveSession, useSettings } from '../state/useLiveSession';
+import { NO_FIT, planOverlayFit, type OverlayFit } from './overlayFit';
 import './overlay.css';
+
+/**
+ * Caption text always sits on a backing at least this opaque, however faint the
+ * overlay's background is set, so it stays readable over any window behind it (M2-D-10).
+ */
+export const TEXT_BACKING_MIN_ALPHA = 0.88;
 
 /** How many of the latest turns the strip keeps; older text is clipped off the top. */
 export const OVERLAY_TURNS = 3;
@@ -51,10 +59,49 @@ export function OverlayApp(): React.JSX.Element {
   const scale = settings?.settings.overlayTextScale ?? DEFAULT_SETTINGS.overlayTextScale;
   const clickThrough = settings?.settings.overlayClickThrough ?? DEFAULT_SETTINGS.overlayClickThrough;
   const preferredLang = settings?.settings.preferredLang ?? DEFAULT_PREFERRED_LANG;
+  const opacity = settings?.settings.overlayOpacity ?? DEFAULT_SETTINGS.overlayOpacity;
   const sizeVars = {
     '--caption-size': `${Math.round(CAPTION_FONT_PX * scale * 10) / 10}px`,
     '--caption-line': `${Math.round(CAPTION_LINE_PX * scale)}px`,
+    // Opacity fades the strip's background only; text keeps its own, nearly solid backing.
+    '--overlay-bg-alpha': String(opacity),
+    '--overlay-backing-alpha': String(Math.max(opacity, TEXT_BACKING_MIN_ALPHA)),
   } as React.CSSProperties;
+
+  // A session that ended in an error says why here too: after a start from the menu bar
+  // or a hotkey, the overlay may be the only window on screen (M2-D-02).
+  const [dismissed, setDismissed] = useState<SessionError | null>(null);
+  const error = session.status === 'error' && session.error !== dismissed ? session.error : null;
+
+  // Whole turns only: the oldest one is left out when it does not fit (M2-D-11).
+  const captionsRef = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState<OverlayFit>(NO_FIT);
+  const measure = useCallback(() => {
+    const area = captionsRef.current;
+    if (!area) return;
+    const rows = [...area.querySelectorAll<HTMLElement>(':scope > .overlay-turn')];
+    let next = NO_FIT;
+    if (rows.length > 0) {
+      const style = getComputedStyle(area);
+      const available = area.clientHeight - parseFloat(style.paddingTop || '0') - parseFloat(style.paddingBottom || '0');
+      const texts = rows.at(-1)!.querySelectorAll<HTMLElement>('.turn-text');
+      const text = texts[texts.length - 1];
+      const areaBottom = area.getBoundingClientRect().bottom - parseFloat(style.paddingBottom || '0');
+      next = planOverlayFit(rows.map((row) => row.offsetHeight), available, {
+        lineHeight: text ? parseFloat(getComputedStyle(text).lineHeight) : 0,
+        belowText: text ? Math.max(0, areaBottom - text.getBoundingClientRect().bottom) : 0,
+      });
+    }
+    setFit((current) => (current.hidden === next.hidden && current.topInset === next.topInset ? current : next));
+  }, []);
+  useLayoutEffect(measure);
+  useEffect(() => {
+    const area = captionsRef.current;
+    if (!area || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(area);
+    return () => observer.disconnect();
+  }, [measure]);
 
   // Click-through: the window ignores the mouse except while the pointer is on the bar or
   // on a button (the main process keeps forwarding mouse moves so this can be told).
@@ -123,18 +170,40 @@ export function OverlayApp(): React.JSX.Element {
           </button>
         </div>
       </div>
-      <div className="overlay-captions" role="log" aria-label="Live captions" aria-live="off">
+      {error && (
+        <div className="overlay-error" role="alert" data-testid="overlay-error" data-error-code={error.code}>
+          <p>
+            <strong>Not listening.</strong> {errorCopy(error).brief}
+          </p>
+          <button type="button" className="overlay-action" onClick={() => void api.overlay.showMainWindow(errorCopy(error).fixIn)}>
+            {errorCopy(error).fixIn === 'settings' ? 'Open Settings' : 'Show details'}
+          </button>
+          <button type="button" className="overlay-button" aria-label="Dismiss this message" title="Dismiss" onClick={() => setDismissed(error)}>
+            <span aria-hidden="true">✕</span>
+          </button>
+        </div>
+      )}
+      <div
+        ref={captionsRef}
+        className="overlay-captions"
+        role="log"
+        aria-label="Live captions"
+        aria-live="off"
+        style={fit.topInset > 0 ? { clipPath: `inset(${fit.topInset}px 0 0 0)` } : undefined}
+      >
         {turns.length === 0 ? (
-          <p className="overlay-empty">{active ? 'Listening. Captions appear here as soon as someone speaks.' : 'Not listening.'}</p>
+          <p className="overlay-empty">{active ? 'Listening. Captions appear here as soon as someone speaks.' : error ? '' : 'Not listening.'}</p>
         ) : (
-          turns.map((view) => (
-            <TurnRow
-              key={view.turn.id}
-              view={view}
-              speaker={live.speakers[view.turn.speakerKey]}
-              meetingStartedAt={live.meeting?.startedAt ?? (active ? session.startedAt : null)}
-              preferredLang={preferredLang}
-            />
+          turns.map((view, index) => (
+            // A turn that does not fit whole stays in the layout (so it can be measured) but is not shown.
+            <div key={view.turn.id} className="overlay-turn" data-fits={index >= fit.hidden} style={index < fit.hidden ? { visibility: 'hidden' } : undefined}>
+              <TurnRow
+                view={view}
+                speaker={live.speakers[view.turn.speakerKey]}
+                meetingStartedAt={live.meeting?.startedAt ?? (active ? session.startedAt : null)}
+                preferredLang={preferredLang}
+              />
+            </div>
           ))
         )}
       </div>
