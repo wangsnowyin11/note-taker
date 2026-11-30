@@ -177,3 +177,14 @@ M2: "Per-turn translate button, compact overlay, hotkeys."
 | Shortcut refusal for menu accelerators in the Settings UI | My driver could not produce a Command+Shift+digit that the recorder accepted; the rule has unit tests. | |
 | Painting cost with the windows in front | The app was behind other windows for the resource run. | |
 | VoiceOver; Windows; the packaged app (and the Claude binary inside it) | Not run. | |
+
+## Triage (master session, 2026-11-29)
+
+| Defect | Decision | Owner |
+|---|---|---|
+| M2-D-01, M2-D-02, M2-D-07, M2-D-08, M2-D-09, M2-D-10, M2-D-11 | Fix now. D-10: text stays fully opaque, only the background fades | caption UI session |
+| M2-D-03 | Fix now: in a followed turn a new sentence stays in the grey in-progress style until its translation arrives; it is never shown as finalized English first | translation session |
+| M2-D-04, M2-D-06 | Fix now | translation session |
+| M2-D-05 | Fix now: changing "My language" never calls the model; affected turns go back to the original with the button offering the new language | translation session |
+| M2-D-12 | Not fixing: build-time dependencies only, no runtime exposure | none |
+| Caption list has no defence against out-of-order events (regression note on D-03) | Deferred: the assembler guarantees the order; revisit when more provider adapters have run live | backlog |
