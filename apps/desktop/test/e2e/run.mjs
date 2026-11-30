@@ -464,12 +464,20 @@ try {
     assert(d.kind === 'explain' && d.outcome === 'ok' && d.firstTextMs >= 100 && d.firstTextMs < 1000, JSON.stringify(d));
     await pressKey('Escape', 'Escape', 27);
     await until(`return !${popover};`, 'the popover to close');
-    // The translate button still does its own thing, and opens no explanation.
-    await page(`getSelection().removeAllRanges(); [...document.querySelectorAll('[data-testid=turn]')].find((t) => t.textContent.includes('Thanks')).querySelector('[data-testid=translate-button]').click();`);
-    await until(`return [...document.querySelectorAll('[data-testid=turn]')].find((t) => t.textContent.includes('Thanks')).dataset.display === 'preferred';`, 'the translate button to work');
+    // The translate button still does its own thing, and opens no explanation. On the turn the hotkey check
+    // above has already translated, and put back afterwards: translating a new turn here would leave
+    // "Translate all" (below) with nothing to do.
+    const { turnId, was } = await page(`getSelection().removeAllRanges(); const t = [...document.querySelectorAll('[data-testid=turn]')].find((t) => t.textContent.includes('Sounds good'));
+      const was = t.dataset.display; t.querySelector('[data-testid=translate-button]').click(); return { turnId: t.dataset.turnId, was };`);
+    // By id: while a translation streams in, the turn's text is not the sentence yet.
+    const turnWith = `document.querySelector('[data-testid=turn][data-turn-id="${turnId}"]')`;
+    await until(`return ${turnWith}.dataset.display !== ${JSON.stringify(was)};`, 'the translate button to work');
     await sleep(400);
     assert(!(await page(`return !!${popover};`)), 'the translate button opened an explanation');
-    await page(`[...document.querySelectorAll('[data-testid=turn]')].find((t) => t.textContent.includes('Thanks')).querySelector('[data-testid=translate-button]').click();`);
+    // Put it back. Run on its own, this is the first translation, which the dev fake fails once: then the
+    // first click here is the retry and the second one switches back.
+    const back = await page(`const t = ${turnWith}; for (let i = 0; i < 3 && t.dataset.display !== ${JSON.stringify(was)}; i++) { t.querySelector('[data-testid=translate-button]').click(); await new Promise((r) => setTimeout(r, 700)); } return t.dataset.display;`);
+    assert(back === was, `the turn was left in "${back}" view`);
   });
 
   await check('assistant: ask: a streamed answer whose citations scroll to and mark the source sentence; "not mentioned" for a question outside the meeting; the history is kept with the meeting', async () => {
