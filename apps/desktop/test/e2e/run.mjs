@@ -677,9 +677,10 @@ try {
     const status = await page(`return await ${api}.hotkeys.getStatus();`);
     const registered = status.filter((s) => s.state === 'registered').map((s) => s.action);
     // Another running app may already hold a default; that is reported, not an error.
-    assert(status.length === 4 && status.at(-1).state === 'reserved', JSON.stringify(status));
-    assert(status.slice(0, 3).every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
-    assert((await main.page(`return ${JSON.stringify(registered)}.length === [${"'Control+Alt+S','Control+Alt+O','Control+Alt+T'"}].filter((a) => E.globalShortcut.isRegistered(a)).length;`)), 'globalShortcut disagrees with the reported status');
+    // Five actions since M3-H added "Catch me up"; "bookmark" is still reserved.
+    assert(status.length === 5 && status.find((s) => s.action === 'bookmark').state === 'reserved', JSON.stringify(status));
+    assert(status.filter((s) => s.action !== 'bookmark').every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
+    assert((await main.page(`return ${JSON.stringify(registered)}.length === [${"'Control+Alt+S','Control+Alt+O','Control+Alt+T','Control+Alt+C'"}].filter((a) => E.globalShortcut.isRegistered(a)).length;`)), 'globalShortcut disagrees with the reported status');
     const conflict = await page(`const h = (await ${api}.settings.get()).settings.hotkeys;
       try { await ${api}.settings.set({ hotkeys: { ...h, toggleOverlay: h.toggleSession } }); return 'accepted'; } catch (e) { return e.message; }`);
     assert(/^Shortcut .+ is already used for "Start or stop listening"\.$/.test(conflict), conflict);

@@ -10,9 +10,10 @@ import type { CatchUpBullet, KeyPointsState, Speaker, SpeakerKey, UtteranceId } 
 import type { LangCode } from '@shared/lang';
 import type { TranscriptLine } from '../store';
 import { describeLang } from '../translation/prompt';
+import { punctuationNote } from '../translation/punctuation';
 import { CATCH_UP } from './config';
 import { speakerAliases, transcriptLine } from './keyPointsPrompt';
-import { noTags, oneLine } from './text';
+import { noTags, oneLine, tidyPunctuation } from './text';
 
 export function catchUpSystemPrompt(lang: LangCode): string {
   const target = describeLang(lang);
@@ -26,8 +27,9 @@ You receive
 Write 3 to 5 bullets in ${target} that tell the reader where the conversation stands right now:
 - First what is being discussed at this moment and where it stands. Then what was decided, proposed, objected to, asked of someone or left open in these minutes.
 - If the reader ("Me") was asked something or given a task, that is the first bullet.
-- Concrete: who said what, using the names from <speakers> (a speaker shown only as "Speaker 2" is written that way; "Me" is written as the word for "me" in ${target}). Keep names of people, companies and products as spoken, and numbers, dates, amounts and deadlines exact, written with digits.
-- One short line per bullet: at most about 35 characters in Chinese, Japanese or Korean, about 16 words in other languages. Plain, natural ${target}. No filler, no "the speakers discussed", nothing about how the meeting is run.
+- You are talking to the reader: "Me" is always "you" in ${target} ("Speaker 1 asked you to …", "you proposed …"), never "I", "me" or "the reader".
+- Concrete: who said what, using the names from <speakers> (a speaker shown only as "Speaker 2" is written that way). Keep names of people, companies and products as spoken, and numbers, dates, amounts and deadlines exact, written with digits.
+- One short line per bullet, one fact per bullet: 15 to 35 characters in Chinese, Japanese or Korean and never more than 45; 8 to 16 words in other languages and never more than 22. If two things need saying, use two bullets. The reader has seconds: cut every word that carries no information. Plain, natural ${target}, with the punctuation marks of ${target}.${punctuationNote(lang)} No filler, no "the speakers discussed", nothing about how the meeting is run.
 - Only what the recent transcript says. Never repeat <background>, never add a guess or advice. Fewer bullets when little was said; never more than 5.
 
 End every bullet with the numbers of the transcript lines it is based on, in square brackets: [4] or [4,6]. Use only numbers that appear in <recent_transcript>.
@@ -120,13 +122,14 @@ function refNumbers(group: string): number[] {
  * text after every delta, so a repeat gives the same answer.
  *
  * `final: false` treats the last line as still being written: an unfinished
- * reference group at its end is not shown. Text before the first bullet marker
+ * reference group at its end is not shown. With `lang`, the text gets that
+ * language's punctuation (`tidyPunctuation`). Text before the first bullet marker
  * (a preamble the prompt forbids) is ignored; a line without a marker after a
  * bullet continues that bullet. When the finished answer has no marker at all,
  * its lines are taken as the bullets, so a model that forgot the dashes still
  * gives the reader something.
  */
-export function parseCatchUp(text: string, utteranceIds: readonly UtteranceId[], final: boolean): CatchUpBullet[] {
+export function parseCatchUp(text: string, utteranceIds: readonly UtteranceId[], final: boolean, lang?: LangCode): CatchUpBullet[] {
   const rawLines = text.split(/\r?\n/);
   const anyMarker = rawLines.some((line) => MARKER.test(line));
   const items: { text: string; open: boolean }[] = [];
@@ -155,8 +158,9 @@ export function parseCatchUp(text: string, utteranceIds: readonly UtteranceId[],
       }
       return '';
     });
-    if (item.open) body = body.replace(OPEN_REFS, '');
-    body = oneLine(body);
+    // A mark at the end of a bullet still being written is held back: what follows decides how it is written.
+    if (item.open) body = body.replace(OPEN_REFS, '').replace(/[,;:?!.\s]+$/, '');
+    body = tidyPunctuation(oneLine(body), lang);
     if (body === '') continue;
     bullets.push({ text: body.slice(0, 400), sourceUtteranceIds: ids.slice(0, 6) });
   }

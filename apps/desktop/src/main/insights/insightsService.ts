@@ -11,7 +11,8 @@
  *    whatever was said since the stored state. An ended meeting is summarized
  *    only on request (`keypoints.refresh`).
  *  - Due about every 75 s, or after about 250 new words (not more often than
- *    every 20 s); skipped when next to nothing was said; once more at Stop.
+ *    every 20 s); at once when the panel is opened on a backlog of 40 words or
+ *    more; skipped when next to nothing was said; once more at Stop.
  *  - One update per meeting at a time. A failed update leaves the stored state
  *    and its cursor untouched, so the next one covers the same sentences again.
  *
@@ -19,6 +20,9 @@
  *  - One streamed request over the last minutes of transcript, with the key
  *    points (if any) as background. Independent of the panel and of the cost
  *    rule: it runs when the user asks for it.
+ *  - No helper is kept warm for it: the subscription client keeps warm helpers
+ *    for one prompt at a time, and that one belongs to translation (a click
+ *    there has 1 s to show text; a cold start here costs about 0.13 s of 1.5 s).
  *
  * Everything is read from the store, like the Translator: a meeting that was
  * not saved (`--replay-no-persist`) has neither.
@@ -66,9 +70,13 @@ const FATAL: ReadonlySet<string> = new Set(['not-logged-in', 'usage-limit', 'no-
 
 const BAD_KEY_POINTS = 'The key points came back in a form the app could not use. Try again.';
 const BAD_CATCH_UP = 'The summary came back empty. Try again.';
-/** The shared default for `usage-limit` speaks of translation; these features say what stopped. */
+/**
+ * The LLM layer's `usage-limit` sentence was written for translation ("Translation works again
+ * when the limit resets"); here it names the feature that stopped. The rest of the message
+ * (when the limit resets, the way out) is kept as the backend wrote it.
+ */
 const messageFor = (failure: LlmFailure, what: string): string =>
-  failure.code === 'usage-limit' ? `Your Claude plan has reached its usage limit. ${what} again when the limit resets, or switch to an API key in Settings.` : failure.message;
+  failure.code === 'usage-limit' ? failure.message.replace('Translation works again', `${what} again`) : failure.message;
 
 type CatchUpRun = { requestId: string; abort: AbortController };
 
@@ -94,7 +102,6 @@ export class InsightsService {
   private readonly turns = new Map<TurnId, { speakerKey: SpeakerKey; sourceLang: LangCode; partial: string; endMs: number }>();
   /** When the running session started (monotonic clock): the first timed update is due one interval later. */
   private sessionStartedAt = Number.NEGATIVE_INFINITY;
-  private lastWarmAt = Number.NEGATIVE_INFINITY;
   private timer: ReturnType<typeof setInterval> | null = null;
   private disposed = false;
 
@@ -127,7 +134,6 @@ export class InsightsService {
             this.newWords = 0;
             this.sessionStartedAt = this.clock();
             this.startTimer();
-            this.warmCatchUp(true);
           }
         } else if (this.activeMeetingId !== null) {
           const ended = this.activeMeetingId;
@@ -142,7 +148,6 @@ export class InsightsService {
       case 'turn.started':
         if (event.meetingId !== this.activeMeetingId) return;
         this.turns.set(event.turn.id, { speakerKey: event.turn.speakerKey, sourceLang: event.turn.sourceLang, partial: '', endMs: event.turn.startMs });
-        this.warmCatchUp(false);
         return;
       case 'utterance.partial': {
         if (event.meetingId !== this.activeMeetingId) return;
@@ -283,7 +288,8 @@ export class InsightsService {
     const words = lines.reduce((sum, line) => sum + wordUnits(line.text), 0);
     // Nothing new was said, or next to nothing: no request (and no change to "last updated").
     if (lines.length === 0) return;
-    if (reason !== 'manual' && words < (reason === 'timer' ? KEY_POINTS.minWordsTimer : KEY_POINTS.minWordsFinal)) return;
+    const needed = { timer: KEY_POINTS.minWordsTimer, words: KEY_POINTS.minWordsTimer, open: KEY_POINTS.minWordsOpen, final: KEY_POINTS.minWordsFinal, manual: 0 }[reason];
+    if (words < needed) return;
 
     this.lastRunAt.set(meetingId, this.clock());
     if (meetingId === this.activeMeetingId) this.newWords = 0;
@@ -375,7 +381,7 @@ export class InsightsService {
       measure.promptChars += system.length + messages.reduce((sum, m) => sum + m.content.length, 0);
       measure.answerChars += result.text.length;
       measure.llm = result.detail;
-      const parsed = parseKeyPointsPatch(result.text, request, input.state);
+      const parsed = parseKeyPointsPatch(result.text, request, input.state, input.lang);
       if (parsed.ok) {
         if (parsed.dropped > 0) log.warn(`key-points answer: ${parsed.dropped} entries ignored (malformed or naming something unknown)`);
         return parsed.patch;
@@ -484,11 +490,11 @@ export class InsightsService {
       for await (const delta of stream) {
         text += delta;
         if (run.abort.signal.aborted) throw new LlmFailure('aborted');
-        send(parseCatchUp(text, prompt.utteranceIds, false), false);
+        send(parseCatchUp(text, prompt.utteranceIds, false, lang), false);
       }
       const result = await stream.result;
       detail = result.detail;
-      const bullets = parseCatchUp(result.text, prompt.utteranceIds, true);
+      const bullets = parseCatchUp(result.text, prompt.utteranceIds, true, lang);
       if (bullets.length === 0) throw new LlmFailure('bad-output', BAD_CATCH_UP, `${result.text.length} characters, no bullet`);
       send(bullets, true);
     } catch (err) {
@@ -515,20 +521,6 @@ export class InsightsService {
         outcome,
         llm: detail,
       });
-      // The request used up the warm helper; have the next one ready.
-      if (meetingId === this.activeMeetingId) this.warmCatchUp(true);
-    }
-  }
-
-  /** Has a helper ready for the catch-up prompt while a session runs (no model call). */
-  private warmCatchUp(force: boolean): void {
-    const at = this.clock();
-    if (!force && at - this.lastWarmAt < CATCH_UP.rewarmMs) return;
-    this.lastWarmAt = at;
-    try {
-      this.deps.llm.prepare?.({ system: catchUpSystemPrompt(this.deps.getSettings().preferredLang), model: this.model, reasoning: 'none' });
-    } catch (err) {
-      log.warn('could not prepare the catch-up helper', err);
     }
   }
 

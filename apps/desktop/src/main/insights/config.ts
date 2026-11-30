@@ -12,8 +12,13 @@ export const KEY_POINTS = {
   minGapMs: 20_000,
   /** A timed update is skipped while fewer new words than this were said (nothing worth a request). */
   minWordsTimer: 15,
-  /** The update at Stop, on opening the panel, or on request needs at least this many new words. */
+  /** The update at Stop needs at least this many new words. */
   minWordsFinal: 4,
+  /**
+   * Opening the panel summarizes at once only when this much is waiting; with
+   * less (the panel was opened as the meeting began) the first timed update does it.
+   */
+  minWordsOpen: 40,
   /** One request carries at most this many words of transcript; a longer backlog is worked off in several requests. */
   maxWordsPerRequest: 3_000,
   maxTokens: 1_500,
@@ -32,6 +37,4 @@ export const CATCH_UP = {
   maxWords: 1_600,
   /** How much of the key points is sent along as background, in characters. */
   backgroundChars: 1_200,
-  /** A helper for catch-up is kept ready during a session; it is re-warmed at most this often. */
-  rewarmMs: 4 * 60_000,
 } as const;

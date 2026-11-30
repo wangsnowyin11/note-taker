@@ -292,6 +292,18 @@ describe('key-points prompt and answer', () => {
     expect(parsed.patch.remove).toEqual([]);
   });
 
+  it('finds the object in an answer with a preamble, a remark after it, or a second attempt', () => {
+    const { req, state } = request();
+    const good = '{"add":[{"type":"decision","text":"先上线报表 {v2}","src":[4]}],"update":[],"remove":[]}';
+    for (const answer of [`Here it is:\n${good}`, `${good}\n(I left out the greeting {as asked}.)`, `${good}\n${good}`, '```json\n' + good + '\n```']) {
+      const parsed = parseKeyPointsPatch(answer, req, state);
+      expect(parsed.ok && parsed.patch.add, answer).toEqual([{ type: 'decision', text: '先上线报表 {v2}', sources: ['t3-1'] }]);
+    }
+    // What was wrong is said without quoting the answer.
+    const broken = parseKeyPointsPatch('{"add":[{"type":"decision","text":"所谓"冲刺目标"","src":[4]}]}', req, state);
+    expect(broken).toEqual({ ok: false, reason: 'invalid JSON (object from character 0 to 56 of 57)' });
+  });
+
   it('accepts "nothing new", and rejects what is not the object asked for', () => {
     const { req, state } = request();
     expect(parseKeyPointsPatch('{"add":[],"update":[],"remove":[]}', req, state)).toEqual({ ok: true, dropped: 0, patch: { add: [], update: [], remove: [] } });
@@ -299,6 +311,22 @@ describe('key-points prompt and answer', () => {
     for (const bad of ['', 'Here are the key points.', '[1,2]', '{"points":[]}', '{"add":{}}', '{"add":[{"type":"point"', '{"add":[{"type":"point","speaker":"S9","text":"x"}]}']) {
       expect(parseKeyPointsPatch(bad, req, state).ok, bad).toBe(false);
     }
+  });
+
+  it('shows Chinese summaries with full-width punctuation whatever the model wrote, and leaves numbers, names and other languages alone', () => {
+    const { req, state } = request();
+    const answer = '{"add":[{"type":"point","speaker":"S2","text":"担心4月第二周的董事会评审:若全部推迟,届时没有功能上线","src":[2]},{"type":"action","owner":"S3","text":"p99 从 400 ms 降到 120 ms, 见 config.yaml","due":"周五,下班前","src":[3]}]}';
+    const zh = parseKeyPointsPatch(answer, req, state, ZH);
+    expect(zh.ok && zh.patch.add.map((op) => op.text)).toEqual(['担心4月第二周的董事会评审：若全部推迟，届时没有功能上线', 'p99 从 400 ms 降到 120 ms，见 config.yaml']);
+    expect(zh.ok && zh.patch.add[1]).toMatchObject({ due: '周五，下班前' });
+    const en = parseKeyPointsPatch(answer, req, state, 'en');
+    expect(en.ok && en.patch.add[0]!.text).toContain('评审:若');
+
+    const ids = ['u1', 'u2'];
+    expect(parseCatchUp('- 已决定:报表3月20日上线,开票推迟 [1]\n- Speaker 2 周三前跟进法务,并', ids, false, ZH).map((b) => b.text)).toEqual(['已决定：报表3月20日上线，开票推迟', 'Speaker 2 周三前跟进法务，并']);
+    // A mark at the very end of the bullet being written waits for what follows.
+    expect(parseCatchUp('- 已决定:报表上线,', ids, false, ZH)[0]!.text).toBe('已决定：报表上线');
+    expect(parseCatchUp('- 已决定:报表上线,开票推迟。', ids, true, ZH)[0]!.text).toBe('已决定：报表上线，开票推迟。');
   });
 
   it('counts words in any script', () => {
@@ -443,6 +471,23 @@ describe('InsightsService: when key points are made (the cost rule)', () => {
     expect(second.actionItems).toEqual(first.actionItems);
     expect(second.speakers[S2]!.points.map((p) => p.id)).toEqual(['p4']);
     expect(second.cursor!.through).toBeGreaterThan(first.cursor!.through);
+  });
+
+  it('a panel opened as the meeting begins asks for nothing yet: the first timed update does, one interval into the session', async () => {
+    const t = live([{ id: 't1', say: ['Okay, I think everyone is here, so let us get started.'] }]);
+    expect(t.service.openKeyPoints(M, 1)).toBeNull();
+    await t.service.idle();
+    expect(t.llm.requests).toHaveLength(0);
+    t.speak({ id: 't2', speaker: S2, say: ['The main topic today is the launch date for the new billing dashboard.'] });
+    t.time.advance(KEY_POINTS.intervalMs - 1);
+    t.service.tick();
+    await t.service.idle();
+    expect(t.llm.requests).toHaveLength(0);
+    t.time.advance(1);
+    t.service.tick();
+    await t.service.idle();
+    expect(t.llm.requests).toHaveLength(1);
+    expect(t.latency[0]).toMatchObject({ reason: 'timer', sentences: 2 });
   });
 
   it('skips the update when nothing, or next to nothing, was said', async () => {
@@ -815,18 +860,13 @@ describe('InsightsService: catch me up', () => {
     expect(t.service.catchUpLatest()).toBeNull();
   });
 
-  it('keeps a helper ready for catch-up while a session runs, without calling the model', async () => {
+  it('keeps no helper warm of its own: the one warm prompt of the subscription client is left to translation', async () => {
     const t = live();
-    expect(t.llm.prepared).toEqual([{ system: catchUpSystemPrompt(ZH), model: INSIGHTS_MODEL, reasoning: 'none' }]);
     t.speak({ id: 't7', say: ['Hello.'] });
-    expect(t.llm.prepared).toHaveLength(1);
-    t.time.advance(CATCH_UP.rewarmMs);
-    t.speak({ id: 't8', say: ['Hello again.'] });
-    expect(t.llm.prepared).toHaveLength(2);
     t.service.requestCatchUp({ meetingId: M });
     await sleep(10);
-    expect(t.llm.prepared).toHaveLength(3); // the request used the warm helper; the next one is ready
     expect(t.llm.requests).toHaveLength(1);
+    expect(t.llm.prepared).toEqual([]);
   });
 });
 

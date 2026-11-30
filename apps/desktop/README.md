@@ -204,7 +204,7 @@ measured latencies: [docs/m3/insights-notes.md](../../docs/m3/insights-notes.md)
 - **Catch me up**: the button in the bottom bar and in the overlay, or the global shortcut
   (Settings > Shortcuts, default Ctrl+Alt+C). One streamed request over the last 2 minutes (Settings:
   1 to 5) with the key points as background, 3 to 5 bullets, each linked to its source sentences.
-  Works with the panel closed. A helper for it is kept warm during a session.
+  Works with the panel closed.
 - Both use `claude-sonnet-5-5` through `LlmClient`, with thinking off. Every update and every
   catch-up writes one line (times, sizes, token counts; no text) to the app log and to
   `insights-latency.jsonl` in the data directory.

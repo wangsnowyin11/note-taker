@@ -1347,25 +1347,48 @@ select {
   color: var(--text-muted);
 }
 
+/* The speaker's label as in the transcript (its colour, and the pill behind "Me"), sized to its text. */
 .kp-section h3.kp-speaker {
   display: block;
+  width: fit-content;
+  max-width: 100%;
   height: auto;
-  margin-left: 0;
-  padding: 0;
-  border: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 13px;
   color: var(--speaker-color, var(--text-muted));
 }
 
+/* Own bullets: a list marker would sit on the last line of an item that is a (wrapping) button. */
+.kp-items,
+.catch-up-list {
+  list-style: none;
+}
+
 .kp-items {
   margin: 0;
-  padding: 0 0 0 16px;
+  padding: 0;
+}
+
+.kp-item,
+.catch-up-list li {
+  position: relative;
+  padding-left: 14px;
+  overflow-wrap: anywhere;
+}
+
+.kp-item::before,
+.catch-up-list li::before {
+  content: '•';
+  position: absolute;
+  left: 2px;
+  top: 0;
+  color: var(--text-muted);
 }
 
 .kp-item {
   margin: 0 0 5px;
   border-radius: 4px;
-  overflow-wrap: anywhere;
 }
 
 /* A new or reworded item fades in where it stands; nothing else moves. */
@@ -1507,12 +1530,11 @@ select {
 
 .catch-up-list {
   margin: 4px 0 0;
-  padding: 0 8px 0 18px;
+  padding: 0 8px 0 0;
 }
 
 .catch-up-list li {
   margin: 2px 0;
-  overflow-wrap: anywhere;
 }
 
 .catch-up-error {
