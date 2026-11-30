@@ -1386,6 +1386,30 @@ try {
       await stop();
     }
   });
+
+  /* ---- M3 test pass (docs/m3/test-report.md). Each launches the app itself: run alone with --only "m3 pass". ---- */
+
+  // M3-D-01. Speech providers tag Chinese as "zh"; "My language" is "zh-Hans". The pipeline-mock
+  // log carries exactly such a turn, recorded from the mock provider.
+  await check('m3 pass: a turn the provider tags "zh" gets no translate button when my language is zh-Hans', async () => {
+    await relaunch({ NOTE_TAKER_REPLAY: join(root, 'fixtures/replay/pipeline-mock.jsonl'), NOTE_TAKER_REPLAY_SPEED: '20' });
+    await page(`await ${api}.settings.set({ preferredLang: 'zh-Hans' });`);
+    await until(`return (await ${api}.session.getState()).status === 'idle' && document.querySelectorAll('.turn-text[lang^=zh]').length > 0;`, 'the replay to finish', 30000);
+    const zh = await page(`return [...document.querySelectorAll('article.turn')].filter((a) => a.querySelector('.turn-text').lang.startsWith('zh'))
+      .map((a) => ({ lang: a.querySelector('.turn-text').lang, button: a.querySelector('[data-testid=translate-button]')?.getAttribute('aria-label') ?? null }));`);
+    assert(zh.length > 0 && zh.every((t) => t.button === null), `Chinese turns: ${JSON.stringify(zh)}`);
+  }, 'M3-D-01');
+
+  // M3-D-02. When a session ends, the "meeting has ended" line is added above the captions; the
+  // list must still show the last thing that was said.
+  await check('m3 pass: after Stop the last caption line is still on screen', async () => {
+    await relaunch({ NOTE_TAKER_REPLAY: join(root, 'fixtures/replay/english-3-speakers.jsonl'), NOTE_TAKER_REPLAY_SPEED: '20' });
+    await until(`return (await ${api}.session.getState()).status === 'idle' && document.querySelectorAll('article.turn').length > 5;`, 'the replay to finish', 30000);
+    await sleep(800);
+    const end = await page(`const sc = document.querySelector('.captions-scroll'); const box = sc.getBoundingClientRect();
+      return { listBottom: Math.round(box.bottom), contentBelow: Math.round(sc.scrollHeight - sc.clientHeight - sc.scrollTop), jump: !!document.querySelector('.jump-to-live') };`);
+    assert(end.contentBelow <= 2, `${end.contentBelow} px of captions are below the visible list after the meeting ended (jump button: ${end.jump})`);
+  }, 'M3-D-02');
 } finally {
   full.close();
   main.close();
