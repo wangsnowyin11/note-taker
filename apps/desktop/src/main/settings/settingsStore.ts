@@ -1,11 +1,15 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { SCENARIOS, type Scenario } from '@shared/domain';
+import { validateHotkeys } from '@shared/hotkeys';
 import { isLangCode } from '@shared/lang';
 import {
   DEFAULT_SETTINGS,
   isProviderKeyId,
+  isInRange,
   isSttProviderId,
+  OVERLAY_OPACITY_RANGE,
+  OVERLAY_TEXT_SCALE_RANGE,
   type ProviderKeyId,
   type Settings,
   type SettingsPatch,
@@ -112,5 +116,22 @@ function sanitize(input: Record<string, unknown>, onInvalid: 'default' | 'throw'
     keepRawAudio: pick('keepRawAudio', (v) => typeof v === 'boolean'),
     defaultScenario: pick('defaultScenario', (v) => SCENARIOS.includes(v as Scenario)),
     sttProvider: pick('sttProvider', isSttProviderId),
+    /* ---- M2 workstream G ---- */
+    overlayOpacity: pick('overlayOpacity', (v) => isInRange(v, OVERLAY_OPACITY_RANGE)),
+    overlayTextScale: pick('overlayTextScale', (v) => isInRange(v, OVERLAY_TEXT_SCALE_RANGE)),
+    overlayClickThrough: pick('overlayClickThrough', (v) => typeof v === 'boolean'),
+    overlayHideFromCapture: pick('overlayHideFromCapture', (v) => typeof v === 'boolean'),
+    hotkeys: sanitizeHotkeys(input.hotkeys, onInvalid),
+    /* ---- end workstream G ---- */
   };
 }
+
+/* ---- M2 workstream G ---- */
+/** A patch with a bad or conflicting shortcut is rejected with a sentence for the user; a bad file falls back to the defaults. */
+function sanitizeHotkeys(value: unknown, onInvalid: 'default' | 'throw'): Settings['hotkeys'] {
+  const result = validateHotkeys(value ?? DEFAULT_SETTINGS.hotkeys, process.platform === 'darwin');
+  if (result.ok) return result.hotkeys;
+  if (onInvalid === 'throw') throw new Error(result.reason);
+  return { ...DEFAULT_SETTINGS.hotkeys };
+}
+/* ---- end workstream G ---- */

@@ -11,6 +11,7 @@ src/
   state/
     transcript.ts       pure reducer: AppEvent + hydration -> one meeting's turns   (test/rendererState.test.ts)
     app.ts              session snapshot + the live meeting's transcript
+    useLiveSession.ts   the hooks both windows share: session + transcript, settings, overlay visibility
   components/
     CaptionList.tsx     virtualized list, follow / pause / jump to live
     TurnRow.tsx         one turn: label, time, translate slot, sentences, in-progress line
@@ -22,6 +23,10 @@ src/
     MeetingsView.tsx    past meetings, delete with confirmation
     MeetingTranscript.tsx  a saved meeting, read-only, in the same CaptionList
     KeyPointsPanel.tsx  empty shell of the M3 side panel
+    OverlaySettings.tsx Settings > Overlay and Settings > Shortcuts (records a global hotkey)
+  overlay/
+    OverlayApp.tsx      the compact overlay window: the same page on `#overlay` (see main.tsx)
+    overlay.css         its styles; dark in both appearances
   lib/                  text, time, speaker colours, language lists, error copy, provider key ids,
                         captionZoom (View > Zoom), failures (plain messages for rejected commands)
 ```
@@ -48,13 +53,25 @@ src/
 - **Confirmations open with the focus on Cancel**, and Escape answers the question it is in
   (a rename, a confirmation, the privacy note) before it leaves a page.
 
+## The compact overlay
+
+One page, two views. The main process opens a second, frameless always-on-top window on
+`index.html#overlay`; `main.tsx` renders `OverlayApp` there instead of `App`. Both use
+`useLiveSession`, so they read the same event stream through the same reducer and catch up the
+same way, and both render turns with the same `TurnRow`: whatever a turn row shows (the M2
+translate button) appears in the overlay too. The overlay keeps the last three turns, anchored to
+the bottom, under a slim bar with the listening indicator and its controls. "Pause" freezes the
+lines on screen for reading; it never stops listening. Opacity, click-through and capture
+exclusion are window properties applied by the main process (`src/main/overlay`); text size is a
+CSS variable set here from the settings.
+
 ## Where later phases go
 
 | Feature | Place | Today |
 |---|---|---|
 | M2 translate button | `.turn-slot` at the right of each turn header (`TurnRow.tsx`) | fixed-width empty slot; `FEATURES.translateButton` shows a disabled button |
 | M3 key points | `KeyPointsPanel` to the right of the captions (`App.tsx`) | not rendered; `FEATURES.keyPointsPanel` shows the collapsible shell |
-| M3 Catch me up / Ask | `.session-bar-slot` in the bottom bar (`SessionBar.tsx`) | empty |
+| M3 Catch me up / Ask | `.session-bar-slot` in the bottom bar (`SessionBar.tsx`); in the overlay, `.overlay-slot` in its bar (`OverlayApp.tsx`) | empty |
 | M3 explain a sentence | each sentence is a `span.sentence[data-utterance-id]` | no handler |
 
 Opening the key-points panel narrows the caption column, which re-wraps caption text once. If that

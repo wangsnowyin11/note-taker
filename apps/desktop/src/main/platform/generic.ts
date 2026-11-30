@@ -14,5 +14,11 @@ export function createGenericPlatform(): Platform {
     paths,
     secureStore: new SafeStorageStore(paths.secretsFile),
     openPrivacySettings: async () => {},
+    overlay: {
+      windowOptions: () => ({}),
+      raise: (win) => win.setAlwaysOnTop(true, 'screen-saver'),
+      // Windows: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)
+      setCaptureExcluded: (win, excluded) => win.setContentProtection(excluded),
+    },
   };
 }

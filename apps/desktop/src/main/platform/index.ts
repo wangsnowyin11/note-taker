@@ -6,7 +6,7 @@ import { createDarwinPlatform } from './darwin';
 import { createGenericPlatform } from './generic';
 import type { Platform } from './types';
 
-export type { Platform, PlatformPaths, PrivacyPane, SecureStore } from './types';
+export type { OverlayPlatform, Platform, PlatformPaths, PrivacyPane, SecureStore } from './types';
 
 let instance: Platform | null = null;
 
