@@ -17,7 +17,7 @@ export type ClaudeSubscriptionClientOptions = {
   cwd: string;
   /** Override for the Claude Code executable; default is the one bundled with the SDK. */
   executablePath?: string;
-  /** Warm helpers kept ready per (model, system prompt). Default 2. */
+  /** Warm helpers kept ready per (model, system prompt). Default 1: a helper idles at about 175 MB and starts in about 0.1 s. */
   poolSize?: number;
   /** Warm helpers are closed after this long without a request. Default 10 minutes. */
   idleMs?: number;
@@ -111,7 +111,7 @@ export class ClaudeSubscriptionClient implements LlmClient {
 
   constructor(private readonly options: ClaudeSubscriptionClientOptions) {
     this.env = subscriptionEnv(options.processEnv);
-    this.poolSize = options.poolSize ?? 2;
+    this.poolSize = options.poolSize ?? 1;
     this.idleMs = options.idleMs ?? 10 * 60_000;
     this.now = options.now ?? (() => performance.now());
   }

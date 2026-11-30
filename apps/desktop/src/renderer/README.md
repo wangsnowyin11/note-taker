@@ -9,20 +9,22 @@ src/
   App.tsx               shell: top bar, views (live / meetings / meeting / settings), bottom bar, shortcuts
   features.ts           flags for the reserved M2 / M3 places
   state/
-    transcript.ts       pure reducer: AppEvent + hydration -> one meeting's turns   (test/rendererState.test.ts)
+    transcript.ts       pure reducer: AppEvent + hydration -> one meeting's turns, their translations and
+                        "Translate all" progress                                 (test/rendererState.test.ts)
     app.ts              session snapshot + the live meeting's transcript
   components/
     CaptionList.tsx     virtualized list, follow / pause / jump to live
-    TurnRow.tsx         one turn: label, time, translate slot, sentences, in-progress line
+    TurnRow.tsx         one turn: label, time, translate button, sentences (source or translation), in-progress line
     SpeakerLabel.tsx    coloured label with inline rename
     EditableTitle.tsx   meeting title renamed in place (top bar, meetings list, saved transcript)
     SessionBar.tsx      Start (scenario, title) / Stop, assist slot, listening indicator
     ErrorBanner.tsx     explanation and next step for a SessionError
-    SettingsView.tsx    languages, default scenario, keep raw audio, write-only API keys
+    SettingsView.tsx    languages, default scenario, keep raw audio, Claude connection (status, test), write-only API keys
     MeetingsView.tsx    past meetings, delete with confirmation
-    MeetingTranscript.tsx  a saved meeting, read-only, in the same CaptionList
+    MeetingTranscript.tsx  a saved meeting, read-only, in the same CaptionList; "Translate all" bar
     KeyPointsPanel.tsx  empty shell of the M3 side panel
   lib/                  text, time, speaker colours, language lists, error copy, provider key ids,
+                        turnDisplay (what a turn shows: source or translation, per sentence),
                         captionZoom (View > Zoom), failures (plain messages for rejected commands)
 ```
 
@@ -52,13 +54,38 @@ src/
 
 | Feature | Place | Today |
 |---|---|---|
-| M2 translate button | `.turn-slot` at the right of each turn header (`TurnRow.tsx`) | fixed-width empty slot; `FEATURES.translateButton` shows a disabled button |
+| M2 translate button | `.turn-slot` at the right of each turn header (`TurnRow.tsx`) | **built (M2-F)**, see "Translation" below |
 | M3 key points | `KeyPointsPanel` to the right of the captions (`App.tsx`) | not rendered; `FEATURES.keyPointsPanel` shows the collapsible shell |
 | M3 Catch me up / Ask | `.session-bar-slot` in the bottom bar (`SessionBar.tsx`) | empty |
 | M3 explain a sentence | each sentence is a `span.sentence[data-utterance-id]` | no handler |
 
 Opening the key-points panel narrows the caption column, which re-wraps caption text once. If that
 is not acceptable in M3, give the caption column a fixed width instead of `flex: 1`.
+
+## Translation (M2-F)
+
+- **One language at a time.** `turnDisplay(view, preferredLang)` decides what a turn shows from
+  `turn.displayLang` and the translations in the view. A sentence is shown either in the source or
+  in the translation, never both. While a translation is on its way, a sentence keeps its original
+  (dimmed, `.sentence-waiting`) until its own translation starts to arrive, so the turn never
+  collapses and only its own height can change. The in-progress line is always source language.
+- **The button** is in the slot of every turn where `!sameLang(turn.sourceLang, preferredLang)`,
+  labelled with the language a click switches to (`langBadge`: "中", or "EN" for the way back).
+  Nothing tests for a particular language.
+- **`TurnRow` needs nothing from its parent for this.** It sends `translation.setDisplayLang` /
+  `translation.request` itself through `useApi()` and renders what the reducer put in `view`, so the
+  overlay can reuse it as it is, as long as it feeds events through `transcriptReducer` and is
+  inside `ApiProvider`.
+- **The view changes when main says so** (`turn.displayLang`), like a rename: every window agrees.
+- **A turn in translated view with sentences nobody is translating** (after a restart, or when "my
+  language" changed) asks for them itself 150 ms after it is rendered; rows are virtualized, so that
+  only happens for turns the user scrolls to. A failure is never retried by itself: the turn shows
+  the message and "Try again".
+- **Translation events are idempotent.** Deltas carry an `offset`; a repeat changes nothing, a gap
+  waits for the final delta, which carries the whole text.
+- **Scroll.** A toggled turn is in view with its header visible, so the virtualizer does not adjust
+  the scroll position: turns above stay put, turns below move by the turn's change in height.
+  While following a live session the list stays pinned to the newest line, as for any new text.
 
 ## Keyboard
 

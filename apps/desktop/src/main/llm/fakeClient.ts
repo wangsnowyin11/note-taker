@@ -103,9 +103,10 @@ export function echoTranslation(options: { firstDelayMs?: number; chunkDelayMs?:
   return (req) => {
     const user = req.messages.at(-1)?.content ?? '';
     const lang = targetLangOf(user);
-    const full = parseNumberedSentences(user)
-      .map(({ index, text }) => `[${index}] ${fakeTranslate(text, lang)}`)
-      .join('\n');
+    const sentences = parseNumberedSentences(user);
+    // Not a translation request (the connection test): any short answer will do.
+    if (sentences.length === 0) return { chunks: ['OK'], firstDelayMs: options.firstDelayMs };
+    const full = sentences.map(({ index, text }) => `[${index}] ${fakeTranslate(text, lang)}`).join('\n');
     const size = options.chunkSize ?? 7;
     const chunks: string[] = [];
     for (let i = 0; i < full.length; i += size) chunks.push(full.slice(i, i + size));
