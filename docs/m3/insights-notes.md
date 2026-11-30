@@ -172,23 +172,23 @@ with sizes, the backend's own numbers and the outcome: one line in the app log a
 bullet text in the DOM and to the finished card.
 
 **Real model, subscription backend** (`claude-sonnet-5-5`, thinking off, Max plan, 2026-11-29
-evening, three replays in the real app at 1x; times in the main process, the window shows the
+evening, three replays in the real app at 1x, the short one twice; times in the main process, the window shows the
 same 5 to 10 ms later):
 
 | Catch me up | n | First text: median | worst | Complete: median | worst |
 |---|---|---|---|---|---|
-| **All presses** | 13 | **0.74 s** | **1.88 s** | **2.16 s** | **3.40 s** |
+| **All presses** | 14 | **0.73 s** | **1.88 s** | **2.07 s** | **3.40 s** |
 | of which: one slow start (see below) | 1 | 1.88 s | | 3.40 s | |
-| of which: every other press, during a meeting or after Stop | 12 | 0.73 s | 0.97 s | 2.07 s | 2.89 s |
+| of which: every other press, during a meeting or after Stop | 13 | 0.72 s | 0.97 s | 1.97 s | 2.89 s |
 | pressed again right after another catch-up (the only case with a ready helper) | 1 | 0.55 s | | 1.48 s | |
 | from the overlay button | 1 | 0.75 s | | 2.55 s | |
 
-- **Complete within 4 s: 13 of 13.** First text within 1.5 s: 12 of 13; within 1 s: 12 of 13.
+- **Complete within 4 s: 14 of 14.** First text within 1.5 s: 13 of 14; within 1 s: 13 of 14.
 - **The one miss (1.88 s to first text) was slow at the model.** It was the first request of that
   app run with nothing read from the prompt cache, but so were two other presses (the first
-  catch-up of two other runs, 0.65 s and 0.72 s), so neither explains it. Translation saw the same
+  catch-up of two other runs, 0.65 s and 0.72 s), so neither explains it. One slow start in 14. Translation saw the same
   kind of occasional slow start (2 in about 50, M2 notes). The app cannot remove it.
-- Two of the 13 presses were made before the bullet-length limit was added to the prompt (0.65 s /
+- Two of the 14 presses were made before the bullet-length limit was added to the prompt (0.65 s /
   2.16 s and 0.66 s / 2.89 s); they are included.
 - Time is almost all model time. Helper start: 0.12 to 0.13 s on every request. From the first
   text to the last the model writes 140 to 240 tokens at roughly 90 tokens a second, so the length
@@ -212,6 +212,7 @@ same 5 to 10 ms later):
 | Messy sample, on opening the panel | 5 | 1 | 1.8 s | 183 |
 | Messy sample, final update | 13 | **2** (first answer was not valid JSON; asked again) | 7.0 s | 412 (second answer) |
 | Mixed-language sample, final update | 7 | 1 | 1.8 s | 208 |
+| The same once more with the final prompts and build | 7 | 1 | 2.0 s | 208 |
 | The messy sample's final request, three more times outside the app | 13 | 1 each | 2.8 to 3.4 s | 403 to 471 |
 
 **Fake backend** (answers after 120 ms, then streams; `npm run test:e2e`): first bullet text in
@@ -239,7 +240,7 @@ rest into cache figures, so the uncached input cannot be read off directly.
 
 - Requests: at most 48 (one per 75 s). The 250-word trigger only fires earlier when speech is
   faster than 200 words a minute. Silence costs nothing. An unusable answer adds one request
-  (seen once in 8 real updates).
+  (seen once in 9 real answers).
 - Input: about 48 x 3,200 = **about 150,000 tokens, of which about 80,000 are the cached prefix**
   (billed at the cache-read rate on the API backend).
 - Output: about 48 x 250 = **about 12,000 tokens**.
@@ -357,7 +358,7 @@ of them point at the sentences they summarize (checked item by item for the thre
   says about 40), and a catch-up pressed in the first minute of a meeting spends a bullet on "the
   meeting just started".
 - **"（已采纳）" style updates** are useful but mean the same fact is then in a point and in a decision.
-- **One answer in eight was not valid JSON** (messy sample, final update; the second request gave
+- **One answer in nine was not valid JSON** (messy sample, final update; the second request gave
   a good one, the user saw only a slower update). The text of a failed answer is deliberately not
   logged, and three repetitions of the same request outside the app all came back valid, so the
   cause is not known. Likely an unescaped quotation mark inside a text or a second attempt after
@@ -380,7 +381,7 @@ cross-talk and long turns, is the test that matters and has not been run.
 4. **Usage limits are shared with Claude Code**, and an hour with the panel open is about 48 Sonnet
    requests. A rejected limit (`usage-limit`) stops the automatic updates until the user presses
    "Try again"; this path is covered by tests only, it was not provoked for real.
-5. **Unusable answers happen** (1 in 8 here). The stored state cannot be damaged by one and the
+5. **Unusable answers happen** (1 in 9 here). The stored state cannot be damaged by one and the
    retry is automatic, but an update then takes about 7 s instead of 3 s, and two in a row show
    "Try again" in the panel.
 6. **Changing "My language" mid-meeting** starts the key points again from the beginning of the
@@ -402,5 +403,8 @@ app over the DevTools protocol with a throwaway data directory):
   stored key points with their source sentences, the latency log) plus screenshots.
 - `m3h-messy-replay.mjs` builds the messy replay log from `m2f-messy-sample.json`.
 
-The three runs behind this document used 13 catch-up requests and 6 key-points requests, plus 3
-direct repetitions of one key-points request to look for the invalid answer: 22 Sonnet requests.
+The runs behind this document used 14 catch-up requests and 7 key-points requests, plus 3 direct
+repetitions of one key-points request to look for the invalid answer: 24 Sonnet requests. The
+last run (mixed-language sample, 1 catch-up and 1 update) was made with the final prompts and build;
+the double-quote rule in the key-points prompt and the lenient parser were added after the longer
+runs and are otherwise covered by unit tests.
