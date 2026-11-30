@@ -2208,3 +2208,39 @@ mark {
   color: var(--text-muted);
 }
 /* ---- end M4 ---- */
+
+/* ---- M4: key points, the switch between my language and the meeting's ---- */
+.kp-lang {
+  display: inline-flex;
+  margin: 0 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.kp-lang-option {
+  min-width: 34px;
+  padding: 2px 8px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.kp-lang-option + .kp-lang-option {
+  border-left: 1px solid var(--border);
+}
+
+.kp-lang-option[aria-pressed='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.kp-lang-option:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* ---- end M4 ---- */

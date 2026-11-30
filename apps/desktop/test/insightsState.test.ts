@@ -174,3 +174,63 @@ describe('insights reducer: the catch-up card', () => {
     expect(run([ev(started('c1')), ev(delta('c1', ['x'], true))], withPoints).keyPoints).toBe(withPoints.keyPoints);
   });
 });
+
+describe('insights reducer: the switch to the meeting\'s language (M4)', () => {
+  const en1: KeyPointsState = { ...state1, speakers: { 'ch1:0': { points: [{ id: 'p1', text: 'Launch moves to Q2', sourceUtteranceIds: ['u1'] }] } } };
+  const snap = (state: KeyPointsState, updatedAt: number, view: 'preferred' | 'meeting', meetingLang: string | null = 'en'): InsightsAction => ({
+    kind: 'snapshot',
+    meetingId: M,
+    snapshot: { lang: view === 'meeting' ? 'en' : ZH, state, updatedAt, behind: 0, meetingLang, view },
+  });
+  const rendered = (state: KeyPointsState, updatedAt: number): AppEvent => ({ type: 'keypoints.updated', meetingId: M, lang: 'en', state, updatedAt, view: 'meeting' });
+
+  it('learns from a snapshot whether there is a language to switch to, and shows the reader\'s language by default', () => {
+    const s = run([snap(state1, 10, 'preferred')]);
+    expect(s.keyPoints).toMatchObject({ meetingLang: 'en', lang: ZH, state: state1 });
+    expect(s.keyPoints.showing ?? 'preferred').toBe('preferred');
+    expect(run([snap(state1, 10, 'preferred', null)]).keyPoints.meetingLang).toBeNull();
+    // A panel in the reader's language ignores everything about the other one.
+    expect(run([ev(rendered(en1, 99)), ev({ type: 'keypoints.status', meetingId: M, state: 'updating', view: 'meeting' }), ev({ type: 'keypoints.failed', meetingId: M, lang: 'en', error: { code: 'network', message: 'm' }, view: 'meeting' })], s)).toBe(s);
+  });
+
+  it('on switching keeps what is on screen until the other language arrives, then swaps the texts without announcing anything as new', () => {
+    const shown = run([snap(state1, 10, 'preferred')]);
+    const switching = run([{ kind: 'view', view: 'meeting' }], shown);
+    expect(switching.keyPoints).toMatchObject({ showing: 'meeting', switching: true, state: state1, lang: ZH, fresh: [] });
+    expect(run([{ kind: 'view', view: 'meeting' }], switching)).toBe(switching);
+    // Nothing stored yet for that view: the answer is null and the items stay.
+    expect(run([{ kind: 'snapshot', meetingId: M, snapshot: null }], switching)).toBe(switching);
+    const translating = run([ev({ type: 'keypoints.status', meetingId: M, state: 'updating', view: 'meeting' })], switching);
+    expect(translating.keyPoints.translating).toBe(true);
+    const arrived = run([ev(rendered(en1, 12)), ev({ type: 'keypoints.status', meetingId: M, state: 'idle', view: 'meeting' })], translating);
+    expect(arrived.keyPoints).toMatchObject({ showing: 'meeting', switching: false, translating: false, lang: 'en', state: en1, fresh: [], updatedAt: 12 });
+    // An update of the reader's language does not replace it; the next rendering marks what it changed.
+    expect(run([ev(updated(state2, 20))], arrived)).toBe(arrived);
+    const en2: KeyPointsState = { ...en1, decisions: [{ id: 'd4', text: 'Reporting ships first', sourceUtteranceIds: ['u6'] }] };
+    expect(run([ev(rendered(en2, 21))], arrived).keyPoints.fresh).toEqual(['d4']);
+  });
+
+  it('a stored rendering comes back at once from the snapshot, even when it is older than what was on screen', () => {
+    const shown = run([ev(updated(state2, 50)), snap(state2, 50, 'preferred')]);
+    const s = run([{ kind: 'view', view: 'meeting' }, snap(en1, 12, 'meeting')], shown);
+    expect(s.keyPoints).toMatchObject({ showing: 'meeting', lang: 'en', state: en1, updatedAt: 12, switching: false, fresh: [] });
+    // And back: the reader's language, whatever the ages.
+    const back = run([{ kind: 'view', view: 'preferred' }, snap(state2, 50, 'preferred')], s);
+    expect(back.keyPoints).toMatchObject({ showing: 'preferred', lang: ZH, state: state2, updatedAt: 50 });
+    // A snapshot of the view that is not showing changes nothing on screen.
+    expect(run([snap(en1, 99, 'meeting')], back).keyPoints.state).toBe(back.keyPoints.state);
+  });
+
+  it('shows a failed translation only while the meeting\'s language is showing; a failure of the key points themselves shows in both', () => {
+    const meeting = run([snap(state1, 10, 'preferred'), { kind: 'view', view: 'meeting' }]);
+    const failed = run([ev({ type: 'keypoints.failed', meetingId: M, lang: 'en', error: { code: 'network', message: 'no net' }, view: 'meeting' })], meeting);
+    expect(failed.keyPoints.error).toEqual({ code: 'network', message: 'no net' });
+    expect(run([{ kind: 'view', view: 'preferred' }], failed).keyPoints.error).toBeNull();
+    expect(run([ev({ type: 'keypoints.failed', meetingId: M, lang: ZH, error: { code: 'overloaded', message: 'busy' } })], meeting).keyPoints.error).toMatchObject({ code: 'overloaded' });
+  });
+
+  it('starts in the reader\'s language again for another meeting', () => {
+    const meeting = run([snap(state1, 10, 'preferred'), { kind: 'view', view: 'meeting' }]);
+    expect(run([{ kind: 'meeting', meetingId: 'm2' }], meeting)).toEqual(emptyInsights('m2'));
+  });
+});

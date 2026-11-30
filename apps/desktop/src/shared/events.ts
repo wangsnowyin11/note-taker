@@ -165,6 +165,8 @@ export type KeypointsUpdatedEvent = {
   lang: LangCode;
   state: KeyPointsState;
   updatedAt: number;
+  /** M4: set when this is the rendering in the meeting's language. Absent: the key points in the reader's language. */
+  view?: 'meeting';
 };
 
 /* ---- M3-H: rolling key points and "Catch me up". Emitted only by the insights service. ---- */
@@ -174,6 +176,8 @@ export type KeypointsStatusEvent = {
   type: 'keypoints.status';
   meetingId: MeetingId;
   state: 'updating' | 'idle';
+  /** M4: set when it is the rendering in the meeting's language that is being brought in step. */
+  view?: 'meeting';
 };
 
 /** Updating the key points failed. The stored state is unchanged; `keypoints.refresh` tries again. */
@@ -182,6 +186,8 @@ export type KeypointsFailedEvent = {
   meetingId: MeetingId;
   lang: LangCode;
   error: LlmError;
+  /** M4: set when translating into the meeting's language failed (the key points themselves are fine). */
+  view?: 'meeting';
 };
 
 /** A catch-up summary was requested (button or hotkey). It replaces any earlier one for the meeting. */

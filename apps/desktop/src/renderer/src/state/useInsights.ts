@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useReducer } from 'react';
-import type { MeetingId, NoteTakerApi } from '@shared/index';
+import { useCallback, useEffect, useReducer, useRef } from 'react';
+import type { KeyPointsViewKind, MeetingId, NoteTakerApi } from '@shared/index';
 import { failureMessage } from '../lib/failures';
 import { emptyInsights, insightsReducer, type InsightsAction, type InsightsState } from './insights';
 
@@ -12,6 +12,8 @@ export type Insights = {
   dismissCatchUp: () => void;
   /** "Try again", "Update" and "Make key points": brings the key points up to date now. */
   refreshKeyPoints: () => void;
+  /** M4: shows the key points in the reader's language or in the meeting's. */
+  setKeyPointsView: (view: KeyPointsViewKind) => void;
 };
 
 /**
@@ -31,18 +33,58 @@ export function useInsights(api: NoteTakerApi, meetingId: MeetingId | null, pane
     return api.events.subscribe((event) => dispatch({ kind: 'event', event }));
   }, [api, meetingId]);
 
+  /* ---- M4: the panel-level switch to the meeting's language ---- */
+  const showing = state.keyPoints.showing ?? 'preferred';
+  const showingRef = useRef(showing);
+  showingRef.current = showing;
+  const panelOpenRef = useRef(panelOpen);
+  panelOpenRef.current = panelOpen;
+  /** Tells the main process which language this window shows (it then keeps that one in step) and takes what is stored for it. */
+  const sendView = useCallback(
+    (id: MeetingId, view: KeyPointsViewKind) => {
+      api.insights.setKeyPointsView({ meetingId: id, view }).then(
+        (snapshot) => dispatch({ kind: 'snapshot', meetingId: id, snapshot }),
+        (err: unknown) =>
+          dispatch({
+            kind: 'event',
+            event: { type: 'keypoints.failed', meetingId: id, lang: '', error: { code: 'failed', message: failureMessage('Could not switch the language of the key points.', err) }, ...(view === 'meeting' ? { view } : {}) },
+          }),
+      );
+    },
+    [api],
+  );
+  const setKeyPointsView = useCallback(
+    (view: KeyPointsViewKind) => {
+      if (showingRef.current === view) return;
+      dispatch({ kind: 'view', view });
+      if (meetingId && panelOpenRef.current) sendView(meetingId, view);
+    },
+    [meetingId, sendView],
+  );
+  // The switch went away (the meeting's language is now the reader's own): back to the one language there is.
+  const offered = state.keyPoints.meetingLang ?? null;
+  useEffect(() => {
+    if (showing === 'meeting' && offered === null && state.keyPoints.updatedAt !== null && !state.keyPoints.switching) dispatch({ kind: 'view', view: 'preferred' });
+  }, [showing, offered, state.keyPoints.updatedAt, state.keyPoints.switching]);
+  /* ---- end M4 ---- */
+
   useEffect(() => {
     if (!meetingId || !panelOpen) return;
     let cancelled = false;
     api.insights.openKeyPoints(meetingId).then(
-      (snapshot) => !cancelled && dispatch({ kind: 'snapshot', meetingId, snapshot }),
+      (snapshot) => {
+        if (cancelled) return;
+        dispatch({ kind: 'snapshot', meetingId, snapshot });
+        // M4: a panel reopened on the meeting's language says so again (the subscription starts in the reader's).
+        if (showingRef.current === 'meeting') sendView(meetingId, 'meeting');
+      },
       () => undefined, // the panel then shows what the events bring
     );
     return () => {
       cancelled = true;
       void api.insights.closeKeyPoints(meetingId).catch(() => undefined);
     };
-  }, [api, meetingId, panelOpen, sessionActive]);
+  }, [api, meetingId, panelOpen, sessionActive, sendView]);
 
   const catchUp = useCallback(() => {
     if (!meetingId) return;
@@ -67,5 +109,5 @@ export function useInsights(api: NoteTakerApi, meetingId: MeetingId | null, pane
     });
   }, [api, meetingId]);
 
-  return { state, dispatch, catchUp, dismissCatchUp, refreshKeyPoints };
+  return { state, dispatch, catchUp, dismissCatchUp, refreshKeyPoints, setKeyPointsView };
 }

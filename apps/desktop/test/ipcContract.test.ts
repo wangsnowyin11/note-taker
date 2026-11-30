@@ -294,6 +294,7 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.insights.openKeyPoints('m');
   void api.insights.closeKeyPoints('m');
   void api.insights.refreshKeyPoints('m');
+  void api.insights.setKeyPointsView({ meetingId: 'm', view: 'meeting' }); // M4
   void api.insights.catchUp({ meetingId: 'm' });
   void api.insights.cancelCatchUp('m');
   void api.insights.setOverlayCardHeight(150);
@@ -345,6 +346,7 @@ describe('preload bridge', () => {
         'insights.openKeyPoints',
         'insights.closeKeyPoints',
         'insights.refreshKeyPoints',
+        'insights.setKeyPointsView', // M4
         'insights.catchUp',
         'insights.cancelCatchUp',
         'insights.setOverlayCardHeight',
@@ -548,6 +550,13 @@ describe('key points and catch-up commands (M3-H)', () => {
       expect(() => validators[name]('')).toThrow(/Invalid request/);
       expect(() => validators[name]({ meetingId: 'm1' })).toThrow(/Invalid request/);
     }
+  });
+
+  it('M4: validates keypoints.setView: a meeting and one of the two views', () => {
+    const validate = validators['keypoints.setView'];
+    expect(validate({ meetingId: 'm1', view: 'meeting', extra: 1 })).toEqual({ meetingId: 'm1', view: 'meeting' });
+    expect(validate({ meetingId: 'm1', view: 'preferred' })).toEqual({ meetingId: 'm1', view: 'preferred' });
+    for (const bad of [{ meetingId: 'm1' }, { meetingId: 'm1', view: 'en' }, { view: 'meeting' }, 'm1']) expect(() => validate(bad)).toThrow(/Invalid request/);
   });
 
   it('validates catchup.request: a meeting, and optionally 1 to 5 whole minutes', () => {

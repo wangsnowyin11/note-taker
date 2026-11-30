@@ -73,6 +73,13 @@ export function readKeyPoints(value: unknown): KeyPointsState {
   if (cursor && Number.isFinite(cursor.through) && Number.isFinite(cursor.seq)) {
     state.cursor = { through: Number(cursor.through), seq: Number(cursor.seq) };
   }
+  // M4: a rendering in another language says what it was made from.
+  const rendering = v.rendering as { from?: unknown; of?: unknown } | undefined;
+  if (rendering && typeof rendering.from === 'string' && typeof rendering.of === 'object' && rendering.of !== null) {
+    const of: Record<string, string> = {};
+    for (const [id, print] of Object.entries(rendering.of as Record<string, unknown>)) if (typeof print === 'string') of[id] = print;
+    state.rendering = { from: rendering.from, of };
+  }
   return state;
 }
 

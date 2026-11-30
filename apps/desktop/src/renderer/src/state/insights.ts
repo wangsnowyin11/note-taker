@@ -15,6 +15,7 @@ import type {
   CatchUpBullet,
   KeyPointsSnapshot,
   KeyPointsState,
+  KeyPointsViewKind,
   LangCode,
   LlmError,
   MeetingDetail,
@@ -35,6 +36,15 @@ export type KeyPointsView = {
   error: LlmError | null;
   /** Ids of the items the latest update added or reworded. Empty after a snapshot. */
   fresh: string[];
+  /* ---- M4: the panel-level switch to the meeting's language ---- */
+  /** Which of the two the panel shows. */
+  showing?: KeyPointsViewKind;
+  /** The meeting's language when it is not the reader's: the switch is offered then. */
+  meetingLang?: LangCode | null;
+  /** The rendering in the meeting's language is being brought in step. */
+  translating?: boolean;
+  /** The view was just switched: what is on screen is still the other language until the next state arrives. */
+  switching?: boolean;
 };
 
 export type CatchUpView = {
@@ -69,6 +79,8 @@ export type InsightsAction =
   /** `meetings.get`: brings the stored key points along. */
   | { kind: 'hydrate'; detail: MeetingDetail }
   | { kind: 'dismissCatchUp' }
+  /** M4: the reader switched the panel between their language and the meeting's. */
+  | { kind: 'view'; view: KeyPointsViewKind }
   /** The catch-up command itself was rejected (nothing was started). */
   | { kind: 'catchUpRejected'; message: string };
 
@@ -127,9 +139,21 @@ function keepIdentity(previous: KeyPointsState | null, next: KeyPointsState): Ke
 function applySnapshot(state: InsightsState, snapshot: KeyPointsSnapshot | null | undefined): InsightsState {
   if (!snapshot) return state;
   const current = state.keyPoints;
+  // M4: every snapshot says whether there is a meeting language to switch to.
+  const meetingLang = snapshot.meetingLang !== undefined ? (snapshot.meetingLang ?? null) : (current.meetingLang ?? null);
+  const base: InsightsState = meetingLang === (current.meetingLang ?? null) ? state : { ...state, keyPoints: { ...current, meetingLang } };
+  // A snapshot of the view this panel does not show says nothing more.
+  if ((snapshot.view ?? 'preferred') !== (current.showing ?? 'preferred')) return base;
+  if (current.switching) {
+    // The first state of the view just chosen replaces what is on screen whatever its age, and announces nothing as new.
+    return {
+      ...state,
+      keyPoints: { ...current, lang: snapshot.lang, state: snapshot.state, updatedAt: snapshot.updatedAt, behind: snapshot.behind, fresh: [], switching: false, meetingLang },
+    };
+  }
   // An event that arrived while the snapshot was on its way is newer: keep it.
-  if (current.updatedAt !== null && current.updatedAt > snapshot.updatedAt) return state;
-  if (current.updatedAt === snapshot.updatedAt && current.behind === snapshot.behind) return state;
+  if (current.updatedAt !== null && current.updatedAt > snapshot.updatedAt) return base;
+  if (current.updatedAt === snapshot.updatedAt && current.behind === snapshot.behind) return base;
   return {
     ...state,
     keyPoints: {
@@ -138,6 +162,7 @@ function applySnapshot(state: InsightsState, snapshot: KeyPointsSnapshot | null 
       state: keepIdentity(current.state, snapshot.state),
       updatedAt: snapshot.updatedAt,
       behind: snapshot.behind,
+      meetingLang,
       // What was animating keeps animating; a snapshot itself announces nothing new.
       fresh: current.updatedAt === snapshot.updatedAt ? current.fresh : [],
     },
@@ -152,6 +177,12 @@ export function insightsReducer(state: InsightsState, action: InsightsAction): I
       return action.meetingId === state.meetingId ? applySnapshot(state, action.snapshot) : state;
     case 'hydrate':
       return action.detail.meeting.id === state.meetingId ? applySnapshot(state, action.detail.keyPoints) : state;
+    case 'view': {
+      const kp = state.keyPoints;
+      if ((kp.showing ?? 'preferred') === action.view) return state;
+      // What is shown stays until the other language arrives (same items, same places); nothing counts as new then.
+      return { ...state, keyPoints: { ...kp, showing: action.view, switching: true, translating: false, error: null, fresh: [] } };
+    }
     case 'dismissCatchUp':
       return state.catchUp ? { ...state, catchUp: null, dismissedCatchUp: state.catchUp.requestId } : state;
     case 'catchUpRejected':
@@ -171,6 +202,11 @@ function applyEvent(state: InsightsState, event: AppEvent): InsightsState {
 
   switch (event.type) {
     case 'keypoints.updated': {
+      // M4: only the language this panel shows.
+      if ((event.view ?? 'preferred') !== (kp.showing ?? 'preferred')) return state;
+      if (kp.switching) {
+        return { ...state, keyPoints: { ...kp, lang: event.lang, state: event.state, updatedAt: event.updatedAt, behind: 0, error: null, fresh: [], switching: false } };
+      }
       if (kp.updatedAt !== null && event.updatedAt <= kp.updatedAt) return state;
       return {
         ...state,
@@ -186,6 +222,12 @@ function applyEvent(state: InsightsState, event: AppEvent): InsightsState {
       };
     }
     case 'keypoints.status': {
+      if (event.view === 'meeting') {
+        // M4: translating into the meeting's language matters only to a panel that shows it.
+        const translating = event.state === 'updating';
+        if ((kp.showing ?? 'preferred') !== 'meeting' || (kp.translating ?? false) === translating) return state;
+        return { ...state, keyPoints: { ...kp, translating, error: translating ? null : kp.error } };
+      }
       const updating = event.state === 'updating';
       if (kp.updating === updating && !(updating && kp.error)) return state;
       // A new attempt replaces the message of the one that failed.
@@ -193,6 +235,7 @@ function applyEvent(state: InsightsState, event: AppEvent): InsightsState {
     }
     case 'keypoints.failed':
       if (event.error.code === 'aborted') return state;
+      if (event.view === 'meeting' && (kp.showing ?? 'preferred') !== 'meeting') return state; // M4
       return { ...state, keyPoints: { ...kp, error: event.error } };
 
     case 'catchup.started':

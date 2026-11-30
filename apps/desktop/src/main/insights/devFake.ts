@@ -66,6 +66,12 @@ export function insightsFakeScript(env: NodeJS.ProcessEnv): FakeScript {
       return { firstDelayMs: 60, error: new LlmFailure('overloaded') };
     }
     if (user.includes('<recent_transcript')) return { chunks: chunked(fakeCatchUpAnswer(user)), firstDelayMs, chunkDelayMs: 15 };
+    // M4: key points into the meeting's language: every numbered note comes back marked with the language.
+    if (user.includes('<notes ')) {
+      const lang = langOf(user);
+      const lines = [...user.matchAll(/^\[(\d+)\] (.*)$/gm)].map((m) => `[${m[1]}] ⟦${lang}⟧ ${m[2]}`);
+      return { chunks: chunked(lines.join('\n'), 40), firstDelayMs, chunkDelayMs: 5 };
+    }
     if (user.includes('<new_transcript')) {
       // Only the first answer is unusable: the repair request (three messages) gets a good one.
       if (badOnce && user.includes(badOnce) && req.messages.length === 1) {

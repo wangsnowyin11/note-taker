@@ -278,6 +278,8 @@ export function App(): React.JSX.Element {
                 hasTranscript={turns.some((turn) => turn.utterances.length > 0)}
                 onRefresh={insights.refreshKeyPoints}
                 onShowSource={showSource}
+                preferredLang={preferredLang}
+                onSetView={insights.setKeyPointsView}
               />
             ),
           },

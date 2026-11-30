@@ -142,6 +142,7 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       openKeyPoints: vi.fn(async (_id: string) => options.snapshot ?? null),
       closeKeyPoints: vi.fn(async (_id: string) => undefined),
       refreshKeyPoints: vi.fn(async (_id: string) => undefined),
+      setKeyPointsView: vi.fn(async (_req: { meetingId: string; view: 'preferred' | 'meeting' }) => null),
       catchUp: vi.fn(async (_req: { meetingId: string; minutes?: number }) => ({ requestId: 'c1' })),
       cancelCatchUp: vi.fn(async (_id: string) => undefined),
       setOverlayCardHeight: vi.fn(async (_height: number) => undefined),
@@ -557,5 +558,95 @@ describe('Settings: key points and catch-up', () => {
     expect([...span.options].map((o) => o.value)).toEqual(['1', '2', '3', '4', '5']);
     await act(async () => void fireEvent.change(span, { target: { value: '5' } }));
     expect(onChange).toHaveBeenLastCalledWith({ catchUpMinutes: 5 });
+  });
+});
+
+/* ------------------------------------------ M4: the meeting's language switch */
+
+describe('Key points in the meeting\'s language (M4)', () => {
+  const EN_STATE: KeyPointsState = {
+    ...STATE,
+    speakers: {
+      [SARAH.speakerKey]: { points: [{ id: 'p1', text: 'Launch moves to Q2', sourceUtteranceIds: ['u1'] }, { id: 'p3', text: 'Worried about the board review', sourceUtteranceIds: [] }] },
+      [S2.speakerKey]: { points: [{ id: 'p4', text: 'Contract will not be signed this month', sourceUtteranceIds: ['u2'] }] },
+    },
+  };
+  const snapshot = (meetingLang: string | null): KeyPointsSnapshot => ({ lang: ZH, state: STATE, updatedAt: Date.now() - 5_000, behind: 0, meetingLang, view: 'preferred' });
+
+  it('the panel has no switch when the meeting is in the reader\'s language, or when it has no handler', () => {
+    const props = { open: true, speakers: SPEAKERS, hasTranscript: true, onRefresh: () => {}, onShowSource: () => {}, mode: 'live' as const };
+    const { rerender } = render(<KeyPointsPanel {...props} view={{ ...VIEW, meetingLang: null }} preferredLang={ZH} onSetView={() => {}} />);
+    expect(screen.queryByTestId('key-points-language')).toBeNull();
+    rerender(<KeyPointsPanel {...props} view={{ ...VIEW, meetingLang: 'en' }} />);
+    expect(screen.queryByTestId('key-points-language')).toBeNull();
+    // Nothing to show in either language yet: no switch.
+    rerender(<KeyPointsPanel {...props} view={{ ...NOTHING, meetingLang: 'en' }} preferredLang={ZH} onSetView={() => {}} />);
+    expect(screen.queryByTestId('key-points-language')).toBeNull();
+    rerender(<KeyPointsPanel {...props} view={{ ...VIEW, meetingLang: 'en' }} preferredLang={ZH} onSetView={() => {}} />);
+    const group = screen.getByRole('group', { name: 'Language of the key points' });
+    const [mine, theirs] = within(group).getAllByRole('button');
+    expect([mine!.textContent, mine!.getAttribute('aria-pressed'), mine!.getAttribute('aria-label')]).toEqual(['中', 'true', 'Simplified Chinese (my language)']);
+    expect([theirs!.textContent, theirs!.getAttribute('aria-pressed'), theirs!.getAttribute('aria-label')]).toEqual(['EN', 'false', "English (the meeting's language)"]);
+  });
+
+  it('switching asks the main process for the other language, keeps the items in place meanwhile, and swaps their text when it arrives', async () => {
+    const { api, emit } = fakeApi({ session: LISTENING, detail: DETAIL, snapshot: snapshot('en') });
+    await mount(api);
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    expect(api.insights.setKeyPointsView).not.toHaveBeenCalled();
+    const ids = (): (string | undefined)[] => [...document.querySelectorAll<HTMLElement>('.kp-item')].map((li) => li.dataset.itemId);
+    const before = ids();
+
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: "English (the meeting's language)" })));
+    expect(api.insights.setKeyPointsView).toHaveBeenCalledExactlyOnceWith({ meetingId: M, view: 'meeting' });
+    // Not stored yet (the fake answers null): the same items stay, and the panel says it is translating.
+    expect(ids()).toEqual(before);
+    expect(screen.getByText('发布推迟到第二季度')).toBeTruthy();
+    expect(screen.getByTestId('key-points-updated').textContent).toContain('Translating…');
+
+    emit({ type: 'keypoints.status', meetingId: M, state: 'updating', view: 'meeting' });
+    emit({ type: 'keypoints.updated', meetingId: M, lang: 'en', state: EN_STATE, updatedAt: Date.now(), view: 'meeting' });
+    emit({ type: 'keypoints.status', meetingId: M, state: 'idle', view: 'meeting' });
+    expect(ids()).toEqual(before);
+    expect(screen.getByText('Launch moves to Q2')).toBeTruthy();
+    expect(screen.queryByText('发布推迟到第二季度')).toBeNull();
+    expect(screen.getByTestId('key-points-lists').getAttribute('lang')).toBe('en');
+    expect(document.querySelectorAll('.kp-item[data-fresh=true]')).toHaveLength(0);
+    expect(screen.getByTestId('key-points-updated').textContent).not.toContain('Translating');
+    // An item still leads to its sentence, and an update in my language does not show here.
+    fireEvent.click(screen.getByRole('button', { name: 'Launch moves to Q2' }));
+    await settle(60);
+    expect(document.querySelector('[data-utterance-id=u1]')!.classList.contains('sentence-focus')).toBe(true);
+    emit({ type: 'keypoints.updated', meetingId: M, lang: ZH, state: { ...STATE, decisions: [{ id: 'd9', text: '新的决定', sourceUtteranceIds: [] }] }, updatedAt: Date.now() + 1 });
+    expect(screen.queryByText('新的决定')).toBeNull();
+
+    api.insights.setKeyPointsView.mockResolvedValueOnce(snapshot('en') as never);
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Simplified Chinese (my language)' })));
+    expect(api.insights.setKeyPointsView).toHaveBeenLastCalledWith({ meetingId: M, view: 'preferred' });
+    expect(screen.getByText('发布推迟到第二季度')).toBeTruthy();
+  });
+
+  it('a panel closed and reopened on the meeting\'s language says so again, so only then is it kept in step', async () => {
+    const { api } = fakeApi({ session: LISTENING, detail: DETAIL, snapshot: snapshot('en') });
+    await mount(api);
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: "English (the meeting's language)" })));
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' }))); // close
+    expect(api.insights.closeKeyPoints).toHaveBeenCalledTimes(1);
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' }))); // open again
+    await settle();
+    expect(api.insights.openKeyPoints).toHaveBeenCalledTimes(2);
+    expect(api.insights.setKeyPointsView.mock.calls).toEqual([[{ meetingId: M, view: 'meeting' }], [{ meetingId: M, view: 'meeting' }]]);
+  });
+
+  it('a saved meeting offers the switch too, from what came with the meeting', async () => {
+    const ended = { ...DETAIL, meeting: { ...MEETING, endedAt: MEETING.startedAt + 60_000 }, keyPoints: { lang: ZH, state: STATE, updatedAt: 5, behind: 0, meetingLang: 'en', view: 'preferred' as const } };
+    const { api } = fakeApi({ detail: ended, snapshot: { ...ended.keyPoints } });
+    await mount(api, <MeetingTranscript meetingId={M} preferredLang={ZH} onBack={() => {}} />);
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    api.insights.setKeyPointsView.mockResolvedValueOnce({ lang: 'en', state: EN_STATE, updatedAt: 9, behind: 0, meetingLang: 'en', view: 'meeting' } as never);
+    await act(async () => void fireEvent.click(screen.getByRole('button', { name: "English (the meeting's language)" })));
+    expect(screen.getByText('Launch moves to Q2')).toBeTruthy();
+    expect(api.insights.refreshKeyPoints).not.toHaveBeenCalled();
   });
 });

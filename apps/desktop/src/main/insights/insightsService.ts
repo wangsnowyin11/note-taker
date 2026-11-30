@@ -29,15 +29,17 @@
  */
 import { randomUUID } from 'node:crypto';
 import type { CatchUpRequest, CatchUpStarted } from '@shared/commands';
-import { CATCH_UP_MINUTES_RANGE, type CatchUpBullet, type KeyPointsSnapshot, type KeyPointsState, type MeetingId, type SpeakerKey, type TurnId } from '@shared/domain';
+import { CATCH_UP_MINUTES_RANGE, type CatchUpBullet, type KeyPointsSnapshot, type KeyPointsState, type KeyPointsViewKind, type MeetingId, type SpeakerKey, type TurnId, type UtteranceId } from '@shared/domain';
 import type { AppEvent } from '@shared/events';
-import type { LangCode } from '@shared/lang';
+import { canonicalLang, sameLang, type LangCode } from '@shared/lang';
 import type { Settings } from '@shared/settings';
 import { LlmFailure, toLlmFailure, type LlmClient, type LlmMessage, type LlmResult } from '../llm/types';
 import { createLogger } from '../log';
 import type { Store, TranscriptLine } from '../store';
 import { buildCatchUpPrompt, catchUpSystemPrompt, parseCatchUp, type CatchUpPartial } from './catchUp';
 import { CATCH_UP, INSIGHTS_MODEL, KEY_POINTS } from './config';
+import { parseRendering, planRendering, renderingInStep, renderingSystemPrompt, renderingUserMessage, RENDER_UNITS_PER_REQUEST } from './keyPointsRendering';
+import { TRANSLATION_MODEL } from '../translation/config';
 import { buildKeyPointsRequest, keyPointsSystemPrompt, parseKeyPointsPatch, REPAIR_MESSAGE } from './keyPointsPrompt';
 import { applyKeyPointsPatch, emptyKeyPoints, readKeyPoints, type KeyPointsPatch } from './keyPointsState';
 import type { InsightsLatencySink } from './latencyLog';
@@ -83,8 +85,11 @@ const messageFor = (failure: LlmFailure, what: string): string =>
 type CatchUpRun = { requestId: string; abort: AbortController };
 
 export class InsightsService {
-  /** Pages (by `webContents.id`) that show a meeting's key-points panel. */
-  private readonly viewers = new Map<MeetingId, Set<number>>();
+  /** Pages (by `webContents.id`) that show a meeting's key-points panel, and in which language (M4). */
+  private readonly viewers = new Map<MeetingId, Map<number, KeyPointsViewKind>>();
+  /** M4: renderings into the meeting's language in flight (one per meeting), and meetings that need another pass after it. */
+  private readonly renders = new Map<MeetingId, { done: Promise<void>; abort: AbortController }>();
+  private readonly renderAgain = new Set<MeetingId>();
   /** Updates in flight, one per meeting at most. */
   private readonly updates = new Map<MeetingId, { done: Promise<void>; abort: AbortController }>();
   /** A reason that arrived while an update was running and must not be lost (Stop, a manual request). */
@@ -200,8 +205,9 @@ export class InsightsService {
   /** `keypoints.open`. `viewer` identifies the page, so the subscription can end with it. */
   openKeyPoints(meetingId: MeetingId, viewer: number): KeyPointsSnapshot | null {
     if (!this.deps.store.getMeeting(meetingId)) return null;
-    const set = this.viewers.get(meetingId) ?? new Set<number>();
-    set.add(viewer);
+    const set = this.viewers.get(meetingId) ?? new Map<number, KeyPointsViewKind>();
+    // A panel opens in the reader's language; `keypoints.setView` says otherwise.
+    set.set(viewer, 'preferred');
     this.viewers.set(meetingId, set);
     // Opening the panel is a fresh look: a failure that stopped the updates is tried again.
     this.blocked.delete(meetingId);
@@ -234,14 +240,149 @@ export class InsightsService {
     return this.updates.get(meetingId)?.done ?? Promise.resolve();
   }
 
-  /** The stored key points as a window receives them: the user's language first, else the most recent. */
-  snapshot(meetingId: MeetingId): KeyPointsSnapshot | null {
+  /**
+   * The stored key points as a window receives them. `preferred`: the user's
+   * language first, else the most recent. `meeting` (M4): the stored rendering
+   * in the meeting's language, or null when there is none yet.
+   */
+  snapshot(meetingId: MeetingId, view: KeyPointsViewKind = 'preferred'): KeyPointsSnapshot | null {
     const lang = this.deps.getSettings().preferredLang;
-    const record = this.deps.store.getKeyPoints(meetingId, lang) ?? this.deps.store.listKeyPoints(meetingId)[0] ?? null;
+    const meetingLang = this.meetingLanguage(meetingId);
+    const record =
+      view === 'meeting'
+        ? meetingLang === null
+          ? null
+          : this.deps.store.getKeyPoints(meetingId, meetingLang)
+        : (this.deps.store.getKeyPoints(meetingId, lang) ?? this.deps.store.listKeyPoints(meetingId)[0] ?? null);
     if (!record) return null;
     const state = readKeyPoints(record.state);
     const behind = this.deps.store.listTranscriptSince(meetingId, state.cursor?.through ?? 0).length;
-    return { lang: record.lang, state, updatedAt: record.updatedAt, behind };
+    return { lang: record.lang, state, updatedAt: record.updatedAt, behind, meetingLang, view };
+  }
+
+  /* ------------------------------------- key points in the meeting's language (M4) */
+
+  /**
+   * The language the panel's switch offers: the one the meeting was held in,
+   * when the reader's is another (`sameLang`). A meeting with detected
+   * languages (`auto`) counts as held in the language most of its sentences
+   * are in. null: nothing to switch to.
+   */
+  meetingLanguage(meetingId: MeetingId): LangCode | null {
+    const meeting = this.deps.store.getMeeting(meetingId);
+    if (!meeting) return null;
+    let lang: LangCode | null = meeting.sourceLang === 'auto' ? null : meeting.sourceLang;
+    if (lang === null) {
+      const counts = new Map<string, number>();
+      for (const line of this.deps.store.listTranscriptSince(meetingId, 0, 2_000)) {
+        const code = canonicalLang(line.sourceLang);
+        counts.set(code, (counts.get(code) ?? 0) + 1);
+      }
+      lang = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    }
+    return lang !== null && !sameLang(lang, this.deps.getSettings().preferredLang) ? lang : null;
+  }
+
+  /** `keypoints.setView`: which language this page's panel shows. */
+  setKeyPointsView(meetingId: MeetingId, viewer: number, view: KeyPointsViewKind): KeyPointsSnapshot | null {
+    if (!this.deps.store.getMeeting(meetingId)) return null;
+    const set = this.viewers.get(meetingId) ?? new Map<number, KeyPointsViewKind>();
+    set.set(viewer, view);
+    this.viewers.set(meetingId, set);
+    if (view === 'meeting') this.considerRendering(meetingId);
+    return this.snapshot(meetingId, view);
+  }
+
+  private meetingViewShown(meetingId: MeetingId): boolean {
+    for (const view of this.viewers.get(meetingId)?.values() ?? []) if (view === 'meeting') return true;
+    return false;
+  }
+
+  /** Brings the rendering in step if some window shows it and it is behind. Never throws. */
+  private considerRendering(meetingId: MeetingId): void {
+    if (this.disposed || !this.meetingViewShown(meetingId)) return;
+    if (this.renders.has(meetingId)) {
+      this.renderAgain.add(meetingId);
+      return;
+    }
+    let job: { from: LangCode; to: LangCode } | null = null;
+    try {
+      const from = this.deps.getSettings().preferredLang;
+      const to = this.meetingLanguage(meetingId);
+      const primary = this.deps.store.getKeyPoints(meetingId, from);
+      if (to !== null && primary) {
+        const existing = this.deps.store.getKeyPoints(meetingId, to);
+        const plan = planRendering(readKeyPoints(primary.state), existing ? readKeyPoints(existing.state) : null, from);
+        if (!renderingInStep(plan, existing ? readKeyPoints(existing.state) : null)) job = { from, to };
+      }
+    } catch (err) {
+      log.warn('could not read the key points for their rendering', err);
+    }
+    if (!job) return;
+    const abort = new AbortController();
+    const done = this.render(meetingId, job.from, job.to, abort.signal).finally(() => {
+      this.renders.delete(meetingId);
+      if (this.renderAgain.delete(meetingId)) this.considerRendering(meetingId);
+    });
+    this.renders.set(meetingId, { done, abort });
+  }
+
+  /** One pass: translate what is new or reworded, store the rendering, tell the windows that show it. */
+  private async render(meetingId: MeetingId, from: LangCode, to: LangCode, signal: AbortSignal): Promise<void> {
+    const { store, broadcast, llm } = this.deps;
+    const t0 = this.clock();
+    const at = this.now();
+    const measure = { sentences: 0, chars: 0, promptChars: 0, answerChars: 0, requests: 0, llm: {} as LlmResult['detail'] };
+    let outcome: 'ok' | 'cancelled' | LlmFailure['code'] = 'ok';
+    broadcast({ type: 'keypoints.status', meetingId, state: 'updating', view: 'meeting' });
+    try {
+      const primary = store.getKeyPoints(meetingId, from);
+      if (!primary) return;
+      const existing = store.getKeyPoints(meetingId, to);
+      const plan = planRendering(readKeyPoints(primary.state), existing ? readKeyPoints(existing.state) : null, from);
+      // The sentences an item came from, when they were spoken in the language being written: the meeting's own words.
+      const lines = new Map(store.listTranscriptSince(meetingId, 0).map((line) => [line.id, line]));
+      const said = (ids: readonly UtteranceId[]): string =>
+        ids.map((id) => lines.get(id)).filter((line) => line !== undefined && sameLang(line.sourceLang, to)).map((line) => line!.text).join(' ');
+      const translated = new Map<string, string>();
+      const system = renderingSystemPrompt(from, to);
+      for (let i = 0; i < plan.units.length; i += RENDER_UNITS_PER_REQUEST) {
+        const units = plan.units.slice(i, i + RENDER_UNITS_PER_REQUEST);
+        const user = renderingUserMessage(units, to, said);
+        const result = await llm.stream({ system, messages: [{ role: 'user', content: user }], model: TRANSLATION_MODEL, maxTokens: 200 + units.length * 80, reasoning: 'none', signal }).result;
+        measure.requests++;
+        measure.sentences += units.length;
+        measure.chars += units.reduce((sum, unit) => sum + unit.text.length, 0);
+        measure.promptChars += system.length + user.length;
+        measure.answerChars += result.text.length;
+        measure.llm = result.detail;
+        const parsed = parseRendering(result.text, units, to);
+        if (parsed.size === 0) throw new LlmFailure('bad-output', 'The key points could not be shown in the meeting\'s language. Try again.', `${result.text.length} characters, no line`);
+        if (parsed.size < units.length) log.warn(`key-points rendering: ${units.length - parsed.size} of ${units.length} texts came back unusable; they stay as written for now`);
+        for (const [key, text] of parsed) translated.set(key, text);
+      }
+      if (signal.aborted || !store.getMeeting(meetingId)) throw new LlmFailure('aborted');
+      const state = plan.build(translated);
+      const updatedAt = this.now();
+      store.putKeyPoints({ meetingId, lang: to, state, updatedAt });
+      broadcast({ type: 'keypoints.updated', meetingId, lang: to, state, updatedAt, view: 'meeting' });
+    } catch (err) {
+      const failure = toLlmFailure(err);
+      outcome = failure.code === 'aborted' ? 'cancelled' : failure.code;
+      if (failure.code !== 'aborted') {
+        log.warn(`key-points rendering failed: ${failure.code}${failure.detail ? ` (${failure.detail})` : ''}`);
+        broadcast({ type: 'keypoints.failed', meetingId, lang: to, error: { code: failure.code, message: messageFor(failure, 'Key points can be translated') }, view: 'meeting' });
+      }
+    } finally {
+      broadcast({ type: 'keypoints.status', meetingId, state: 'idle', view: 'meeting' });
+      if (measure.requests > 0 || outcome !== 'ok') {
+        this.deps.latency?.record({
+          at, kind: 'key-points', reason: 'meeting-language', backend: llm.backend, model: TRANSLATION_MODEL, lang: to,
+          sentences: measure.sentences, chars: measure.chars, promptChars: measure.promptChars, answerChars: measure.answerChars,
+          firstTextMs: null, completeMs: this.clock() - t0, requests: measure.requests, outcome, llm: measure.llm,
+        });
+      }
+    }
   }
 
   /** "Keep key points updated in the background" may have been switched on: look at the running meeting now. */
@@ -254,6 +395,8 @@ export class InsightsService {
   cancelMeeting(meetingId: MeetingId): void {
     this.queued.delete(meetingId);
     this.updates.get(meetingId)?.abort.abort();
+    this.renderAgain.delete(meetingId);
+    this.renders.get(meetingId)?.abort.abort();
     this.catchUps.get(meetingId)?.abort.abort();
     this.shownCatchUps.delete(meetingId);
     this.viewers.delete(meetingId);
@@ -336,6 +479,7 @@ export class InsightsService {
         const updatedAt = this.now();
         store.putKeyPoints({ meetingId, lang, state: next, updatedAt });
         broadcast({ type: 'keypoints.updated', meetingId, lang, state: next, updatedAt });
+        this.considerRendering(meetingId); // M4: a window showing the meeting's language follows
         if (chunk.length === lines.length) break;
       }
       this.blocked.delete(meetingId);
@@ -547,7 +691,7 @@ export class InsightsService {
 
   /** Resolves when no update is running or queued (tests, and before quitting). */
   async idle(): Promise<void> {
-    while (this.updates.size > 0) await Promise.allSettled([...this.updates.values()].map((u) => u.done));
+    while (this.updates.size > 0 || this.renders.size > 0) await Promise.allSettled([...this.updates.values(), ...this.renders.values()].map((u) => u.done));
   }
 
   dispose(): void {
@@ -555,6 +699,8 @@ export class InsightsService {
     this.stopTimer();
     this.queued.clear();
     for (const update of this.updates.values()) update.abort.abort();
+    this.renderAgain.clear();
+    for (const render of this.renders.values()) render.abort.abort();
     for (const run of this.catchUps.values()) run.abort.abort();
   }
 }
