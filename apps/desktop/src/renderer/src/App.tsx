@@ -262,7 +262,7 @@ export function App(): React.JSX.Element {
         {view.name === 'meeting' && (
           <MeetingTranscript key={view.id} meetingId={view.id} preferredLang={preferredLang} onBack={() => go({ name: 'meetings' })} />
         )}
-        {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} />}
+        {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} />}
       </main>
 
       <SessionBar session={session} defaultScenario={defaultScenario} busy={busy} onStart={start} onStop={stop} />

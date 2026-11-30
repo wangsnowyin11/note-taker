@@ -5,6 +5,7 @@ import { validateHotkeys } from '@shared/hotkeys';
 import { isLangCode } from '@shared/lang';
 import {
   DEFAULT_SETTINGS,
+  isLlmBackendId,
   isProviderKeyId,
   isInRange,
   isSttProviderId,
@@ -116,6 +117,7 @@ function sanitize(input: Record<string, unknown>, onInvalid: 'default' | 'throw'
     keepRawAudio: pick('keepRawAudio', (v) => typeof v === 'boolean'),
     defaultScenario: pick('defaultScenario', (v) => SCENARIOS.includes(v as Scenario)),
     sttProvider: pick('sttProvider', isSttProviderId),
+    llmBackend: pick('llmBackend', isLlmBackendId),
     /* ---- M2 workstream G ---- */
     overlayOpacity: pick('overlayOpacity', (v) => isInRange(v, OVERLAY_OPACITY_RANGE)),
     overlayTextScale: pick('overlayTextScale', (v) => isInRange(v, OVERLAY_TEXT_SCALE_RANGE)),

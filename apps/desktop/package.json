@@ -21,6 +21,7 @@
     "install:electron": "node scripts/install-electron.mjs",
     "build:helper": "node scripts/build-helper.mjs",
     "replay:record": "node scripts/record-replay.mjs",
+    "latency:summary": "node scripts/translation-latency.mjs",
     "package:dir": "electron-vite build && electron-builder --mac --dir"
   },
   "devDependencies": {
@@ -48,6 +49,8 @@
   },
   "author": "Note Taker",
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.332",
+    "@anthropic-ai/sdk": "^1.14.0",
     "ws": "^8.23.0"
   }
 }

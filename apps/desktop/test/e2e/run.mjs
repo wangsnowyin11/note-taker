@@ -9,6 +9,7 @@
  * Needs no microphone, no macOS permission, no API key and no network:
  * captions come from a replay log and from the mock STT provider fed by a
  * generated WAV (NOTE_TAKER_AUDIO_FILE). The Keychain is never touched.
+ * Translation runs against the fake Claude backend (NOTE_TAKER_LLM_BACKEND=fake).
  *
  * A check tagged `known` documents a defect from docs/m1/test-report.md. It is
  * reported as KNOWN while it still fails (exit code stays 0) and as FIXED once
@@ -55,6 +56,11 @@ function launchApp(extraEnv = {}) {
       NOTE_TAKER_AUDIO_FILE: tone,
       NOTE_TAKER_STT_PROVIDER: '', // the setting decides, so the missing-key path can be checked
       NOTE_TAKER_TEST_HOOKS: '1', // exposes the shell (windows, tray, hotkeys) to the main-process inspector
+      // Translation: a deterministic stand-in for Claude (no account, no network). It answers
+      // "⟦lang⟧ <original>" per sentence after 120 ms, and fails once for the turn named here.
+      NOTE_TAKER_LLM_BACKEND: 'fake',
+      NOTE_TAKER_FAKE_LLM_DELAY_MS: '120',
+      NOTE_TAKER_FAKE_LLM_FAIL_ONCE: 'Good point',
       ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -166,6 +172,196 @@ try {
     await until(`return [...document.querySelectorAll('.speaker-label')].filter((b) => b.textContent === 'Priya').length === ${key};`, 'the new name on every turn');
     const saved = await page(`const [m] = await ${api}.meetings.list(); return (await ${api}.meetings.get(m.id)).speakers.some((s) => s.displayName === 'Priya');`);
     assert(saved, 'the name is not in the store');
+  });
+
+  /* ------------------------------------------------------------- translation (M2-F) */
+  const latencyFile = join(userData, 'translation-latency.jsonl');
+  const latency = () => (existsSync(latencyFile) ? readFileSync(latencyFile, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+  // Helpers that run in the page. A turn is found by a piece of its original text (ids change per replay).
+  const pageLib = `
+    const turnOf = (piece) => [...document.querySelectorAll('[data-testid=turn]')].find((t) => t.dataset.piece === piece)
+      ?? (() => { const t = [...document.querySelectorAll('[data-testid=turn]')].find((x) => x.querySelector('.turn-text').textContent.includes(piece)); if (t) t.dataset.piece = piece; return t; })();
+    const textOf = (piece) => turnOf(piece).querySelector('.turn-text').textContent;
+    const states = (piece) => [...turnOf(piece).querySelectorAll('.sentence')].map((s) => s.dataset.state);
+    const settled = (piece) => states(piece).every((s) => s === 'translated' || s === 'source') && !turnOf(piece).querySelector('[data-testid=translate-button]').dataset.busy;
+    const tops = () => Object.fromEntries([...document.querySelectorAll('[data-testid=turn]')].map((t) => [t.dataset.turnId, Math.round(t.getBoundingClientRect().top * 10) / 10]));
+    const scrollTop = () => document.querySelector('.captions-scroll').scrollTop;
+  `;
+  const P = (body) => page(pageLib + body);
+  const replayId = await page(`return (await ${api}.meetings.list()).find((m) => m.title.startsWith('Sample: mixed'))?.id ?? null;`);
+
+  await check('translate button: on every turn in another language, labelled with the language it switches to; none on turns already in my language', async () => {
+    const ui = await P(`return [...document.querySelectorAll('[data-testid=turn]')].map((t) => ({ lang: t.querySelector('.turn-text').lang,
+      button: t.querySelector('[data-testid=translate-button]')?.textContent ?? null, slot: !!t.querySelector('[data-slot=translate]') }));`);
+    assert(ui.length === 6 && ui.every((t) => t.slot), JSON.stringify(ui));
+    for (const t of ui) assert(t.lang.startsWith('zh') ? t.button === null : t.button === '中', `turn in ${t.lang} has button ${t.button}`);
+  });
+
+  await check('translate: a click replaces the turn\'s text in place with the streamed translation; turns above do not move; first text under 1 s', async () => {
+    const piece = 'vendor contract';
+    const before = await P(`return { tops: tops(), scroll: scrollTop(), text: textOf(${JSON.stringify(piece)}), id: turnOf(${JSON.stringify(piece)}).dataset.turnId };`);
+    // Click, and time the first translated text in the DOM (what the user sees).
+    const firstTextMs = await P(`const turn = turnOf(${JSON.stringify(piece)});
+      const t0 = performance.now();
+      const first = new Promise((resolve) => { const mo = new MutationObserver(() => {
+        if (turn.querySelector('[data-state=streaming],[data-state=translated]')) { mo.disconnect(); resolve(performance.now() - t0); } });
+        mo.observe(turn, { subtree: true, childList: true, characterData: true, attributes: true }); });
+      turn.querySelector('[data-testid=translate-button]').click();
+      return await first;`);
+    await until(pageLib + `return settled(${JSON.stringify(piece)}) && turnOf(${JSON.stringify(piece)}).dataset.display === 'preferred';`, 'the translation to complete');
+    const after = await P(`return { tops: tops(), scroll: scrollTop(), text: textOf(${JSON.stringify(piece)}), states: states(${JSON.stringify(piece)}),
+      button: turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translate-button]').textContent,
+      sentences: turnOf(${JSON.stringify(piece)}).querySelectorAll('.sentence').length };`);
+    console.log(`      click to first translated text in the window: ${Math.round(firstTextMs)} ms (fake backend answers after 120 ms)`);
+    assert(firstTextMs < 1000, `first text after ${Math.round(firstTextMs)} ms`);
+    assert(after.text === '⟦zh-Hans⟧ ' + before.text, `text is "${after.text}"`);
+    assert(after.sentences === 1 && after.states.join() === 'translated', 'the turn shows something besides its translation');
+    assert(after.button === 'EN', `the button now says "${after.button}"`);
+    assert(after.scroll === before.scroll, `scroll moved ${before.scroll} -> ${after.scroll}`);
+    // It is the first turn; every other turn is below it and may only have shifted together.
+    const shifts = new Set(Object.keys(before.tops).filter((id) => id !== before.id).map((id) => Math.round((after.tops[id] - before.tops[id]) * 10)));
+    assert(after.tops[before.id] === before.tops[before.id] && shifts.size === 1, `uneven movement: ${JSON.stringify([before.tops, after.tops])}`);
+    const d = await page(`return await ${api}.meetings.get(${JSON.stringify(replayId)});`);
+    const turn = d.turns.find((t) => t.id === before.id);
+    assert(turn.displayLang === 'preferred', 'the view is not stored');
+    assert(d.translations.length === 1 && d.translations[0].lang === 'zh-Hans' && d.translations[0].utteranceId === turn.utterances[0].id, JSON.stringify(d.translations));
+  });
+
+  await check('translate: clicking again shows the original, and the next click is instant from the stored translation (no model request)', async () => {
+    const piece = 'vendor contract';
+    const requestsBefore = latency().filter((e) => !e.cached).length;
+    await P(`turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translate-button]').click();`);
+    await until(pageLib + `return turnOf(${JSON.stringify(piece)}).dataset.display === 'source';`, 'the original');
+    const original = await P(`return { text: textOf(${JSON.stringify(piece)}), button: turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translate-button]').textContent };`);
+    assert(original.text.startsWith('We need to move') && original.button === '中', JSON.stringify(original));
+    const ms = await P(`const turn = turnOf(${JSON.stringify(piece)}); const t0 = performance.now();
+      turn.querySelector('[data-testid=translate-button]').click();
+      while (turn.dataset.display !== 'preferred' || !turn.querySelector('[data-state=translated]')) await new Promise((r) => setTimeout(r, 1));
+      return performance.now() - t0;`);
+    console.log(`      stored translation shown ${Math.round(ms)} ms after the click`);
+    assert(ms < 100, `switching to a stored translation took ${Math.round(ms)} ms`);
+    await sleep(200);
+    const log = latency();
+    assert(log.filter((e) => !e.cached).length === requestsBefore, 'a stored translation was requested again');
+    assert(log.at(-1).cached === true && log.at(-1).firstTextMs === 0, JSON.stringify(log.at(-1)));
+  });
+
+  await check('translate: a failure shows inside the turn with "Try again"; the retry translates it; turns above stay where they are', async () => {
+    const piece = 'Good point';
+    await P(`turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translate-button]').click();`);
+    await until(pageLib + `return !!turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translation-error]');`, 'the inline error');
+    const failed = await P(`const t = turnOf(${JSON.stringify(piece)}); return { text: textOf(${JSON.stringify(piece)}), error: t.querySelector('[data-testid=translation-error]').textContent,
+      others: document.querySelectorAll('[data-testid=translation-error]').length, tops: tops(), scroll: scrollTop(), id: t.dataset.turnId };`);
+    assert(failed.text.startsWith('Good point') && /busy|Try again/.test(failed.error) && failed.others === 1, JSON.stringify(failed));
+    await P(`turnOf(${JSON.stringify(piece)}).querySelector('.turn-retry').click();`);
+    await until(pageLib + `return settled(${JSON.stringify(piece)}) && textOf(${JSON.stringify(piece)}).startsWith('⟦zh-Hans⟧');`, 'the retry to succeed');
+    const after = await P(`return { error: !!turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translation-error]'), tops: tops(), scroll: scrollTop(),
+      order: [...document.querySelectorAll('[data-testid=turn]')].map((t) => t.dataset.turnId) };`);
+    assert(!after.error, 'the error is still shown');
+    assert(after.scroll === failed.scroll, 'scroll moved');
+    const above = after.order.slice(0, after.order.indexOf(failed.id));
+    assert(above.length === 2 && above.every((id) => after.tops[id] === failed.tops[id]), `a turn above moved: ${JSON.stringify([failed.tops, after.tops])}`);
+    const log = latency().filter((e) => !e.cached).slice(-2);
+    assert(log[0].outcome === 'overloaded' && log[1].reason === 'retry' && log[1].outcome === 'ok', JSON.stringify(log));
+  });
+
+  await check('hotkey "translate the latest turn": switches the newest turn with text and back; does nothing when that turn is already in my language', async () => {
+    // The OS cannot be made to deliver a global key press here, so the shell's own hotkey entry point is used
+    // (the same function the registered shortcut calls).
+    const press = () => main.page(`T.simulate({ hotkey: 'translateLatest' }); return true;`);
+    const views = () => P(`return [...document.querySelectorAll('[data-testid=turn]')].map((t) => t.dataset.display);`);
+    const piece = 'Sounds good';
+    const before = await views();
+    assert((await page(`return (await ${api}.hotkeys.getStatus()).find((h) => h.action === 'translateLatest').state;`)) !== 'reserved', 'the hotkey is still marked as not available');
+    await press();
+    await until(pageLib + `return turnOf(${JSON.stringify(piece)}).dataset.display === 'preferred' && settled(${JSON.stringify(piece)}) && textOf(${JSON.stringify(piece)}).startsWith('⟦zh-Hans⟧');`, 'the latest turn translated');
+    const after = await views();
+    assert(after.length === before.length && after.slice(0, -1).join() === before.slice(0, -1).join() && after.at(-1) === 'preferred', `only the last turn may change: ${before} -> ${after}`);
+    await press();
+    await until(pageLib + `return turnOf(${JSON.stringify(piece)}).dataset.display === 'source' && textOf(${JSON.stringify(piece)}).startsWith('Sounds good');`, 'the original again');
+    // With English as "my language" the newest turn needs no translation: the hotkey must do nothing.
+    await page(`await ${api}.settings.set({ preferredLang: 'en' });`);
+    const entries = latency().length;
+    try {
+      await press();
+      await sleep(400);
+      const d = await page(`return await ${api}.meetings.get(${JSON.stringify(replayId)});`);
+      assert(d.turns.at(-1).displayLang === 'source' && latency().length === entries, 'the hotkey acted on a turn that is already in my language');
+    } finally {
+      await page(`await ${api}.settings.set({ preferredLang: 'zh-Hans' });`);
+    }
+  });
+
+  await check('saved transcript: "Translate all" runs with progress, translates every other-language turn and leaves the rest; "Show original" goes back', async () => {
+    await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
+    await until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Sample: mixed'));`, 'the meetings list');
+    await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Sample: mixed')).click();`);
+    await until(`return !!document.querySelector('[data-testid=translate-all]') && document.querySelectorAll('[data-testid=turn]').length === 6;`, 'the saved transcript');
+    // The two turns translated above come back translated from the store (no request), the others in the original.
+    const opened = await P(`return [...document.querySelectorAll('[data-testid=turn]')].map((t) => t.dataset.display);`);
+    assert(opened.filter((d) => d === 'preferred').length === 2, JSON.stringify(opened));
+    const seen = await page(`const bar = document.querySelector('[data-testid=translate-all]'); const seen = [];
+      const mo = new MutationObserver(() => seen.push(bar.dataset.state + ':' + (bar.querySelector('[role=status]')?.textContent ?? '')));
+      mo.observe(bar, { subtree: true, childList: true, characterData: true, attributes: true });
+      [...bar.querySelectorAll('button')].find((b) => b.textContent.startsWith('Translate all')).click();
+      const end = Date.now() + 10000;
+      while (bar.dataset.state !== 'done' && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+      mo.disconnect(); return seen;`);
+    assert(seen.some((s) => /^running:Translating to Simplified Chinese… \d of \d sentences/.test(s)), `no progress seen: ${JSON.stringify(seen.slice(0, 6))}`);
+    await until(pageLib + `return [...document.querySelectorAll('[data-testid=turn]')].every((t) => !t.querySelector('[data-testid=translate-button]') || t.dataset.display === 'preferred');`, 'every turn translated');
+    const ui = await P(`return [...document.querySelectorAll('[data-testid=turn]')].map((t) => ({ lang: t.querySelector('.turn-text').lang, text: t.querySelector('.turn-text').textContent }));`);
+    for (const t of ui) assert(t.lang.startsWith('zh') ? !t.text.includes('⟦') : t.text.startsWith('⟦zh-Hans⟧ '), JSON.stringify(t));
+    const d = await page(`return await ${api}.meetings.get(${JSON.stringify(replayId)});`);
+    assert(d.translations.length === 4, `expected 4 stored translations, got ${d.translations.length}`);
+    await page(`[...document.querySelectorAll('[data-testid=translate-all] button')].find((b) => b.textContent === 'Show original').click();`);
+    await until(pageLib + `return [...document.querySelectorAll('[data-testid=turn]')].every((t) => t.dataset.display === 'source');`, 'the original everywhere');
+  });
+
+  await check('translations and each turn\'s view survive a reload; translated turns need no new request', async () => {
+    await page(`[...document.querySelectorAll('[data-testid=turn]')].find((t) => t.querySelector('.turn-text').textContent.includes('Sounds good')).querySelector('[data-testid=translate-button]').click();`);
+    await until(`return [...document.querySelectorAll('[data-testid=turn]')].some((t) => t.dataset.display === 'preferred');`, 'one turn translated');
+    await sleep(200);
+    const entries = latency().length;
+    await send('Page.reload');
+    await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer after reload');
+    await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
+    await until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Sample: mixed'));`, 'the meetings list');
+    await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Sample: mixed')).click();`);
+    await until(`return document.querySelectorAll('[data-testid=turn]').length === 6;`, 'the saved transcript');
+    const ui = await page(`return [...document.querySelectorAll('[data-testid=turn]')].map((t) => [t.dataset.display, t.querySelector('.turn-text').textContent.slice(0, 22)]);`);
+    const translated = ui.filter(([display]) => display === 'preferred');
+    assert(translated.length === 1 && translated[0][1].startsWith('⟦zh-Hans⟧ Sounds good'), JSON.stringify(ui));
+    await sleep(400);
+    assert(latency().length === entries, 'reopening a translated transcript asked the model again');
+    await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Live').click();`);
+  });
+
+  await check('settings: the Claude connection defaults to the subscription; "Test connection" reports that it works; the choice is saved', async () => {
+    await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Settings').click();`);
+    await until(`return !!document.querySelector('[data-testid=llm-connection] select');`, 'the Claude connection field');
+    const before = await page(`const f = document.querySelector('[data-testid=llm-connection]'); return { value: f.querySelector('select').value, options: [...f.querySelectorAll('option')].map((o) => o.value) };`);
+    assert(before.value === 'claude-subscription' && before.options.join() === 'claude-subscription,anthropic-api', JSON.stringify(before));
+    try {
+      await page(`[...document.querySelectorAll('[data-testid=llm-connection] button')].find((b) => b.textContent === 'Test connection').click();`);
+      await until(`return /^Working\. First text after/.test(document.querySelector('[data-testid=llm-status]').textContent);`, 'the test result');
+      const saved = await page(`const v = await ${api}.settings.set({ llmBackend: 'anthropic-api' }); return v.settings.llmBackend;`);
+      assert(saved === 'anthropic-api' && JSON.parse(readFileSync(join(userData, 'settings.json'), 'utf8')).llmBackend === 'anthropic-api', 'the choice was not saved');
+    } finally {
+      await page(`await ${api}.settings.set({ llmBackend: 'claude-subscription' });`);
+      await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Live').click();`);
+    }
+  });
+
+  await check('latency log: one line per translation with backend, model, turn length and times; no transcript text', async () => {
+    const raw = readFileSync(latencyFile, 'utf8');
+    const log = latency();
+    const click = log.find((e) => e.reason === 'click' && !e.cached && e.outcome === 'ok');
+    assert(click && click.backend === 'fake' && click.model === 'claude-haiku-5-5' && click.sentences === 1 && click.chars > 50, JSON.stringify(click));
+    assert(click.firstTextMs >= 100 && click.firstTextMs < 1000 && click.completeMs >= click.firstTextMs, JSON.stringify(click));
+    assert(log.some((e) => e.reason === 'batch' && e.sentences >= 1 && e.outcome === 'ok'), 'no "Translate all" entry');
+    assert(!/vendor|contract|⟦|销售/.test(raw), 'the latency log contains transcript text');
+    assert(/translation-latency: click fake claude-haiku-5-5 en->zh-Hans 1 sentences/.test(appLog), 'the app log has no latency line');
+    assert(!/vendor contract|⟦zh-Hans⟧/.test(appLog), 'the app log contains transcript or translated text');
   });
 
   await check('live (mock provider): captions arrive, Stop saves the meeting, no audio kept by default', async () => {
@@ -323,6 +519,34 @@ try {
     await until(`return (await ${api}.overlay.getState()).visible;`, 'the overlay to come back');
     await overlay.until(caption, 'captions after showing the overlay again');
     assert((await main.page(`return T.describe().tray.state;`)) === 'listening', 'the menu-bar item does not say listening');
+  });
+
+  await check('overlay + translation: the button and the hotkey translate in the overlay and the full window alike; the overlay window keeps its size and its newest line', async () => {
+    assert(overlay, 'the overlay did not open');
+    // Still in the live mock session of the check above. Pick the newest turn in the overlay that has a finished sentence.
+    const pick = `const turns = [...document.querySelectorAll('[data-testid=turn]')].filter((t) => t.querySelector('[data-testid=translate-button]') && t.querySelector('.sentence'));`;
+    await overlay.until(`${pick} return turns.length > 0;`, 'a turn with a finished sentence in the overlay', 20000);
+    const geometry = () => main.page(`return overlayWin().getBounds();`);
+    const layout = () => overlay.page(`const box = document.querySelector('.overlay-captions').getBoundingClientRect(); const last = [...document.querySelectorAll('[data-testid=turn]')].at(-1).getBoundingClientRect();
+      return { scrolls: document.documentElement.scrollHeight > innerHeight || document.documentElement.scrollWidth > innerWidth, lastBottom: Math.round(last.bottom), boxBottom: Math.round(box.bottom), inner: [innerWidth, innerHeight] };`);
+    const boundsBefore = await geometry();
+    const id = await overlay.page(`${pick} const t = turns.at(-1); t.querySelector('[data-testid=translate-button]').click(); return t.dataset.turnId;`);
+    const translated = `const t = document.querySelector('[data-turn-id="${id}"]'); return !t || (t.dataset.display === 'preferred' && [...t.querySelectorAll('.sentence')].some((s) => s.dataset.state === 'translated' && s.textContent.includes('⟦zh-Hans⟧')));`;
+    await overlay.until(translated, 'the translation in the overlay');
+    // The full window shows the same turn translated: one state, two windows.
+    await until(`const t = document.querySelector('[data-turn-id="${id}"]'); return !!t && t.dataset.display === 'preferred' && t.querySelector('.sentence').textContent.includes('⟦zh-Hans⟧');`, 'the same turn translated in the full window');
+    const during = await layout();
+    assert(!during.scrolls && during.lastBottom <= during.boxBottom + 1, `the overlay scrolls or lost its newest line: ${JSON.stringify(during)}`);
+    // The hotkey acts on the newest turn with text, whichever that is by now; the overlay follows.
+    const latestBefore = await page(`const m = (await ${api}.session.getState()).meetingId; const d = await ${api}.meetings.get(m); const t = d.turns.filter((x) => x.utterances.length).at(-1); return { id: t.id, display: t.displayLang };`);
+    await main.page(`T.simulate({ hotkey: 'translateLatest' }); return true;`);
+    await until(`const m = (await ${api}.session.getState()).meetingId; const d = await ${api}.meetings.get(m); return d.turns.some((t) => t.displayLang !== (t.id === ${JSON.stringify(latestBefore.id)} ? ${JSON.stringify(latestBefore.display)} : t.displayLang));`, 'the hotkey to switch a turn');
+    await sleep(600);
+    const boundsAfter = await geometry();
+    const end = await layout();
+    assert(JSON.stringify(boundsAfter) === JSON.stringify(boundsBefore), `the overlay window changed size or place: ${JSON.stringify([boundsBefore, boundsAfter])}`);
+    assert(!end.scrolls && end.lastBottom <= end.boxBottom + 1 && end.inner.join() === during.inner.join(), JSON.stringify(end));
+    assert((await overlay.page(`return document.querySelectorAll('[data-testid=turn]').length;`)) <= 3, 'the overlay shows more than three turns');
   });
 
   await check('overlay: closing the full window during a session keeps it visible in the overlay; hiding the overlay brings the window back', async () => {

@@ -386,21 +386,73 @@ select {
 
 .turn-slot {
   margin-left: auto;
-  width: 32px;
+  min-width: 36px;
   height: 24px;
   display: flex;
   align-items: center;
   justify-content: flex-end;
 }
 
+/* The translate button: labelled with the language a click switches to. */
 .translate-button {
-  width: 28px;
+  position: relative;
+  min-width: 30px;
   height: 22px;
-  padding: 0;
+  padding: 0 5px;
   border: 1px solid var(--border);
   border-radius: 5px;
   background: var(--bg-raised);
+  color: var(--text);
   font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.translate-button:hover {
+  background: var(--bg-hover);
+}
+
+/* Showing the translation: the button is "on", and its label is the way back. */
+.translate-button[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg));
+}
+
+/* Translating: a thin bar runs along the bottom edge of the button. Nothing changes size. */
+.translate-button[data-busy]::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 1px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  transform-origin: left;
+  animation: translate-busy 1.1s ease-in-out infinite;
+}
+
+@keyframes translate-busy {
+  0% {
+    transform: scaleX(0.15);
+    opacity: 0.4;
+  }
+  50% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(0.15);
+    opacity: 0.4;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .translate-button[data-busy]::after {
+    animation: none;
+  }
 }
 
 .turn-text {
@@ -417,6 +469,90 @@ select {
 
 .partial {
   color: var(--text-partial);
+}
+
+/* A sentence still in its original while its translation is on the way: same metrics, lighter. */
+.sentence-waiting {
+  opacity: 0.5;
+}
+
+/* A translation that failed: one compact line inside the turn, with the way to try again. */
+.turn-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--danger);
+}
+
+.turn-retry {
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.turn-retry:hover {
+  background: var(--bg-hover);
+}
+
+/* "Translate all" above a saved transcript. */
+.translate-all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: 760px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 0 24px 8px;
+  min-height: 38px;
+}
+
+.translate-all-status {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.translate-all-status.form-error {
+  margin: 0;
+  padding: 4px 8px;
+}
+
+.translate-all-progress {
+  flex: 1;
+  min-width: 80px;
+  max-width: 260px;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+/* Settings: the Claude connection's status line and its test button. */
+.connection-status {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 8px;
+}
+
+.connection-status .badge {
+  white-space: normal;
+  border-radius: 8px;
+  padding: 3px 10px;
+  font-weight: 500;
+}
+
+.connection-status .badge:empty {
+  display: none;
 }
 
 .captions-empty {

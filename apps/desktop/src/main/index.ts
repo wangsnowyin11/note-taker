@@ -8,6 +8,7 @@ import { replayFromCommandLine } from './cli';
 import { installMenu } from './devMenu';
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
+import { createAppLlm } from './llm/setup';
 import { createLogger } from './log';
 import { createPipelineFactory } from './pipeline';
 import { getPlatform } from './platform';
@@ -16,6 +17,7 @@ import { SessionController } from './session/sessionController';
 import { SettingsStore } from './settings/settingsStore';
 import { createShell, type Shell } from './shell';
 import { Store } from './store';
+import { LATENCY_FILE_NAME, LatencyLog, TranslationService } from './translation';
 import { broadcast, isTrustedSender } from './windows';
 
 const log = createLogger('main');
@@ -47,6 +49,15 @@ async function main(): Promise<void> {
   if (reopened > 0) log.warn(`${reopened} meeting(s) were left open by a previous run and have been closed`);
 
   const settings = new SettingsStore(platform.paths.settingsFile(), platform.secureStore);
+  // Translation (M2-F): Claude through the backend chosen in Settings; it sees every event after the windows do.
+  const llm = createAppLlm({ settings, userDataDir: platform.paths.userData(), isPackaged: app.isPackaged, env: process.env });
+  const translation = new TranslationService({
+    store,
+    llm,
+    broadcast,
+    latency: new LatencyLog(join(platform.paths.userData(), LATENCY_FILE_NAME)),
+    getPreferredLang: () => settings.get().preferredLang,
+  });
   let shell: Shell | null = null;
   let quitting = false;
   const controller = new SessionController({
@@ -54,6 +65,7 @@ async function main(): Promise<void> {
     getSettings: () => settings.get(),
     broadcast: (event) => {
       broadcast(event);
+      translation.onEvent(event);
       // The menu-bar item follows the session state.
       if (event.type === 'session.state') shell?.sessionChanged(event.session);
     },
@@ -66,7 +78,16 @@ async function main(): Promise<void> {
   // For automated checks only: lets a test read window, tray and hotkey state from the main process.
   if (process.env.NOTE_TAKER_TEST_HOOKS === '1') (globalThis as { __noteTakerTest?: Shell }).__noteTakerTest = ui;
 
-  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, shell: ui }), isTrustedSender);
+  // The global "translate the latest turn" hotkey (registered by the shell) toggles through the same path as the button.
+  ui.hotkeys.setHandler('translateLatest', () => {
+    try {
+      translation.toggleLatest(settings.get().preferredLang);
+    } catch (err) {
+      log.warn('the translate hotkey could not switch the latest turn', err);
+    }
+  });
+
+  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm, shell: ui }), isTrustedSender);
   installMenu(controller, ui);
 
   const win = ui.openMainWindow();
@@ -94,6 +115,8 @@ async function main(): Promise<void> {
     if (quitting) return;
     quitting = true;
     event.preventDefault();
+    translation.dispose();
+    void llm.dispose();
     void controller
       .stop()
       .catch((err: unknown) => log.error('stop on quit failed', err))

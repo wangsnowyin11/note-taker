@@ -70,6 +70,16 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       getStatus: vi.fn(async () => options.status ?? []),
       setSuspended: vi.fn(async (_suspended: boolean) => options.status ?? []),
     },
+    translation: {
+      request: vi.fn(async (_req: unknown) => undefined),
+      setDisplayLang: vi.fn(async (_req: unknown) => undefined),
+      translateAll: vi.fn(async (_req: unknown) => ({ total: 0 })),
+      cancelAll: vi.fn(async (_id: string) => undefined),
+    },
+    llm: {
+      getStatus: vi.fn(async () => ({ backend: 'claude-subscription' as const, state: 'unknown' as const, error: null, model: 'claude-haiku-5-5' })),
+      test: vi.fn(async () => ({ ok: true as const, backend: 'claude-subscription' as const, model: 'claude-haiku-5-5', firstTextMs: 1, totalMs: 2 })),
+    },
     ui: {
       subscribe: (listener: (event: UiEvent) => void) => {
         uiListeners.add(listener);
@@ -369,5 +379,64 @@ describe('Settings: overlay and shortcuts', () => {
     expect(within(taken).getByTestId('hotkey-status').textContent).toBe('Taken by another app');
     expect(taken.textContent).toContain('choose another');
     expect(within(screen.getByTestId('hotkey-toggleSession')).queryByTestId('hotkey-status')).toBeNull();
+  });
+});
+
+/* ------------------------------------------------ translation in the overlay (M2-F) */
+
+describe('OverlayApp: translating a turn', () => {
+  const ZH = 'zh-Hans';
+  const button = (id: string): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>(`[data-turn-id="${id}"] [data-testid=translate-button]`);
+  const shown = (turnId: string, displayLang: 'source' | 'preferred'): AppEvent => ({ type: 'turn.displayLang', meetingId: M, turnIds: [turnId], displayLang });
+  const done = (turnId: string, utteranceId: string, text: string): AppEvent => ({ type: 'translation.delta', meetingId: M, turnId, utteranceId, lang: ZH, delta: '', done: true, offset: text.length, text });
+
+  it('has the same translate button as the full window, and swaps the text in place', async () => {
+    const { api, emit } = fakeApi({ session: LISTENING });
+    await mountOverlay(api);
+    emit(started('t1', S1, 0));
+    emit(final('t1', 'u1', 'We need to move the launch.'));
+    emit(started('t2', ME, 1_000, ZH));
+    emit(final('t2', 'u2', '我同意。'));
+    expect(button('t1')!.textContent).toBe('中');
+    expect(button('t2')).toBeNull(); // already in my language
+
+    fireEvent.click(button('t1')!);
+    expect(api.translation.setDisplayLang).toHaveBeenCalledExactlyOnceWith({ meetingId: M, turnIds: ['t1'], displayLang: 'preferred', targetLang: ZH });
+    emit(shown('t1', 'preferred'));
+    emit(done('t1', 'u1', '我们需要推迟上线。'));
+    expect(turnTexts()).toEqual(['我们需要推迟上线。', '我同意。']);
+    expect(button('t1')!.textContent).toBe('EN');
+  });
+
+  it('follows a switch made elsewhere (the hotkey, or the button in the full window)', async () => {
+    const { api, emit } = fakeApi({ session: LISTENING });
+    await mountOverlay(api);
+    emit(started('t1', S1, 0));
+    emit(final('t1', 'u1', 'First.'));
+    emit(shown('t1', 'preferred'));
+    emit({ type: 'translation.requested', meetingId: M, turnId: 't1', utteranceIds: ['u1'], sourceLang: 'en', targetLang: ZH });
+    emit(done('t1', 'u1', '第一。'));
+    expect(turnTexts()).toEqual(['第一。']);
+    emit(shown('t1', 'source'));
+    expect(turnTexts()).toEqual(['First.']);
+    expect(api.translation.setDisplayLang).not.toHaveBeenCalled();
+  });
+
+  it('while captions are paused the lines stay frozen, but a turn on screen can still be translated', async () => {
+    const { api, emit } = fakeApi({ session: LISTENING });
+    await mountOverlay(api);
+    emit(started('t1', S1, 0));
+    emit(final('t1', 'u1', 'First.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause captions' }));
+    emit(final('t1', 'u2', 'Second.')); // arrives during the pause: not shown
+    fireEvent.click(button('t1')!);
+    emit(shown('t1', 'preferred'));
+    emit(done('t1', 'u1', '第一。'));
+    emit(done('t1', 'u2', '第二。'));
+    // The frozen sentence is translated; the sentence that arrived during the pause stays off screen.
+    expect(turnTexts()).toEqual(['第一。']);
+    expect(button('t1')!.textContent).toBe('EN');
+    fireEvent.click(screen.getByRole('button', { name: 'Resume captions' }));
+    expect(turnTexts()).toEqual(['第一。第二。']);
   });
 });

@@ -9,6 +9,8 @@ import {
   type Utterance,
 } from '@shared/index';
 import { appReducer, INITIAL_APP_STATE, isSessionActive, type AppState } from '../src/renderer/src/state/app';
+import { langBadge } from '../src/renderer/src/lib/langs';
+import { translatableTurns, turnDisplay } from '../src/renderer/src/lib/turnDisplay';
 import {
   emptyTranscript,
   transcriptReducer,
@@ -349,5 +351,250 @@ describe('meeting.renamed', () => {
     state = appReducer(state, { kind: 'event', event: sessionState({ status: 'idle' }) });
     state = appReducer(state, { kind: 'event', event: titled('After') });
     expect(state.live.meeting?.title).toBe('After');
+  });
+});
+
+/* ------------------------------------------------------------ translation (M2-F) */
+
+const ZH = 'zh-Hans';
+const requested = (turnId: string, utteranceIds: string[], targetLang = ZH): AppEvent => ({
+  type: 'translation.requested',
+  meetingId: M,
+  turnId,
+  utteranceIds,
+  sourceLang: 'en',
+  targetLang,
+});
+const delta = (turnId: string, utteranceId: string, text: string, offset: number, lang = ZH): AppEvent => ({
+  type: 'translation.delta',
+  meetingId: M,
+  turnId,
+  utteranceId,
+  lang,
+  delta: text,
+  done: false,
+  offset,
+});
+const complete = (turnId: string, utteranceId: string, text: string, lang = ZH): AppEvent => ({
+  type: 'translation.delta',
+  meetingId: M,
+  turnId,
+  utteranceId,
+  lang,
+  delta: '',
+  done: true,
+  offset: text.length,
+  text,
+});
+const failed = (turnId: string, utteranceIds: string[], code: 'overloaded' | 'aborted' | 'not-logged-in' = 'overloaded'): AppEvent => ({
+  type: 'translation.failed',
+  meetingId: M,
+  turnId,
+  utteranceIds,
+  lang: ZH,
+  error: { code, message: `message for ${code}` },
+});
+const shown = (turnIds: string[], displayLang: 'source' | 'preferred'): AppEvent => ({ type: 'turn.displayLang', meetingId: M, turnIds, displayLang });
+
+/** One English turn with two sentences, and one Chinese turn. */
+const BASE: AppEvent[] = [
+  started('t1', S1),
+  final('t1', 'u1', 'We need to move the launch.'),
+  final('t1', 'u2', 'The contract is not signed.', 1000),
+  { type: 'turn.started', meetingId: M, turn: turn('t2', ME, 3000, 'zh-Hans'), speaker: ME },
+  final('t2', 'u3', '我同意。', 3000),
+];
+const viewOf = (state: TranscriptState, id: string) => state.turns.find((v) => v.turn.id === id)!;
+const shownTexts = (state: TranscriptState, id: string, preferred = ZH) => turnDisplay(viewOf(state, id), preferred).sentences.map((s) => [s.text, s.state]);
+
+describe('translation in the transcript reducer', () => {
+  it('a turn shows its source until its view is switched; the switch alone changes no text', () => {
+    let state = play(BASE);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ canTranslate: true, showing: 'source', busy: false, missing: [], error: null });
+    state = play([shown(['t1'], 'preferred')], state);
+    const display = turnDisplay(viewOf(state, 't1'), ZH);
+    expect(display.showing).toBe('preferred');
+    // Nothing translated yet: the original stays readable, marked as waiting.
+    expect(display.sentences.map((s) => [s.text, s.state, s.lang])).toEqual([
+      ['We need to move the launch.', 'waiting', 'en'],
+      ['The contract is not signed.', 'waiting', 'en'],
+    ]);
+    expect(display.missing).toEqual(['u1', 'u2']);
+    expect(display.busy).toBe(true);
+  });
+
+  it('streams a translation in place, sentence by sentence, never showing a sentence in both languages', () => {
+    let state = play([...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1', 'u2'])]);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ busy: true, missing: [] });
+
+    state = play([delta('t1', 'u1', '我们需要', 0)], state);
+    expect(shownTexts(state, 't1')).toEqual([['我们需要', 'streaming'], ['The contract is not signed.', 'waiting']]);
+
+    state = play([delta('t1', 'u1', '推迟上线。', 4), complete('t1', 'u1', '我们需要推迟上线。'), delta('t1', 'u2', '合同', 0)], state);
+    expect(shownTexts(state, 't1')).toEqual([['我们需要推迟上线。', 'translated'], ['合同', 'streaming']]);
+    expect(turnDisplay(viewOf(state, 't1'), ZH).sentences.map((s) => s.lang)).toEqual([ZH, ZH]);
+
+    state = play([complete('t1', 'u2', '合同还没签。')], state);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ busy: false, missing: [], error: null });
+    expect(shownTexts(state, 't1')).toEqual([['我们需要推迟上线。', 'translated'], ['合同还没签。', 'translated']]);
+
+    // Switching back shows the source again; the translation is kept for the next click.
+    state = play([shown(['t1'], 'source')], state);
+    expect(shownTexts(state, 't1')).toEqual([['We need to move the launch.', 'source'], ['The contract is not signed.', 'source']]);
+    state = play([shown(['t1'], 'preferred')], state);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ busy: false, missing: [] });
+    expect(shownTexts(state, 't1')[0]).toEqual(['我们需要推迟上线。', 'translated']);
+  });
+
+  it('applies every translation event idempotently', () => {
+    const events = [...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1', 'u2']), delta('t1', 'u1', '我们', 0), delta('t1', 'u1', '需要', 2), complete('t1', 'u1', '我们需要推迟上线。'), delta('t1', 'u2', '合同', 0)];
+    const once = play(events);
+    const twice = play(events, once);
+    expect(twice).toBe(once);
+    // Each event twice in a row.
+    expect(play(events.flatMap((e) => [e, e]))).toEqual(once);
+    // A repeated delta does not double the text, and a late delta cannot change a complete sentence.
+    expect(shownTexts(play([delta('t1', 'u1', '我们', 0), delta('t1', 'u1', '改了', 0)], once), 't1')[0]).toEqual(['我们需要推迟上线。', 'translated']);
+  });
+
+  it('a window that missed deltas waits for the complete text instead of showing a broken sentence', () => {
+    let state = play([...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1'])]);
+    state = play([delta('t1', 'u1', '推迟上线。', 4)], state); // the first four characters were never seen
+    expect(shownTexts(state, 't1')[0]).toEqual(['We need to move the launch.', 'waiting']);
+    state = play([complete('t1', 'u1', '我们需要推迟上线。')], state);
+    expect(shownTexts(state, 't1')[0]).toEqual(['我们需要推迟上线。', 'translated']);
+  });
+
+  it('a sentence that is asked for again restarts from the given offset', () => {
+    let state = play([...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1']), delta('t1', 'u1', '错的开头', 0)]);
+    state = play([delta('t1', 'u1', '我们', 0)], state);
+    expect(shownTexts(state, 't1')[0]).toEqual(['我们', 'streaming']);
+  });
+
+  it('a failure drops half-arrived text, keeps complete sentences, and shows the error until the next request', () => {
+    let state = play([...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1', 'u2']), complete('t1', 'u1', '我们需要推迟上线。'), delta('t1', 'u2', '合', 0)]);
+    state = play([failed('t1', ['u2'])], state);
+    const display = turnDisplay(viewOf(state, 't1'), ZH);
+    expect(display.sentences.map((s) => [s.text, s.state])).toEqual([['我们需要推迟上线。', 'translated'], ['The contract is not signed.', 'waiting']]);
+    expect(display).toMatchObject({ busy: false, missing: ['u2'], error: { code: 'overloaded', message: 'message for overloaded' } });
+    expect(play([failed('t1', ['u2'])], state)).toBe(state);
+
+    // Retry: the error goes away as soon as the sentences are requested again.
+    state = play([requested('t1', ['u2'])], state);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ busy: true, missing: [], error: null });
+    state = play([complete('t1', 'u2', '合同还没签。')], state);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ busy: false, error: null });
+  });
+
+  it('a cancellation is not an error', () => {
+    let state = play([...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1', 'u2']), delta('t1', 'u1', '我', 0)]);
+    state = play([shown(['t1'], 'source'), failed('t1', ['u1', 'u2'], 'aborted')], state);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ showing: 'source', busy: false, error: null });
+    state = play([shown(['t1'], 'preferred')], state);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ missing: ['u1', 'u2'], error: null });
+  });
+
+  it('following: a new final sentence in a translated turn waits in the original, the in-progress line stays untouched', () => {
+    let state = play([...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1', 'u2']), complete('t1', 'u1', '一。'), complete('t1', 'u2', '二。')]);
+    state = play([partial('t1', 'And one more'), final('t1', 'u9', 'And one more thing.', 2000), partial('t1', 'Then')], state);
+    expect(shownTexts(state, 't1')).toEqual([['一。', 'translated'], ['二。', 'translated'], ['And one more thing.', 'waiting']]);
+    expect(viewOf(state, 't1').partial).toBe('Then');
+    state = play([requested('t1', ['u9']), complete('t1', 'u9', '还有一件事。')], state);
+    expect(shownTexts(state, 't1').at(-1)).toEqual(['还有一件事。', 'translated']);
+    expect(viewOf(state, 't1').partial).toBe('Then');
+  });
+
+  it('never offers translation for a turn already in the preferred language, whatever the language is', () => {
+    const state = play([...BASE, shown(['t2'], 'preferred')]);
+    expect(turnDisplay(viewOf(state, 't2'), ZH)).toMatchObject({ canTranslate: false, showing: 'source' });
+    expect(turnDisplay(viewOf(state, 't2'), 'ZH-hans').canTranslate).toBe(false);
+    // With another preferred language the roles swap: the Chinese turn can be translated, the English one cannot.
+    expect(turnDisplay(viewOf(state, 't2'), 'en')).toMatchObject({ canTranslate: true, showing: 'preferred' });
+    expect(turnDisplay(viewOf(state, 't1'), 'en').canTranslate).toBe(false);
+    expect(translatableTurns(state.turns, ZH).map((v) => v.turn.id)).toEqual(['t1']);
+    expect(translatableTurns(state.turns, 'ja').map((v) => v.turn.id)).toEqual(['t1', 't2']);
+  });
+
+  it('keeps translations per language: changing "my language" shows what exists for the new one', () => {
+    let state = play([...BASE, shown(['t1'], 'preferred'), complete('t1', 'u1', '一。'), complete('t1', 'u1', 'いち。', 'ja')]);
+    expect(shownTexts(state, 't1', ZH)[0]).toEqual(['一。', 'translated']);
+    expect(shownTexts(state, 't1', 'ja')[0]).toEqual(['いち。', 'translated']);
+    expect(turnDisplay(viewOf(state, 't1'), 'ja').missing).toEqual(['u2']);
+    // Events for one language never touch another.
+    state = play([failed('t1', ['u1', 'u2'])], state);
+    expect(shownTexts(state, 't1', 'ja')[0]).toEqual(['いち。', 'translated']);
+  });
+
+  it('only the turn that changed gets a new object; other rows do not re-render', () => {
+    const before = play(BASE);
+    const after = play([shown(['t1'], 'preferred'), requested('t1', ['u1']), delta('t1', 'u1', '我', 0)], before);
+    expect(viewOf(after, 't2')).toBe(viewOf(before, 't2'));
+    expect(viewOf(after, 't1')).not.toBe(viewOf(before, 't1'));
+    expect(play([shown(['t1'], 'preferred')], after)).toBe(after);
+  });
+
+  it('ignores translation events of another meeting or an unknown turn', () => {
+    const state = play(BASE);
+    expect(play([{ ...requested('t1', ['u1']), meetingId: 'other' } as AppEvent, delta('nope', 'u1', 'x', 0), shown(['nope'], 'preferred')], state)).toBe(state);
+  });
+
+  it('hydration brings stored translations and each turn\'s view, and merges with what is streaming', () => {
+    const detail: MeetingDetail = {
+      meeting: { id: M, title: 'T', scenario: 'online', startedAt: 0, endedAt: 10, sourceLang: 'en', preferredLang: ZH, audioDir: null },
+      speakers: [S1, ME],
+      turns: [
+        { ...turn('t1', S1), displayLang: 'preferred', utterances: [utt('u1', 't1', 'We need to move the launch.'), utt('u2', 't1', 'The contract is not signed.', 1000)] },
+        { ...turn('t2', ME, 3000, 'zh-Hans'), utterances: [utt('u3', 't2', '我同意。', 3000)] },
+      ],
+      translations: [
+        { utteranceId: 'u1', lang: ZH, text: '我们需要推迟上线。' },
+        { utteranceId: 'u1', lang: 'ja', text: 'ローンチを延期する必要があります。' },
+      ],
+    };
+    // A saved transcript: straight from the store.
+    const saved = transcriptReducer(emptyTranscript(M), { kind: 'hydrate', detail });
+    expect(turnDisplay(viewOf(saved, 't1'), ZH)).toMatchObject({ showing: 'preferred', missing: ['u2'] });
+    expect(shownTexts(saved, 't1')).toEqual([['我们需要推迟上线。', 'translated'], ['The contract is not signed.', 'waiting']]);
+    expect(shownTexts(saved, 't1', 'ja')[0]).toEqual(['ローンチを延期する必要があります。', 'translated']);
+    expect(transcriptReducer(saved, { kind: 'hydrate', detail })).toEqual(saved);
+    // Unchanged turns keep their identity through a second hydration.
+    expect(viewOf(transcriptReducer(saved, { kind: 'hydrate', detail }), 't2')).toBe(viewOf(saved, 't2'));
+
+    // A live window: text that is streaming survives, stored text fills in, the window's newer view wins.
+    const live = play([...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1', 'u2']), delta('t1', 'u2', '合同', 0), shown(['t1'], 'source')]);
+    const merged = transcriptReducer(live, { kind: 'hydrate', detail });
+    expect(viewOf(merged, 't1').turn.displayLang).toBe('source');
+    const tr = viewOf(merged, 't1').translations![ZH.toLowerCase()]!;
+    expect(tr.sentences).toEqual({ u1: { text: '我们需要推迟上线。', done: true }, u2: { text: '合同', done: false } });
+    expect(tr.pending).toEqual(['u2']);
+  });
+
+  it('tracks "Translate all" progress for the meeting', () => {
+    const progress = (state: 'running' | 'done', done: number): AppEvent => ({ type: 'translation.progress', meetingId: M, lang: ZH, state, done, total: 3, failed: 0 });
+    let state = play([...BASE, progress('running', 0)]);
+    expect(state.translateAll).toEqual({ lang: ZH, state: 'running', done: 0, total: 3, failed: 0, error: null });
+    expect(play([progress('running', 0)], state)).toBe(state);
+    state = play([progress('running', 2), shown(['t1'], 'preferred'), progress('done', 3)], state);
+    expect(state.translateAll).toMatchObject({ state: 'done', done: 3 });
+    expect(play([{ ...progress('running', 1), meetingId: 'other' } as AppEvent], state)).toBe(state);
+  });
+
+  it('reaches the live transcript through the app reducer', () => {
+    let state: AppState = appReducer(INITIAL_APP_STATE, { kind: 'event', event: sessionState({ status: 'listening', mode: 'live', meetingId: M }) });
+    for (const event of [...BASE, shown(['t1'], 'preferred'), complete('t1', 'u1', '一。')]) state = appReducer(state, { kind: 'event', event });
+    expect(shownTexts(state.live, 't1')[0]).toEqual(['一。', 'translated']);
+  });
+});
+
+describe('langBadge', () => {
+  it('labels the button with the language it switches to, from data and never from a special case', () => {
+    expect(langBadge('zh-Hans')).toBe('中');
+    expect(langBadge('zh-Hant')).toBe('中');
+    expect(langBadge('ja')).toBe('日');
+    expect(langBadge('ko')).toBe('한');
+    expect(langBadge('en')).toBe('EN');
+    expect(langBadge('es')).toBe('ES');
+    expect(langBadge('pt-BR')).toBe('PT');
+    expect(langBadge('yue')).toBe('粵');
   });
 });

@@ -17,6 +17,8 @@ const KNOWN_REASONS: readonly [RegExp, string][] = [
   [/already running/i, 'A session is already running. Stop it first.'],
   [/unknown meeting/i, 'That meeting no longer exists.'],
   [/unknown speaker/i, 'That speaker is no longer part of this meeting.'],
+  [/unknown turn/i, 'This part of the meeting is not saved, so it cannot be translated.'],
+  [/already being translated/i, 'This meeting is already being translated.'],
   [/secure storage is not available/i, 'This system offers no secure storage, so keys cannot be saved.'],
   [/invalid (request|value|provider key)|must be a non-empty/i, 'The app did not accept that value.'],
 ];

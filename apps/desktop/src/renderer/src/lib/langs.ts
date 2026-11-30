@@ -53,8 +53,21 @@ function displayName(locale: string, code: string): string | null {
   }
 }
 
-/** Short label for the M2 translate button: the language a click would switch to (e.g. "中"). */
+/**
+ * Short label for the translate button: the language a click switches to.
+ * A language written in Han, kana or Hangul shows the first character of its
+ * own name ("中", "日", "한"); any other shows its code ("EN", "ES"), which is
+ * easier to recognise than a single letter.
+ */
 export function langBadge(code: LangCode): string {
-  const own = displayName(code, code.split('-')[0]!);
-  return own ? own[0]!.toLocaleUpperCase() : code.slice(0, 2).toUpperCase();
+  const primary = code.split('-')[0]!;
+  const own = displayName(code, primary);
+  const first = own ? [...own][0]! : '';
+  if (/[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff]/.test(first)) return first;
+  return primary.slice(0, 3).toUpperCase();
+}
+
+/** A language's name in the app's language only, for sentences like "Show this turn in …". */
+export function langName(code: LangCode): string {
+  return displayName('en', code) ?? code;
 }

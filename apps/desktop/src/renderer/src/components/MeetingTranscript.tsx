@@ -3,7 +3,9 @@ import { defaultMeetingTitle, type LangCode, type MeetingId, type SpeakerKey } f
 import { useApi } from '../api';
 import { failureMessage } from '../lib/failures';
 import { formatDateTime } from '../lib/format';
-import { emptyTranscript, transcriptReducer, visibleTurns } from '../state/transcript';
+import { langName } from '../lib/langs';
+import { translatableTurns } from '../lib/turnDisplay';
+import { emptyTranscript, transcriptReducer, visibleTurns, type TranslateAllState, type TurnView } from '../state/transcript';
 import { CaptionList } from './CaptionList';
 import { EditableTitle } from './EditableTitle';
 import { MeetingKind, meetingDuration } from './MeetingsView';
@@ -60,6 +62,20 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): 
       setConfirming(false);
       setError(failureMessage('Could not delete the meeting.', err));
     });
+  };
+  const translateAll = (): void => {
+    api.translation.translateAll({ meetingId, targetLang: preferredLang }).then(
+      () => setError(null),
+      (err: unknown) => setError(failureMessage('Could not translate the transcript.', err)),
+    );
+  };
+  const cancelTranslateAll = (): void => {
+    api.translation.cancelAll(meetingId).catch((err: unknown) => setError(failureMessage('Could not stop translating.', err)));
+  };
+  const showOriginal = (turnIds: string[]): void => {
+    api.translation
+      .setDisplayLang({ meetingId, turnIds, displayLang: 'source' })
+      .catch((err: unknown) => setError(failureMessage('Could not switch back to the original.', err)));
   };
   const deleteRef = useRef<HTMLButtonElement>(null);
   const cancel = (): void => {
@@ -124,6 +140,16 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): 
           {error}
         </p>
       )}
+      {meeting && (
+        <TranslateAllBar
+          turns={turns}
+          preferredLang={preferredLang}
+          progress={state.translateAll}
+          onTranslateAll={translateAll}
+          onCancel={cancelTranslateAll}
+          onShowOriginal={showOriginal}
+        />
+      )}
       <CaptionList
         turns={turns}
         speakers={state.speakers}
@@ -140,5 +166,71 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack }: Props): 
         }
       />
     </section>
+  );
+}
+
+type TranslateAllBarProps = {
+  turns: TurnView[];
+  preferredLang: LangCode;
+  progress: TranslateAllState | undefined;
+  onTranslateAll: () => void;
+  onCancel: () => void;
+  onShowOriginal: (turnIds: string[]) => void;
+};
+
+/**
+ * "Translate all" for a saved transcript: one action, progress while it runs
+ * in batches, Cancel, and the way back to the original. Not shown when no
+ * turn differs from the preferred language.
+ */
+export function TranslateAllBar({ turns, preferredLang, progress, onTranslateAll, onCancel, onShowOriginal }: TranslateAllBarProps): React.JSX.Element | null {
+  const translatable = useMemo(() => translatableTurns(turns, preferredLang), [turns, preferredLang]);
+  if (translatable.length === 0) return null;
+  const translated = translatable.filter((view) => view.turn.displayLang === 'preferred');
+  const running = progress?.state === 'running';
+  const language = langName(preferredLang);
+
+  return (
+    <div className="translate-all" data-testid="translate-all" data-state={progress?.state ?? 'idle'}>
+      {running ? (
+        <>
+          <span className="translate-all-status" role="status">
+            Translating to {language}… {progress.done} of {progress.total} sentences
+          </span>
+          <progress className="translate-all-progress" value={progress.done} max={Math.max(1, progress.total)} aria-label="Translation progress" />
+          <button type="button" className="button" onClick={onCancel}>
+            Cancel
+          </button>
+        </>
+      ) : (
+        <>
+          {translated.length < translatable.length && (
+            <button type="button" className="button" onClick={onTranslateAll} lang={preferredLang}>
+              Translate all to {language}
+            </button>
+          )}
+          {translated.length > 0 && (
+            <button type="button" className="button button-quiet" onClick={() => onShowOriginal(translated.map((view) => view.turn.id))}>
+              Show original
+            </button>
+          )}
+          {progress?.state === 'cancelled' && (
+            <span className="translate-all-status muted" role="status">
+              Stopped after {progress.done} of {progress.total} sentences. What was translated is kept.
+            </span>
+          )}
+          {progress?.state === 'failed' && (
+            <span className="translate-all-status form-error" role="alert">
+              {progress.error?.message ?? 'Translation stopped.'}
+            </span>
+          )}
+          {progress?.state === 'done' && progress.failed > 0 && (
+            <span className="translate-all-status form-error" role="alert">
+              {progress.failed} {progress.failed === 1 ? 'sentence was' : 'sentences were'} not translated. {progress.error?.message ?? ''}
+            </span>
+          )}
+        </>
+      )}
+    </div>
   );
 }

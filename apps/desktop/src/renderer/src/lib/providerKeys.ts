@@ -34,8 +34,9 @@ export function providerKeyIds(view: SettingsView): ProviderKeyId[] {
   return [...ids];
 }
 
-/** True for the key of the speech provider that is selected now. */
+/** True for the key of the speech provider selected now, and for the Claude key when the API-key connection is selected. */
 export function isKeyInUse(id: ProviderKeyId, view: SettingsView): boolean {
+  if (id === PROVIDER_KEY_ANTHROPIC) return view.settings.llmBackend === 'anthropic-api';
   return id === sttProviderKeyId(view.settings.sttProvider);
 }
 
@@ -55,6 +56,6 @@ export function providerKeyLabel(id: ProviderKeyId): string {
 /** What the key is used for, when the contract says. */
 export function providerKeyPurpose(id: ProviderKeyId): string {
   if (id.startsWith(STT_PREFIX)) return 'Turns meeting audio into captions.';
-  if (id === PROVIDER_KEY_ANTHROPIC) return 'Used for translation and summaries in later versions.';
+  if (id === PROVIDER_KEY_ANTHROPIC) return 'Claude API key for translation. Only used when the Claude connection above is set to "Claude API key".';
   return '';
 }

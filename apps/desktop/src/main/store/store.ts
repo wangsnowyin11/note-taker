@@ -63,6 +63,9 @@ export type SearchHit = {
   startMs: number;
 };
 
+/** A sentence waiting for translation, with its turn's speaker and language. */
+export type UntranslatedUtterance = Utterance & { speakerKey: SpeakerKey; sourceLang: LangCode };
+
 export type KeyPointsRecord = { meetingId: MeetingId; lang: LangCode; state: KeyPointsState; updatedAt: number };
 
 const TRIGRAM_MIN_CHARS = 3;
@@ -372,6 +375,83 @@ export class Store {
       turnId,
       lang,
     ).map(toUtterance);
+  }
+
+  /** Sets the view of several turns at once (M2-F). @returns how many turns changed. */
+  setTurnsDisplayLang(turnIds: readonly TurnId[], displayLang: DisplayLang): number {
+    return this.transaction(() => {
+      let changed = 0;
+      for (const id of turnIds) changed += this.run('UPDATE turns SET display_lang = ? WHERE id = ? AND display_lang <> ?', displayLang, id, displayLang);
+      return changed;
+    });
+  }
+
+  /**
+   * Every sentence of a meeting that has no translation in `lang`, in meeting
+   * order, with what a translation request needs to know about its turn.
+   * Turns already spoken in `lang` are left out. Optionally one turn only. (M2-F)
+   */
+  listUntranslatedInMeeting(meetingId: MeetingId, lang: LangCode, turnId?: TurnId): UntranslatedUtterance[] {
+    const params: SQLInputValue[] = [meetingId, lang, lang];
+    if (turnId !== undefined) params.push(turnId);
+    return this.all(
+      `SELECT u.*, t.speaker_key, t.source_lang FROM utterances u JOIN turns t ON t.id = u.turn_id
+       WHERE t.meeting_id = ? AND LOWER(t.source_lang) <> LOWER(?)
+         AND NOT EXISTS (SELECT 1 FROM translations x WHERE x.utterance_id = u.id AND x.lang = ?)
+         ${turnId !== undefined ? 'AND t.id = ?' : ''}
+       ORDER BY u.start_ms, u.pk`,
+      ...params,
+    ).map((row) => ({ ...toUtterance(row), speakerKey: row.speaker_key as string, sourceLang: row.source_lang as string }));
+  }
+
+  /**
+   * The `limit` sentences said in the meeting just before the given one
+   * (any turn, any speaker), oldest first: context for a translation. (M2-F)
+   */
+  listUtterancesBefore(utteranceId: UtteranceId, limit: number): (Utterance & { speakerKey: SpeakerKey })[] {
+    return this.all(
+      `SELECT u.*, t.speaker_key FROM utterances u JOIN turns t ON t.id = u.turn_id
+       JOIN utterances a ON a.id = ? JOIN turns at ON at.id = a.turn_id
+       WHERE t.meeting_id = at.meeting_id AND (u.start_ms < a.start_ms OR (u.start_ms = a.start_ms AND u.pk < a.pk))
+       ORDER BY u.start_ms DESC, u.pk DESC LIMIT ?`,
+      utteranceId,
+      Math.max(0, Math.floor(limit)),
+    )
+      .reverse()
+      .map((row) => ({ ...toUtterance(row), speakerKey: row.speaker_key as string }));
+  }
+
+  /**
+   * The most recent turn of a meeting that shows text: one with a finalized
+   * sentence, or one of `speakingTurnIds` (turns that so far only have an
+   * in-progress line, which the store does not keep). Null when there is none.
+   * (M2-F, "translate latest turn")
+   */
+  getLatestTurnWithText(meetingId: MeetingId, speakingTurnIds: readonly TurnId[] = []): Turn | null {
+    const row = this.one(
+      `SELECT t.* FROM turns t WHERE t.meeting_id = ?
+         AND (EXISTS (SELECT 1 FROM utterances u WHERE u.turn_id = t.id)${speakingTurnIds.length ? ` OR t.id IN (${speakingTurnIds.map(() => '?').join(', ')})` : ''})
+       ORDER BY t.start_ms DESC, t.rowid DESC LIMIT 1`,
+      meetingId,
+      ...speakingTurnIds,
+    );
+    return row ? toTurn(row) : null;
+  }
+
+  /** Turns of a meeting not spoken in `lang` whose every sentence has a translation in `lang`. (M2-F) */
+  listFullyTranslatedTurns(meetingId: MeetingId, lang: LangCode): TurnId[] {
+    return this.all(
+      `SELECT t.id FROM turns t
+       WHERE t.meeting_id = ? AND LOWER(t.source_lang) <> LOWER(?)
+         AND EXISTS (SELECT 1 FROM utterances u WHERE u.turn_id = t.id)
+         AND NOT EXISTS (
+           SELECT 1 FROM utterances u WHERE u.turn_id = t.id
+             AND NOT EXISTS (SELECT 1 FROM translations x WHERE x.utterance_id = u.id AND x.lang = ?))
+       ORDER BY t.start_ms, t.rowid`,
+      meetingId,
+      lang,
+      lang,
+    ).map((row) => row.id as string);
   }
 
   /* ---------------------------------------- key points, notes, bookmarks, glossary */

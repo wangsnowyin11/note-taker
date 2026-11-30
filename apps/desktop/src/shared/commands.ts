@@ -8,10 +8,11 @@
  * After M1 this file may only change ADDITIVELY: new commands and new optional
  * request fields. Never rename, remove or re-type an existing one.
  */
-import type { Meeting, MeetingDetail, MeetingId, Scenario, SessionSnapshot, SpeakerKey } from './domain';
+import type { DisplayLang, Meeting, MeetingDetail, MeetingId, Scenario, SessionSnapshot, SpeakerKey, TurnId } from './domain';
 import type { AppEvent } from './events';
 import type { HotkeyStatus } from './hotkeys';
-import type { SourceLangSetting } from './lang';
+import type { LangCode, SourceLangSetting } from './lang';
+import type { LlmStatus, LlmTestResult } from './llm';
 import type { SettingsPatch, SettingsView } from './settings';
 
 export type StartSessionRequest = {
@@ -43,6 +44,37 @@ export type RenameMeetingRequest = {
   title: string;
 };
 
+/* ---- Translation (M2-F). The source language is always the turn's own; the target is always explicit. ---- */
+
+/** Why a translation was asked for; recorded in the latency log. */
+export type TranslationReason = 'click' | 'retry' | 'auto';
+export const TRANSLATION_REASONS = ['click', 'retry', 'auto'] as const satisfies readonly TranslationReason[];
+
+export type TranslateTurnRequest = {
+  meetingId: MeetingId;
+  turnId: TurnId;
+  targetLang: LangCode;
+  /** Defaults to `auto` (the UI found a turn in translated view with sentences missing). */
+  reason?: TranslationReason;
+};
+
+/** At most this many turns in one `turn.setDisplayLang`. */
+export const SET_DISPLAY_LANG_MAX_TURNS = 20_000;
+
+export type SetTurnDisplayLangRequest = {
+  meetingId: MeetingId;
+  /** One turn for the translate button; many for "Show original" on a whole transcript. */
+  turnIds: TurnId[];
+  displayLang: DisplayLang;
+  /** Required with `preferred`: the language to show, normally `settings.preferredLang`. */
+  targetLang?: LangCode;
+};
+
+export type TranslateAllRequest = { meetingId: MeetingId; targetLang: LangCode };
+export type TranslateAllStarted = {
+  /** Sentences that will be translated; 0 when everything is translated already. */
+  total: number;
+};
 /* ---- M2 workstream G: compact overlay, hotkeys ---- */
 /** The compact overlay window, as the other windows need to know it. */
 export type OverlayState = { visible: boolean };
@@ -107,6 +139,32 @@ export type CommandMap = {
   /* ---- end workstream G ---- */
   /** Opens the OS settings page where the user grants the given permission. Added after M1. */
   'system.openPrivacySettings': { req: PrivacyPaneId; res: void };
+  /**
+   * Translates the sentences of one turn that have no translation in
+   * `targetLang` yet. Resolves once the work is queued; text arrives as
+   * `translation.requested` / `translation.delta`, a failure as
+   * `translation.failed`. A no-op for sentences already translated or in flight. M2-F.
+   */
+  'translation.request': { req: TranslateTurnRequest; res: void };
+  /**
+   * Sets which text turns show, stores it (`turns.display_lang`) and emits
+   * `turn.displayLang`. `preferred` also translates what is missing and, for a
+   * turn of the running session, keeps translating its new sentences as they
+   * finalize. `source` cancels translation still in flight for those turns. M2-F.
+   */
+  'turn.setDisplayLang': { req: SetTurnDisplayLangRequest; res: void };
+  /**
+   * Translates every untranslated turn of a meeting in batches; each turn
+   * switches to translated view when its text is complete. Progress arrives as
+   * `translation.progress`. One run per meeting at a time. M2-F.
+   */
+  'translation.translateAll': { req: TranslateAllRequest; res: TranslateAllStarted };
+  /** Cancels the meeting's "Translate all" run; what is already translated is kept. M2-F. */
+  'translation.cancelAll': { req: MeetingId; res: void };
+  /** Which Claude connection is selected and whether it looks usable, without calling the model. M2-F. */
+  'llm.getStatus': { req: void; res: LlmStatus };
+  /** "Test connection": one tiny real request through the selected backend. M2-F. */
+  'llm.test': { req: void; res: LlmTestResult };
 };
 
 export type CommandName = keyof CommandMap;
@@ -126,6 +184,12 @@ export const COMMAND_NAMES = [
   'settings.set',
   'system.openPrivacySettings',
   'meetings.rename',
+  'translation.request',
+  'turn.setDisplayLang',
+  'translation.translateAll',
+  'translation.cancelAll',
+  'llm.getStatus',
+  'llm.test',
   /* ---- M2 workstream G ---- */
   'overlay.getState',
   'overlay.setVisible',
@@ -188,6 +252,18 @@ export type NoteTakerApi = {
   menu: {
     /** Subscribes to application-menu items chosen for this window ("Settings…", caption text size). */
     subscribe(listener: (action: MenuAction) => void): Unsubscribe;
+  };
+  /** Per-turn translation (M2-F). */
+  translation: {
+    request(req: TranslateTurnRequest): Promise<void>;
+    setDisplayLang(req: SetTurnDisplayLangRequest): Promise<void>;
+    translateAll(req: TranslateAllRequest): Promise<TranslateAllStarted>;
+    cancelAll(meetingId: MeetingId): Promise<void>;
+  };
+  /** The Claude connection (M2-F). */
+  llm: {
+    getStatus(): Promise<LlmStatus>;
+    test(): Promise<LlmTestResult>;
   };
   /* ---- M2 workstream G ---- */
   overlay: {

@@ -53,6 +53,7 @@ npm run build:helper
 | `npm run package:dir` | Unsigned `.app` in `dist/` for inspecting the bundle. Signing and notarization are out of scope for M1. |
 | `npm run fixtures:replay` | Regenerates the hand-written sample replay logs. |
 | `npm run replay:record` | Records a run of the real pipeline (mock provider) as a replay log. `-- --script overlap` records the overlapping-speech sample. |
+| `npm run latency:summary` | Prints how long translation took per click (first text, complete), by backend and warm / cold / stored. Reads `translation-latency.jsonl` in the dev data directory; pass another file after `--`. |
 
 Dev runs keep their data in `~/Library/Application Support/Note Taker Dev`.
 
@@ -99,6 +100,8 @@ session and saves the meeting without asking.
 | `NOTE_TAKER_AUDIO_FILE` | Play this recording instead of capturing: a `.wav`, or a directory with `ch0.wav` and optionally `ch1.wav` (16 kHz, 16-bit). No helper and no permission needed. |
 | `NOTE_TAKER_AUDIO_SPEED` | Speed for `NOTE_TAKER_AUDIO_FILE`; 1 = real time. |
 | `NOTE_TAKER_REPLAY`, `NOTE_TAKER_REPLAY_SPEED` | See replay mode. |
+| `NOTE_TAKER_LLM_BACKEND=fake` | Replace Claude by a deterministic stand-in that answers `⟦lang⟧ original` per sentence (UI work and `test:e2e`; no account, no network). `NOTE_TAKER_FAKE_LLM_DELAY_MS` sets its time to first text; `NOTE_TAKER_FAKE_LLM_FAIL_ONCE=<text>` fails the first request containing that text. |
+| `NOTE_TAKER_CLAUDE_PATH` | Use this Claude Code executable for the subscription connection instead of the one bundled with the Agent SDK. |
 
 ### Replay mode
 
@@ -137,6 +140,51 @@ only expands each sentence into partial and final events with plausible timing. 
 come from `npm run replay:record`. The log format is documented in
 [src/shared/replay.ts](src/shared/replay.ts): one JSON object per line,
 `{"atMs": <ms from start>, "event": <contract event>}`, with an optional header line.
+
+## Translation (M2)
+
+Each turn has a small button with the language it would switch to. A click replaces that turn's
+text in place with its translation; another click switches back. Nothing is translated before a
+click. Design: [TECH_DESIGN 3.4](../../docs/TECH_DESIGN.md); findings and measurements:
+[docs/m2/translation-notes.md](../../docs/m2/translation-notes.md).
+
+**Claude connection** (Settings > Claude; setting `llmBackend`):
+
+- **Claude subscription** (default): the Claude Agent SDK on the Claude Code sign-in of this Mac.
+  No API key. One-time step, in Terminal, with the Claude Code that ships inside the SDK (nothing
+  else to install):
+
+  ```bash
+  node_modules/@anthropic-ai/claude-agent-sdk-darwin-arm64/claude auth login
+  ```
+
+  A separately installed Claude Code that is signed in is expected to work as well (same Keychain
+  entry); that has not been tried on this Mac, where Claude Code is not installed.
+- **Claude API key**: the `anthropic` key under Settings > API keys.
+
+"Test connection" makes one tiny real request and shows the time to the first text.
+
+- **LlmClient** ([src/main/llm](src/main/llm)): one interface for streaming text, three backends:
+  `claude-subscription`, `anthropic-api` and a fake. The subscription helper is a pure text
+  generator (no tools, no settings files, no session files, our own system prompt) started from an
+  allowlisted environment, so no `ANTHROPIC_API_KEY` or similar can override the sign-in. One
+  helper is kept warm and serves exactly one request; a replacement starts in the background.
+- **Translator** ([src/main/translation](src/main/translation)): one request per turn for the
+  sentences not translated yet, with the six sentences before as context and matching glossary
+  terms. The answer is `[n] translation` per line and is mapped back per sentence; a sentence the
+  model merged or dropped is asked for again alone. Each finished sentence is stored under
+  (utterance, language), so a second click is instant and survives a restart. A turn still being
+  spoken stays in translation: its new sentences are translated as they finalize. Switching back
+  aborts the request. At most three requests run at once; "Translate all" packs sentences across
+  turns and yields to clicks.
+- **Hotkey and overlay**: the global "Translate the latest turn" shortcut (Settings > Shortcuts,
+  default Ctrl+Alt+T) calls `TranslationService.toggleLatest`: the newest turn that shows text in
+  the meeting on screen switches to the preferred language or back, in every window; a turn with
+  only an in-progress line counts and is then followed; nothing happens when that turn is already
+  in the preferred language. The overlay renders the same turn row, so its button works there too.
+- **Latency log**: every click writes one line (backend, model, turn length, first text, complete,
+  warm / cold / stored) to the app log and to `translation-latency.jsonl` in the data directory.
+  No transcript text.
 
 ## The live pipeline
 
@@ -189,6 +237,8 @@ src/main/
   index.ts       startup wiring                                     C
   closeGuard.ts  asks before the last window closes mid-session
   session/       SessionController, seams, LiveSource wiring        C
+  llm/           LlmClient and its backends (Claude access)         F
+  translation/   Translator, latency log                            F
   replay/        replay log parser and ReplaySource                 C
   store/         SQLite schema, migrations, repository              C
   settings/      settings file + provider keys                      C

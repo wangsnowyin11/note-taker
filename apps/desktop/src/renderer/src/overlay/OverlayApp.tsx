@@ -36,7 +36,17 @@ export function OverlayApp(): React.JSX.Element {
   const togglePause = useCallback(() => setFrozen((current) => (current ? null : latestRef.current)), []);
   // A different meeting, or the end of the session, ends the pause.
   useEffect(() => setFrozen(null), [live.meetingId, active]);
-  const turns = frozen ?? latest;
+  // Paused lines keep their text, but which language a turn shows, and its translations,
+  // still follow the live state: the translate button (and its hotkey) work during a pause.
+  const turns = useMemo(() => {
+    if (!frozen) return latest;
+    const current = new Map(live.turns.map((view) => [view.turn.id, view]));
+    return frozen.map((view) => {
+      const now = current.get(view.turn.id);
+      if (!now || (now.turn.displayLang === view.turn.displayLang && now.translations === view.translations)) return view;
+      return { ...view, turn: { ...view.turn, displayLang: now.turn.displayLang }, translations: now.translations };
+    });
+  }, [frozen, latest, live.turns]);
 
   const scale = settings?.settings.overlayTextScale ?? DEFAULT_SETTINGS.overlayTextScale;
   const clickThrough = settings?.settings.overlayClickThrough ?? DEFAULT_SETTINGS.overlayClickThrough;
