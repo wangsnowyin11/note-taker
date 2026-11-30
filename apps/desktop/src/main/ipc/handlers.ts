@@ -2,6 +2,7 @@ import type { OverlayState, PrivacyPaneId } from '@shared/commands';
 import type { HotkeyStatus } from '@shared/hotkeys';
 import type { SettingsView } from '@shared/settings';
 import type { AppEvent } from '@shared/events';
+import { sameLang } from '@shared/lang';
 import type { LlmService } from '../llm';
 import { getPlatform, type Platform, type PrivacyPane } from '../platform';
 import type { SessionController } from '../session/sessionController';
@@ -33,7 +34,7 @@ export function createCommandHandlers(deps: {
   controller: SessionController;
   store: Store;
   settings: SettingsStore;
-  translation: Pick<TranslationService, 'request' | 'setDisplayLang' | 'translateAll' | 'cancelAll' | 'cancelMeeting'>;
+  translation: Pick<TranslationService, 'request' | 'setDisplayLang' | 'translateAll' | 'cancelAll' | 'cancelMeeting' | 'preferredLangChanged'>;
   llm: Pick<LlmService, 'status' | 'test'>;
   /** Defaults to the running platform; injectable for tests. */
   platform?: Pick<Platform, 'openPrivacySettings'>;
@@ -57,7 +58,10 @@ export function createCommandHandlers(deps: {
     },
     'settings.get': () => settings.view(),
     'settings.set': (patch) => {
+      const before = settings.get().preferredLang;
       const view = settings.apply(patch);
+      // M2-D-05: a new "my language" puts translated turns back to the original, before any window hears of it.
+      if (!sameLang(before, view.settings.preferredLang)) translation.preferredLangChanged();
       shell.settingsChanged(view); // workstream G: other windows, the overlay window and the hotkeys follow
       return view;
     },

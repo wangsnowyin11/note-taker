@@ -84,18 +84,25 @@ is not acceptable in M3, give the caption column a fixed width instead of `flex:
 - **One language at a time.** `turnDisplay(view, preferredLang)` decides what a turn shows from
   `turn.displayLang` and the translations in the view. A sentence is shown either in the source or
   in the translation, never both. While a translation is on its way, a sentence keeps its original
-  (dimmed, `.sentence-waiting`) until its own translation starts to arrive, so the turn never
-  collapses and only its own height can change. The in-progress line is always source language.
+  in the grey in-progress style (`.sentence-waiting`, state `waiting`) until its own translation
+  starts to arrive, so the turn never collapses and, in a turn kept in translation, a new sentence
+  is never finished source text that is then rewritten. A sentence whose translation failed is
+  finished source text (state `failed`) with "Try again". The in-progress line is always source
+  language.
 - **The button** is in the slot of every turn where `!sameLang(turn.sourceLang, preferredLang)`,
   labelled with the language a click switches to (`langBadge`: "中", or "EN" for the way back).
+  It follows what the reader sees (`TurnDisplay.reads`): after a translation failed completely the
+  turn shows its original, so the button offers the translation again and a click retries.
   Nothing tests for a particular language.
 - **`TurnRow` needs nothing from its parent for this.** It sends `translation.setDisplayLang` /
   `translation.request` itself through `useApi()` and renders what the reducer put in `view`, so the
   overlay can reuse it as it is, as long as it feeds events through `transcriptReducer` and is
   inside `ApiProvider`.
 - **The view changes when main says so** (`turn.displayLang`), like a rename: every window agrees.
-- **A turn in translated view with sentences nobody is translating** (after a restart, or when "my
-  language" changed) asks for them itself 150 ms after it is rendered; rows are virtualized, so that
+- **Changing "my language" never translates anything**: main puts every translated turn back to
+  its original first, and the buttons then offer the new language.
+- **A turn in translated view with sentences nobody is translating** (after a restart in the
+  middle of a turn) asks for them itself 150 ms after it is rendered; rows are virtualized, so that
   only happens for turns the user scrolls to. A failure is never retried by itself: the turn shows
   the message and "Try again".
 - **Translation events are idempotent.** Deltas carry an `offset`; a repeat changes nothing, a gap

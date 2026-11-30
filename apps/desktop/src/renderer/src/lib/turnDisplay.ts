@@ -14,23 +14,37 @@ export type SentenceView = {
   /** Language of `text`, for the `lang` attribute (fonts, line breaking, screen readers). */
   lang: LangCode;
   /**
-   * `source`: the original, as spoken. `translated`: the complete translation.
-   * `streaming`: the translation as far as it has arrived. `waiting`: the
-   * original, shown until its translation starts to arrive.
+   * `source`: the original, as spoken, in a turn showing its source.
+   * `translated`: the complete translation.
+   * `streaming`: the translation as far as it has arrived.
+   * `waiting`: the original of a sentence whose translation is on its way. It
+   *   is drawn in the grey in-progress style, like a line still being spoken:
+   *   in a turn kept in translation a new sentence is never shown as finished
+   *   source text and then rewritten (PRD 5: finalized text never rewrites itself).
+   * `failed`: the original of a sentence whose translation failed: finished
+   *   source text, with the retry under the turn.
    */
-  state: 'source' | 'translated' | 'streaming' | 'waiting';
+  state: 'source' | 'translated' | 'streaming' | 'waiting' | 'failed';
 };
 
 export type TurnDisplay = {
   /** False when the turn is already in the preferred language: no button. */
   canTranslate: boolean;
+  /** The view the turn is set to (`turn.displayLang`, where translation applies). */
   showing: DisplayLang;
+  /**
+   * What the button says the turn is in, which is what the reader sees: a
+   * turn set to translated view in which nothing is translated or on its way
+   * (everything failed) reads as "original", and its button offers the
+   * translation again.
+   */
+  reads: DisplayLang;
   sentences: SentenceView[];
   /** Translation is on its way for at least one sentence. */
   busy: boolean;
-  /** In translated view: sentences with no translation that nothing is working on. */
+  /** In translated view: sentences on their way that no request has announced yet. */
   missing: UtteranceId[];
-  /** In translated view: why sentences are missing. */
+  /** In translated view: why the `failed` sentences have no translation. */
   error: LlmError | null;
 };
 
@@ -42,6 +56,7 @@ export function turnDisplay(view: TurnView, preferredLang: LangCode): TurnDispla
     return {
       canTranslate,
       showing,
+      reads: 'source',
       sentences: utterances.map((u) => ({ id: u.id, text: u.text, lang: turn.sourceLang, state: 'source' })),
       busy: false,
       missing: [],
@@ -51,23 +66,33 @@ export function turnDisplay(view: TurnView, preferredLang: LangCode): TurnDispla
 
   const tr = view.translations?.[langKey(preferredLang)];
   const pending = new Set(tr?.pending);
+  const failed = new Set(tr?.failed);
   const missing: UtteranceId[] = [];
   let busy = false;
+  let anyFailed = false;
+  let anyInTranslation = false;
   const sentences = utterances.map((u): SentenceView => {
     const known = tr?.sentences[u.id];
-    if (known?.done) return { id: u.id, text: known.text, lang: preferredLang, state: 'translated' };
+    if (known?.done) {
+      anyInTranslation = true;
+      return { id: u.id, text: known.text, lang: preferredLang, state: 'translated' };
+    }
     if (known && known.text !== '') {
-      busy = true;
+      busy = anyInTranslation = true;
       return { id: u.id, text: known.text, lang: preferredLang, state: 'streaming' };
     }
-    if (pending.has(u.id)) busy = true;
-    else missing.push(u.id);
+    if (failed.has(u.id) && !pending.has(u.id)) {
+      anyFailed = true;
+      return { id: u.id, text: u.text, lang: turn.sourceLang, state: 'failed' };
+    }
+    // On its way: announced by a request, or about to be asked for (main follows the turn, or TurnRow asks).
+    busy = anyInTranslation = true;
+    if (!pending.has(u.id)) missing.push(u.id);
     return { id: u.id, text: u.text, lang: turn.sourceLang, state: 'waiting' };
   });
-  const error = missing.length > 0 ? (tr?.error ?? null) : null;
-  // Missing sentences without an error are about to be requested (TurnRow does it): that is "busy" too.
-  if (missing.length > 0 && !error) busy = true;
-  return { canTranslate, showing, sentences, busy, missing, error };
+  // A turn with no finished sentence yet (only an in-progress line) reads as translated: it is being followed.
+  const reads: DisplayLang = anyInTranslation || utterances.length === 0 ? 'preferred' : 'source';
+  return { canTranslate, showing, reads, sentences, busy, missing, error: anyFailed ? (tr?.error ?? null) : null };
 }
 
 /** Turns of a list that could be shown in `preferredLang` and have text. */

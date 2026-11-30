@@ -475,8 +475,9 @@ describe('translation in the transcript reducer', () => {
     let state = play([...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1', 'u2']), complete('t1', 'u1', '我们需要推迟上线。'), delta('t1', 'u2', '合', 0)]);
     state = play([failed('t1', ['u2'])], state);
     const display = turnDisplay(viewOf(state, 't1'), ZH);
-    expect(display.sentences.map((s) => [s.text, s.state])).toEqual([['我们需要推迟上线。', 'translated'], ['The contract is not signed.', 'waiting']]);
-    expect(display).toMatchObject({ busy: false, missing: ['u2'], error: { code: 'overloaded', message: 'message for overloaded' } });
+    // The failed sentence is finished source text again (not "on its way"), with the reason.
+    expect(display.sentences.map((s) => [s.text, s.state])).toEqual([['我们需要推迟上线。', 'translated'], ['The contract is not signed.', 'failed']]);
+    expect(display).toMatchObject({ busy: false, missing: [], reads: 'preferred', error: { code: 'overloaded', message: 'message for overloaded' } });
     expect(play([failed('t1', ['u2'])], state)).toBe(state);
 
     // Retry: the error goes away as soon as the sentences are requested again.
@@ -596,5 +597,109 @@ describe('langBadge', () => {
     expect(langBadge('es')).toBe('ES');
     expect(langBadge('pt-BR')).toBe('PT');
     expect(langBadge('yue')).toBe('粵');
+  });
+});
+
+/* ------------------------------------------------ M2 test defects D-03 and D-06 */
+
+describe('a turn kept in translation while it is spoken (M2-D-03)', () => {
+  /** The display state of every sentence of t1, after each event: a log of states over time. */
+  function stateLog(events: AppEvent[]): { after: string; states: Record<string, string> }[] {
+    let state = play([started('t1', S1), final('t1', 'u1', 'First sentence.'), shown(['t1'], 'preferred'), requested('t1', ['u1']), complete('t1', 'u1', '第一句。')]);
+    return events.map((event) => {
+      state = play([event], state);
+      const label = event.type === 'translation.delta' ? `${event.type}${event.done ? ':done' : ''}` : event.type;
+      return { after: label, states: Object.fromEntries(turnDisplay(viewOf(state, 't1'), ZH).sentences.map((s) => [s.id, s.state])) };
+    });
+  }
+
+  it('a new sentence is never finished source text before it is translated: grey until its translation arrives', () => {
+    const log = stateLog([
+      partial('t1', 'Second sentence is'),
+      final('t1', 'u2', 'Second sentence is here.', 1000),
+      partial('t1', 'And a'),
+      requested('t1', ['u2']),
+      delta('t1', 'u2', '第二', 0),
+      delta('t1', 'u2', '句在这里。', 2),
+      complete('t1', 'u2', '第二句在这里。'),
+      final('t1', 'u3', 'And a third.', 2000),
+      requested('t1', ['u3']),
+      complete('t1', 'u3', '还有第三句。'),
+    ]);
+    expect(log.map((entry) => [entry.after, entry.states.u2 ?? '-', entry.states.u3 ?? '-'])).toEqual([
+      ['utterance.partial', '-', '-'],
+      ['utterance.final', 'waiting', '-'], // from its first frame: in-progress style, not finished source text
+      ['utterance.partial', 'waiting', '-'],
+      ['translation.requested', 'waiting', '-'],
+      ['translation.delta', 'streaming', '-'],
+      ['translation.delta', 'streaming', '-'],
+      ['translation.delta:done', 'translated', '-'],
+      ['utterance.final', 'translated', 'waiting'],
+      ['translation.requested', 'translated', 'waiting'],
+      ['translation.delta:done', 'translated', 'translated'],
+    ]);
+    // Over the whole log no sentence was ever shown as finished source text, and none went back a step.
+    const order = ['waiting', 'streaming', 'translated'];
+    for (const id of ['u1', 'u2', 'u3']) {
+      const seen = log.map((entry) => entry.states[id]).filter((s): s is string => s !== undefined);
+      expect(seen).not.toContain('source');
+      expect(seen).not.toContain('failed');
+      expect(seen.map((s) => order.indexOf(s))).toEqual([...seen.map((s) => order.indexOf(s))].sort((a, b) => a - b));
+    }
+  });
+
+  it('if translating the new sentence fails, it becomes finished source text with the reason; the next sentence is on its way again', () => {
+    const log = stateLog([
+      final('t1', 'u2', 'Second sentence is here.', 1000),
+      requested('t1', ['u2']),
+      delta('t1', 'u2', '第', 0),
+      failed('t1', ['u2']),
+      final('t1', 'u3', 'And a third.', 2000),
+      requested('t1', ['u2', 'u3']), // the turn's runner asks for everything that is missing
+      complete('t1', 'u2', '第二句在这里。'),
+      complete('t1', 'u3', '还有第三句。'),
+    ]);
+    expect(log.map((entry) => [entry.states.u2 ?? '-', entry.states.u3 ?? '-'])).toEqual([
+      ['waiting', '-'],
+      ['waiting', '-'],
+      ['streaming', '-'],
+      ['failed', '-'],
+      ['failed', 'waiting'],
+      ['waiting', 'waiting'],
+      ['translated', 'waiting'],
+      ['translated', 'translated'],
+    ]);
+  });
+
+  it('a sentence that failed in an earlier request stays failed while a later one streams, and the reason stays with it', () => {
+    let state = play([...BASE, shown(['t1'], 'preferred'), requested('t1', ['u1', 'u2']), failed('t1', ['u1', 'u2']), requested('t1', ['u2'])]);
+    let display = turnDisplay(viewOf(state, 't1'), ZH);
+    expect(display.sentences.map((s) => s.state)).toEqual(['failed', 'waiting']);
+    expect(display.error?.code).toBe('overloaded');
+    state = play([complete('t1', 'u2', '合同还没签。'), requested('t1', ['u1'])], state);
+    display = turnDisplay(viewOf(state, 't1'), ZH);
+    expect(display.sentences.map((s) => s.state)).toEqual(['waiting', 'translated']);
+    expect(display.error).toBeNull();
+  });
+});
+
+describe('what the translate button says after a failure (M2-D-06)', () => {
+  it('a turn in which nothing could be translated reads as the original; with one translated sentence it reads as translated', () => {
+    let state = play([...BASE, shown(['t1'], 'preferred')]);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ showing: 'preferred', reads: 'preferred', busy: true });
+    state = play([requested('t1', ['u1', 'u2']), failed('t1', ['u1', 'u2'], 'not-logged-in')], state);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ showing: 'preferred', reads: 'source', busy: false, missing: [], error: { code: 'not-logged-in' } });
+    // Asked again: on its way, so it reads as translated view once more.
+    state = play([requested('t1', ['u1', 'u2'])], state);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ reads: 'preferred', busy: true, error: null });
+    state = play([complete('t1', 'u1', '一。'), failed('t1', ['u2'])], state);
+    expect(turnDisplay(viewOf(state, 't1'), ZH)).toMatchObject({ reads: 'preferred', busy: false, error: { code: 'overloaded' } });
+    expect(turnDisplay(viewOf(state, 't1'), ZH).sentences.map((s) => s.state)).toEqual(['translated', 'failed']);
+  });
+
+  it('a turn in source view always reads as the original, and a followed turn without a finished sentence as translated', () => {
+    const state = play([...BASE, started('t9', S1, 9000), partial('t9', 'Just starting'), shown(['t9'], 'preferred')]);
+    expect(turnDisplay(viewOf(state, 't1'), ZH).reads).toBe('source');
+    expect(turnDisplay(viewOf(state, 't9'), ZH)).toMatchObject({ showing: 'preferred', reads: 'preferred', busy: false, sentences: [] });
   });
 });

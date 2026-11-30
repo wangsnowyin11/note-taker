@@ -806,3 +806,75 @@ describe('TranslationService: the hotkey and a turn that is only being spoken so
     expect(t.of('turn.displayLang').at(-1)!.turnIds).toEqual(['t3']);
   });
 });
+
+describe('TranslationService: changing "My language" (M2-D-05)', () => {
+  it('never calls the model: translated turns go back to the original, work in flight is cancelled, stored translations stay', async () => {
+    const t = setup(TURNS, echoTranslation({ firstDelayMs: 30 }));
+    t.service.onEvent(listening(M));
+    t.show('t1');
+    await t.service.idle();
+    t.show('t2'); // still being translated when the setting changes
+    await sleep(5);
+    const requests = t.llm.requests.length;
+
+    t.service.preferredLangChanged();
+    await t.service.idle();
+
+    expect(t.llm.requests).toHaveLength(requests);
+    expect(t.llm.requests.at(-1)!.signal!.aborted).toBe(true);
+    expect(t.of('turn.displayLang').at(-1)).toEqual({ type: 'turn.displayLang', meetingId: M, turnIds: ['t1', 't2'], displayLang: 'source' });
+    expect(t.store.getTurn('t1')!.displayLang).toBe('source');
+    expect(t.store.getTurn('t2')!.displayLang).toBe('source');
+    // What was translated into the old language is kept, for the day the user switches back.
+    expect(t.stored('t1-1')).not.toBeNull();
+    expect(t.stored('t2-1')).toBeNull();
+    // Nothing is followed any more: a new sentence of a turn that was in translation is not sent.
+    expect(t.service.isFollowing('t1')).toBe(false);
+    const utterance = { id: 't1-3', turnId: 't1', startMs: 70_000, endMs: 71_000, text: 'One more.' };
+    t.store.insertUtterance(utterance);
+    t.service.onEvent({ type: 'utterance.final', meetingId: M, turnId: 't1', utterance });
+    await t.service.idle();
+    expect(t.llm.requests).toHaveLength(requests);
+  });
+
+  it('covers every meeting in the store and stops a running "Translate all"', async () => {
+    const t = setup(TURNS, echoTranslation({ firstDelayMs: 40 }));
+    seed(t.store, [{ id: 'x1', say: ['Elsewhere.'] }], 'm2');
+    t.store.setTurnsDisplayLang(['x1'], 'preferred');
+    t.service.translateAll({ meetingId: M, targetLang: ZH });
+    await sleep(5);
+    t.service.preferredLangChanged();
+    await t.service.idle();
+    expect(t.of('translation.progress').at(-1)!.state).toBe('cancelled');
+    expect(t.store.getTurn('x1')!.displayLang).toBe('source');
+    expect(t.of('turn.displayLang').some((e) => e.meetingId === 'm2' && e.turnIds.join() === 'x1' && e.displayLang === 'source')).toBe(true);
+    expect(t.store.resetTranslatedView().size).toBe(0);
+  });
+
+  it('the settings command resets the view before the windows learn the new language, and only for a language change', async () => {
+    const { createCommandHandlers } = await import('../src/main/ipc/handlers');
+    const order: string[] = [];
+    let preferredLang = 'zh-Hans';
+    const view = () => ({ settings: { preferredLang }, providerKeys: {}, secureStorageAvailable: true });
+    const handlers = createCommandHandlers({
+      controller: {} as never,
+      store: {} as never,
+      settings: {
+        get: () => ({ preferredLang }),
+        apply: (patch: { preferredLang?: string }) => {
+          if (patch.preferredLang) preferredLang = patch.preferredLang;
+          return view();
+        },
+      } as never,
+      translation: { preferredLangChanged: () => order.push('translation reset') } as never,
+      llm: {} as never,
+      shell: { settingsChanged: () => order.push('windows told') } as never,
+    });
+    await handlers['settings.set']({ keepRawAudio: true });
+    expect(order).toEqual(['windows told']);
+    await handlers['settings.set']({ preferredLang: 'ZH-hans' }); // the same language, spelled differently
+    expect(order).toEqual(['windows told', 'windows told']);
+    await handlers['settings.set']({ preferredLang: 'ja' });
+    expect(order.slice(2)).toEqual(['translation reset', 'windows told']);
+  });
+});

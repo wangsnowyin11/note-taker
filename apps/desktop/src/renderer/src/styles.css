@@ -471,9 +471,12 @@ select {
   color: var(--text-partial);
 }
 
-/* A sentence still in its original while its translation is on the way: same metrics, lighter. */
+/*
+ * A sentence in its original while its translation is on the way: exactly the
+ * in-progress line's style (same metrics, grey), so it reads as "not final yet".
+ */
 .sentence-waiting {
-  opacity: 0.5;
+  color: var(--text-partial);
 }
 
 /* A translation that failed: one compact line inside the turn, with the way to try again. */

@@ -454,3 +454,20 @@ describe('translation queries (M2-F)', () => {
     expect(store.search('一。')).toEqual([]);
   });
 });
+
+describe('resetTranslatedView (M2-D-05)', () => {
+  it('puts every translated turn of every meeting back to its source and keeps the translations', () => {
+    meeting('m');
+    turn('m', 'a', 0);
+    utter('a', 'a1', 0, 'One.');
+    turn('m', 'b', 1_000);
+    meeting('n', 2_000);
+    turn('n', 'c', 0);
+    store.setTurnsDisplayLang(['a', 'c'], 'preferred');
+    store.putTranslation({ utteranceId: 'a1', lang: 'zh-Hans', text: '一。' });
+    expect([...store.resetTranslatedView()]).toEqual([['m', ['a']], ['n', ['c']]]);
+    expect(['a', 'b', 'c'].map((id) => store.getTurn(id)!.displayLang)).toEqual(['source', 'source', 'source']);
+    expect(store.getTranslation('a1', 'zh-Hans')?.text).toBe('一。');
+    expect(store.resetTranslatedView().size).toBe(0);
+  });
+});

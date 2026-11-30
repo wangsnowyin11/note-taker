@@ -139,6 +139,31 @@ variables in the environment cannot redirect it or change who pays.
 - **Following.** A turn's runner loops until no sentence of the turn lacks a translation; a new
   final sentence of a turn in translated view starts (or is picked up by) that loop. The
   in-progress line is never sent to the model.
+- **A sentence on its way to translation is grey (M2-D-03).** In a turn in translated view, a
+  sentence without a translation is drawn in the in-progress style (same metrics, grey) from the
+  frame it finalizes until its translation starts to arrive, then becomes finished translated
+  text. It is never shown as finished source text first, so finished text is never rewritten. If
+  its translation fails it becomes finished source text, with "Try again" under the turn. This is
+  a display rule (`lib/turnDisplay.ts`); stored data and the event contract did not change.
+  Checked with the real backend by logging every sentence's state and colour over time: 13
+  followed sentences, each went waiting (grey) > streaming > translated, none was finished source
+  text at any moment. A followed sentence already has a warm helper every time (13 of 13), so
+  there is nothing cheap left to gain there: the 0.7 s is the model's time to first text, and the
+  one slow sentence (1.16 s) was slow at the model.
+- **The button says what the reader sees (M2-D-06).** After a translation failed completely the
+  turn shows its original, so the button offers the translation again (unpressed), and a click
+  retries. With at least one sentence translated or on its way it reads as translated.
+- **Changing "My language" never calls the model (M2-D-05).** Every turn in translated view, in
+  every meeting, goes back to its original before the windows learn the new language; work in
+  flight is cancelled and nothing is followed any more. Translations stored in the old language
+  stay, so switching back and clicking is instant.
+- **Full-width punctuation (M2-D-04).** For Chinese and Japanese targets the prompt names the
+  marks, and behind it a conservative normaliser replaces a half-width `, ; ? ! : .` only where it
+  punctuates text in the target script (the character before it is CJK, or the next one is, or a
+  `?` / `!` ends a sentence that contains CJK). Numbers, times, file names, code, Latin words and
+  names inside the sentence are never touched ("3,000 ms", "10:30", "config.yaml", "Dr. Smith").
+  It runs on the stream, so what is shown is never taken back. Real backend, after the fix: 0 of
+  29 one-sentence translations had a half-width mark (the test report saw 3 of 28 before).
 - **Stop.** When the session stops, following ends, but requests for sentences already said are
   allowed to finish, so a turn the user is reading in translation is not left half-translated.
   (The brief said "cancel in-flight work when the session stops"; this is a deliberate, narrow
@@ -190,7 +215,8 @@ translated text being sent to the window, which the window shows 1 to 5 ms later
 | One-sentence turns (7 to 95 characters) | 14 | 0.71 s | 0.90 s | 0.84 s | 0.96 s |
 | Two- and three-sentence turns (68 to 198 characters) | 6 | 0.73 s | 0.89 s | 0.90 s | 1.26 s |
 | Stored turn (second click) | 6 | 0 (1 to 2 ms in the window) | | | |
-| "Following": a new sentence of a turn kept in translation, from its final to first translated text | 4 | 0.76 s | **1.75 s** | 0.97 s | 1.88 s |
+| "Following": a new sentence of a turn kept in translation, from its final to first translated text (first measurement) | 4 | 0.76 s | **1.75 s** | 0.97 s | 1.88 s |
+| "Following", re-measured after the M2-D-03 fix: every multi-sentence turn of the sample meeting followed | 13 | 0.71 s | 1.16 s | 0.87 s | 1.27 s |
 | Three turns clicked in the same instant | 2 x 3 | 0.71 to 0.90 s each | | 0.90 to 1.26 s | |
 | Very long turn, 40 sentences / 4,100 characters, two requests in sequence | 2 | 0.76 s, 0.82 s | | 5.4 s for 38 sentences | |
 | "Translate all", 15 sentences in one request | 2 | 0.54 s, 0.71 s | | 2.0 s | |
@@ -258,7 +284,7 @@ six context sentences now come with the translation the reader already saw):
 - Small additions slip in now and then: "on Friday" became "上周五" (last Friday) once; "I've got
   a hard stop at eleven" became "我11点有个必须参加的会议" (a meeting I must attend) once and
   "我 11 点必须离开" (correct) another time; a cut-off question gained a "？" once.
-- A half-width comma appeared in 1 of about 60 sentences with the final prompt.
+- A half-width comma appeared in 1 of about 60 sentences with the final prompt; fixed since (M2-D-04, section 4).
 - Wording varies from run to run; a turn is translated once and then stored, so the reader never
   sees two versions of the same sentence.
 

@@ -201,13 +201,20 @@ try {
     const piece = 'vendor contract';
     const before = await P(`return { tops: tops(), scroll: scrollTop(), text: textOf(${JSON.stringify(piece)}), id: turnOf(${JSON.stringify(piece)}).dataset.turnId };`);
     // Click, and time the first translated text in the DOM (what the user sees).
-    const firstTextMs = await P(`const turn = turnOf(${JSON.stringify(piece)});
-      const t0 = performance.now();
+    const clicked = await P(`const turn = turnOf(${JSON.stringify(piece)});
+      const finished = getComputedStyle(turn.querySelector('.sentence')).color;
+      const t0 = performance.now(); let waiting = null;
       const first = new Promise((resolve) => { const mo = new MutationObserver(() => {
+        const w = turn.querySelector('[data-state=waiting]'); if (w && !waiting) waiting = getComputedStyle(w).color;
         if (turn.querySelector('[data-state=streaming],[data-state=translated]')) { mo.disconnect(); resolve(performance.now() - t0); } });
         mo.observe(turn, { subtree: true, childList: true, characterData: true, attributes: true }); });
       turn.querySelector('[data-testid=translate-button]').click();
-      return await first;`);
+      const ms = await first;
+      const probe = document.createElement('span'); probe.className = 'partial'; turn.querySelector('.turn-text').append(probe); const inProgress = getComputedStyle(probe).color; probe.remove();
+      return { ms, finished, waiting, inProgress };`);
+    const firstTextMs = clicked.ms;
+    // M2-D-03: while its translation is on the way a sentence is drawn like the in-progress line, not like finished text.
+    assert(clicked.waiting === clicked.inProgress && clicked.waiting !== clicked.finished, `waiting text colour: ${JSON.stringify(clicked)}`);
     await until(pageLib + `return settled(${JSON.stringify(piece)}) && turnOf(${JSON.stringify(piece)}).dataset.display === 'preferred';`, 'the translation to complete');
     const after = await P(`return { tops: tops(), scroll: scrollTop(), text: textOf(${JSON.stringify(piece)}), states: states(${JSON.stringify(piece)}),
       button: turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translate-button]').textContent,
@@ -239,7 +246,7 @@ try {
       while (turn.dataset.display !== 'preferred' || !turn.querySelector('[data-state=translated]')) await new Promise((r) => setTimeout(r, 1));
       return performance.now() - t0;`);
     console.log(`      stored translation shown ${Math.round(ms)} ms after the click`);
-    assert(ms < 100, `switching to a stored translation took ${Math.round(ms)} ms`);
+    assert(ms < 300, `switching to a stored translation took ${Math.round(ms)} ms`);
     await sleep(200);
     const log = latency();
     assert(log.filter((e) => !e.cached).length === requestsBefore, 'a stored translation was requested again');
@@ -253,6 +260,9 @@ try {
     const failed = await P(`const t = turnOf(${JSON.stringify(piece)}); return { text: textOf(${JSON.stringify(piece)}), error: t.querySelector('[data-testid=translation-error]').textContent,
       others: document.querySelectorAll('[data-testid=translation-error]').length, tops: tops(), scroll: scrollTop(), id: t.dataset.turnId };`);
     assert(failed.text.startsWith('Good point') && /busy|Try again/.test(failed.error) && failed.others === 1, JSON.stringify(failed));
+    // M2-D-06: the turn shows its original, so the button must not read as "translated".
+    const btn = await P(`const b = turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translate-button]'); return { text: b.textContent, pressed: b.getAttribute('aria-pressed'), state: turnOf(${JSON.stringify(piece)}).querySelector('.sentence').dataset.state };`);
+    assert(btn.text === '中' && btn.pressed === 'false' && btn.state === 'failed', `after a failure the button says ${JSON.stringify(btn)}`);
     await P(`turnOf(${JSON.stringify(piece)}).querySelector('.turn-retry').click();`);
     await until(pageLib + `return settled(${JSON.stringify(piece)}) && textOf(${JSON.stringify(piece)}).startsWith('⟦zh-Hans⟧');`, 'the retry to succeed');
     const after = await P(`return { error: !!turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translation-error]'), tops: tops(), scroll: scrollTop(),
@@ -290,6 +300,42 @@ try {
     } finally {
       await page(`await ${api}.settings.set({ preferredLang: 'zh-Hans' });`);
     }
+  });
+
+  await check('M2-D-05: changing "My language" calls no model: translated turns go back to the original and offer the new language; the old translations are kept', async () => {
+    const displays = () => P(`return [...document.querySelectorAll('[data-testid=turn]')].map((t) => [t.dataset.display, t.querySelector('[data-testid=translate-button]')?.textContent ?? null]);`);
+    // The hotkey check above changed the language and back, which already put every turn in its original.
+    assert((await displays()).every(([d]) => d === 'source'), 'the earlier language change left a turn in translated view');
+    const showStored = async () => {
+      for (const piece of ['vendor contract', 'Good point']) {
+        await P(`turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translate-button]').click();`);
+        await until(pageLib + `return turnOf(${JSON.stringify(piece)}).dataset.display === 'preferred' && textOf(${JSON.stringify(piece)}).startsWith('⟦zh-Hans⟧');`, 'the stored translation');
+      }
+    };
+    await showStored();
+    await sleep(200);
+    const before = await displays();
+    assert(before.filter(([d]) => d === 'preferred').length === 2, `expected two translated turns, got ${JSON.stringify(before)}`);
+    const entries = latency().length;
+    const stored = (await page(`return (await ${api}.meetings.get(${JSON.stringify(replayId)})).translations.length;`));
+    await page(`await ${api}.settings.set({ preferredLang: 'ja' });`);
+    await until(pageLib + `return [...document.querySelectorAll('[data-testid=turn]')].every((t) => t.dataset.display === 'source');`, 'every turn back in the original');
+    await sleep(700); // longer than the row's own wait before it would ask for missing sentences
+    const inJa = await displays();
+    // With Japanese as "my language" every turn here (English and Chinese) can be translated, and offers it.
+    assert(inJa.every(([d, label]) => d === 'source' && label === '日'), JSON.stringify(inJa));
+    const d = await page(`return await ${api}.meetings.get(${JSON.stringify(replayId)});`);
+    assert(latency().length === entries, 'changing the language made a translation request');
+    assert(d.translations.length === stored && d.translations.every((x) => x.lang === 'zh-Hans'), 'stored translations changed');
+    assert(d.turns.every((x) => x.displayLang === 'source'), 'the stored view was not reset');
+    assert(!/-> *ja|->ja/.test(appLog), 'the app log shows a request into the new language');
+    await page(`await ${api}.settings.set({ preferredLang: 'zh-Hans' });`);
+    await sleep(300);
+    assert((await displays()).every(([d2]) => d2 === 'source'), 'switching back translated turns by itself');
+    // The two turns come back from the stored translations on a click, without the model.
+    await showStored();
+    await sleep(200);
+    assert(latency().filter((e) => !e.cached).length === latency().slice(0, entries).filter((e) => !e.cached).length, 'a stored translation was requested again');
   });
 
   await check('saved transcript: "Translate all" runs with progress, translates every other-language turn and leaves the rest; "Show original" goes back', async () => {

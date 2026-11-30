@@ -793,6 +793,46 @@ describe('translate button and in-place translation', () => {
     expect(within(turnEl('t1')).queryByTestId('translation-error')).toBeNull();
   });
 
+  it('M2-D-03: a sentence on its way to translation is drawn like the in-progress line, never as finished source text', async () => {
+    const { api, emit } = fakeApi({ session: listening, detail: detail() });
+    await mount(api);
+    emit(shown('preferred'));
+    emit(done('u1', '我们需要推迟上线。'));
+    emit(done('u2', '合同还没签。'));
+    emit({ type: 'utterance.final', meetingId: 'm1', turnId: 't1', utterance: { id: 'u9', turnId: 't1', startMs: 2000, endMs: 3000, text: 'One more thing.' } });
+    // Before any request is announced: already grey.
+    const fresh = turnEl('t1').querySelector<HTMLElement>('[data-utterance-id=u9]')!;
+    expect(fresh.dataset.state).toBe('waiting');
+    expect(fresh.className).toBe('sentence sentence-waiting');
+    expect(turnEl('t1').querySelectorAll('.sentence:not(.sentence-waiting)')).toHaveLength(2);
+    emit({ type: 'translation.failed', meetingId: 'm1', turnId: 't1', utteranceIds: ['u9'], lang: ZH, error: { code: 'overloaded', message: 'Claude is busy.' } });
+    // Failed: finished source text, with the retry.
+    const failedSentence = turnEl('t1').querySelector<HTMLElement>('[data-utterance-id=u9]')!;
+    expect(failedSentence.dataset.state).toBe('failed');
+    expect(failedSentence.className).toBe('sentence');
+    expect(within(turnEl('t1')).getByTestId('translation-error').textContent).toContain('Claude is busy.');
+    // Part of the turn is translated, so the button still says so.
+    expect(button('t1')!.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('M2-D-06: after a translation failed completely the button does not say "translated", and a click tries again', async () => {
+    const { api, emit } = fakeApi({ session: listening, detail: detail() });
+    await mount(api);
+    emit(shown('preferred'));
+    emit({ type: 'translation.requested', meetingId: 'm1', turnId: 't1', utteranceIds: ['u1', 'u2'], sourceLang: 'en', targetLang: ZH });
+    expect(button('t1')!.textContent).toBe('EN');
+    emit({ type: 'translation.failed', meetingId: 'm1', turnId: 't1', utteranceIds: ['u1', 'u2'], lang: ZH, error: { code: 'no-api-key', message: 'No Claude API key is saved.' } });
+    // The turn shows its original, so the button offers the translation, unpressed.
+    expect(turnText('t1')).toBe('We need to move the launch. The contract is not signed.');
+    expect(button('t1')!.textContent).toBe('中');
+    expect(button('t1')!.getAttribute('aria-pressed')).toBe('false');
+    expect(button('t1')!.getAttribute('aria-label')).toBe('Show this turn in Simplified Chinese');
+    expect(button('t1')!.dataset.busy).toBeUndefined();
+    fireEvent.click(button('t1')!);
+    expect(api.translation.request).toHaveBeenCalledExactlyOnceWith({ meetingId: 'm1', turnId: 't1', targetLang: ZH, reason: 'retry' });
+    expect(api.translation.setDisplayLang).not.toHaveBeenCalled();
+  });
+
   it('a command main rejects is explained in the turn, without transport text', async () => {
     const { api } = fakeApi({ session: listening, detail: detail() });
     api.translation.setDisplayLang.mockRejectedValueOnce(new Error("Error invoking remote method 'nt:cmd:turn.setDisplayLang': Error: Unknown turn."));
