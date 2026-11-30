@@ -870,11 +870,12 @@ describe('TranslationService: changing "My language" (M2-D-05)', () => {
       llm: {} as never,
       shell: { settingsChanged: () => order.push('windows told') } as never,
     });
-    await handlers['settings.set']({ keepRawAudio: true });
+    const sender = { senderId: 1 }; // which window asked; this command does not depend on it
+    await handlers['settings.set']({ keepRawAudio: true }, sender);
     expect(order).toEqual(['windows told']);
-    await handlers['settings.set']({ preferredLang: 'ZH-hans' }); // the same language, spelled differently
+    await handlers['settings.set']({ preferredLang: 'ZH-hans' }, sender); // the same language, spelled differently
     expect(order).toEqual(['windows told', 'windows told']);
-    await handlers['settings.set']({ preferredLang: 'ja' });
+    await handlers['settings.set']({ preferredLang: 'ja' }, sender);
     expect(order.slice(2)).toEqual(['translation reset', 'windows told']);
   });
 });

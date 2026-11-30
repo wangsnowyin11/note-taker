@@ -265,12 +265,18 @@ try {
     await until(pageLib + `return turnOf(${JSON.stringify(piece)}).dataset.display === 'source';`, 'the original');
     const original = await P(`return { text: textOf(${JSON.stringify(piece)}), button: turnOf(${JSON.stringify(piece)}).querySelector('[data-testid=translate-button]').textContent };`);
     assert(original.text.startsWith('We need to move') && original.button === '中', JSON.stringify(original));
-    const ms = await P(`const turn = turnOf(${JSON.stringify(piece)}); const t0 = performance.now();
+    // Timed by a MutationObserver, which fires when the text changes. (A polling loop on setTimeout measured the
+    // browser's timer throttling instead: a window that is not in front gets its timers delayed by up to a second,
+    // which showed up here as 166 ms and 923 ms while the text itself had changed within a few milliseconds.)
+    const ms = await P(`const turn = turnOf(${JSON.stringify(piece)});
+      const shown = () => turn.dataset.display === 'preferred' && !!turn.querySelector('[data-state=translated]');
+      const t0 = performance.now();
+      const done = new Promise((resolve) => { const mo = new MutationObserver(() => { if (shown()) { mo.disconnect(); resolve(performance.now() - t0); } });
+        mo.observe(turn, { subtree: true, childList: true, characterData: true, attributes: true }); });
       turn.querySelector('[data-testid=translate-button]').click();
-      while (turn.dataset.display !== 'preferred' || !turn.querySelector('[data-state=translated]')) await new Promise((r) => setTimeout(r, 1));
-      return performance.now() - t0;`);
+      return await done;`);
     console.log(`      stored translation shown ${Math.round(ms)} ms after the click`);
-    assert(ms < 300, `switching to a stored translation took ${Math.round(ms)} ms`);
+    assert(ms < 100, `switching to a stored translation took ${Math.round(ms)} ms`);
     await sleep(200);
     const log = latency();
     assert(log.filter((e) => !e.cached).length === requestsBefore, 'a stored translation was requested again');
