@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { LangCode, Speaker, SpeakerKey } from '@shared/index';
+import { useAssistant } from '../lib/assistantContext'; // M3 assistant
 import { useCaptionZoom } from '../lib/captionZoom';
 import { classifyTurnsChange, resolveAnchor } from '../lib/followAnchor';
 import { estimateTurnHeight } from '../lib/text';
@@ -236,6 +237,20 @@ export function CaptionList(props: Props): React.JSX.Element {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [live, jumpToLive]);
+
+  /* ---- M3 assistant: an Ask citation brings its turn into view (and stops following, so it stays there) ---- */
+  const focus = useAssistant()?.focus ?? null;
+  const focusNonce = focus?.nonce;
+  useEffect(() => {
+    if (!focus) return;
+    const index = turnsRef.current.findIndex((view) => view.turn.id === focus.turnId);
+    if (index === -1) return;
+    setFollowing(false);
+    virtualizer.scrollToIndex(index, { align: 'center' });
+    // `focus` is read at the moment its nonce changes; the other values are stable.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusNonce]);
+  /* ---- end M3 assistant ---- */
 
   if (turns.length === 0) {
     return <div className="captions-empty">{empty}</div>;

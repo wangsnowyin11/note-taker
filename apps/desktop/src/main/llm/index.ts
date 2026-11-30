@@ -49,7 +49,7 @@ export class LlmService implements LlmClient {
     return { id, client };
   }
 
-  prepare(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning'>): void {
+  prepare(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning' | 'effort'>): void {
     try {
       this.selected().client.prepare?.(req);
     } catch (err) {

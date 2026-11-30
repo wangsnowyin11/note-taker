@@ -13,6 +13,7 @@ import type { AppEvent } from './events';
 import type { HotkeyStatus } from './hotkeys';
 import type { LangCode, SourceLangSetting } from './lang';
 import type { LlmStatus, LlmTestResult } from './llm';
+import type { AskEntry, AskRequest, ExplainRequest, ExplainStarted } from './assistant'; // M3 assistant
 import type { SettingsPatch, SettingsView } from './settings';
 
 export type StartSessionRequest = {
@@ -174,6 +175,21 @@ export type CommandMap = {
   'llm.getStatus': { req: void; res: LlmStatus };
   /** "Test connection": one tiny real request through the selected backend. M2-F. */
   'llm.test': { req: void; res: LlmTestResult };
+
+  /* ---- M3 assistant (Explain and Ask) ---- */
+  /**
+   * Explains a sentence, or a word or phrase selected in it, in `targetLang`.
+   * Resolves with the stored explanation when there is one; otherwise the text
+   * arrives as `explain.delta` events carrying the request's id.
+   */
+  'assistant.explain': { req: ExplainRequest; res: ExplainStarted };
+  /** Answers a question about the meeting; the answer arrives as `ask.delta` events and is stored when complete. */
+  'assistant.ask': { req: AskRequest; res: void };
+  /** Stops an Explain or Ask request by its id. Unknown ids are ignored. */
+  'assistant.cancel': { req: string; res: void };
+  /** The questions asked about a meeting and their answers, oldest first. */
+  'assistant.askHistory': { req: MeetingId; res: AskEntry[] };
+  /* ---- end M3 assistant ---- */
 };
 
 export type CommandName = keyof CommandMap;
@@ -199,6 +215,12 @@ export const COMMAND_NAMES = [
   'translation.cancelAll',
   'llm.getStatus',
   'llm.test',
+  /* ---- M3 assistant ---- */
+  'assistant.explain',
+  'assistant.ask',
+  'assistant.cancel',
+  'assistant.askHistory',
+  /* ---- end M3 assistant ---- */
   /* ---- M2 workstream G ---- */
   'overlay.getState',
   'overlay.setVisible',
@@ -275,6 +297,14 @@ export type NoteTakerApi = {
     getStatus(): Promise<LlmStatus>;
     test(): Promise<LlmTestResult>;
   };
+  /* ---- M3 assistant (Explain and Ask) ---- */
+  assistant: {
+    explain(req: ExplainRequest): Promise<ExplainStarted>;
+    ask(req: AskRequest): Promise<void>;
+    cancel(requestId: string): Promise<void>;
+    askHistory(meetingId: MeetingId): Promise<AskEntry[]>;
+  };
+  /* ---- end M3 assistant ---- */
   /* ---- M2 workstream G ---- */
   overlay: {
     getState(): Promise<OverlayState>;

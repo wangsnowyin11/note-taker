@@ -28,6 +28,7 @@ import type {
   UtteranceId,
 } from '@shared/domain';
 import type { LangCode, SourceLangSetting } from '@shared/lang';
+import type { AskEntry } from '@shared/assistant'; // M3 assistant
 import { MIGRATIONS } from './migrations';
 
 type Row = Record<string, unknown>;
@@ -550,6 +551,72 @@ export class Store {
       id: row.id as string,
       term: row.term as string,
       note: row.note as string,
+    }));
+  }
+
+  /* ------------------------------------------------- M3 assistant (Explain and Ask) */
+
+  /** `selection` '' means the whole sentence. Storing again for the same key replaces the text. */
+  putExplanation(e: { utteranceId: UtteranceId; selection: string; lang: LangCode; text: string; createdAt: number }): void {
+    this.run(
+      `INSERT INTO explanations (utterance_id, selection, lang, text, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT (utterance_id, selection, lang) DO UPDATE SET text = excluded.text, created_at = excluded.created_at`,
+      e.utteranceId,
+      e.selection,
+      e.lang,
+      e.text,
+      e.createdAt,
+    );
+  }
+
+  getExplanation(utteranceId: UtteranceId, selection: string, lang: LangCode): string | null {
+    const row = this.one('SELECT text FROM explanations WHERE utterance_id = ? AND selection = ? AND lang = ?', utteranceId, selection, lang);
+    return row ? (row.text as string) : null;
+  }
+
+  /** A sentence with its turn's meeting, speaker and language; null when it does not exist. */
+  getUtteranceInfo(utteranceId: UtteranceId): (Utterance & { meetingId: MeetingId; speakerKey: SpeakerKey; sourceLang: LangCode }) | null {
+    const row = this.one(
+      `SELECT u.*, t.meeting_id, t.speaker_key, t.source_lang FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE u.id = ?`,
+      utteranceId,
+    );
+    return row ? { ...toUtterance(row), meetingId: row.meeting_id as string, speakerKey: row.speaker_key as string, sourceLang: row.source_lang as string } : null;
+  }
+
+  /** Every sentence of a meeting in order, with its speaker: the transcript as the assistant reads it. */
+  listTranscript(meetingId: MeetingId): (Utterance & { speakerKey: SpeakerKey })[] {
+    return this.all(
+      `SELECT u.*, t.speaker_key FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE t.meeting_id = ? ORDER BY u.start_ms, u.pk`,
+      meetingId,
+    ).map((row) => ({ ...toUtterance(row), speakerKey: row.speaker_key as string }));
+  }
+
+  addAsk(entry: AskEntry): void {
+    this.run(
+      `INSERT INTO asks (id, meeting_id, question, lang, answer, citations_json, not_in_meeting, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO NOTHING`,
+      entry.id,
+      entry.meetingId,
+      entry.question,
+      entry.lang,
+      entry.answer,
+      JSON.stringify(entry.citations),
+      entry.notInMeeting ? 1 : 0,
+      entry.createdAt,
+    );
+  }
+
+  /** Oldest first. */
+  listAsks(meetingId: MeetingId): AskEntry[] {
+    return this.all('SELECT * FROM asks WHERE meeting_id = ? ORDER BY created_at, rowid', meetingId).map((row) => ({
+      id: row.id as string,
+      meetingId: row.meeting_id as string,
+      question: row.question as string,
+      lang: row.lang as string,
+      answer: row.answer as string,
+      citations: JSON.parse(row.citations_json as string) as AskEntry['citations'],
+      notInMeeting: row.not_in_meeting === 1,
+      createdAt: row.created_at as number,
     }));
   }
 

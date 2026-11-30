@@ -79,6 +79,14 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
       getStatus: () => call('llm.getStatus'),
       test: () => call('llm.test'),
     },
+    /* ---- M3 assistant ---- */
+    assistant: {
+      explain: (req) => call('assistant.explain', req),
+      ask: (req) => call('assistant.ask', req),
+      cancel: (requestId) => call('assistant.cancel', requestId),
+      askHistory: (meetingId) => call('assistant.askHistory', meetingId),
+    },
+    /* ---- end M3 assistant ---- */
     menu: {
       subscribe: (listener) => {
         const wrapped = (_event: IpcRendererEvent, action: MenuAction): void => {

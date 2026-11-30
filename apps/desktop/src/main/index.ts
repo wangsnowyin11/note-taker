@@ -8,6 +8,7 @@ import { replayFromCommandLine, startLaunchReplay } from './cli';
 import { installMenu } from './devMenu';
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
+import { ASSISTANT_LATENCY_FILE, AssistantService } from './assistant'; // M3 assistant
 import { createAppLlm } from './llm/setup';
 import { createLogger } from './log';
 import { createPipelineFactory } from './pipeline';
@@ -57,6 +58,9 @@ async function main(): Promise<void> {
     latency: new LatencyLog(join(platform.paths.userData(), LATENCY_FILE_NAME)),
     getPreferredLang: () => settings.get().preferredLang,
   });
+  /* ---- M3 assistant (Explain and Ask) ---- */
+  const assistant = new AssistantService({ store, llm, broadcast, latencyFile: join(platform.paths.userData(), ASSISTANT_LATENCY_FILE) });
+  /* ---- end M3 assistant ---- */
   let shell: Shell | null = null;
   let quitting = false;
   const controller = new SessionController({
@@ -86,7 +90,7 @@ async function main(): Promise<void> {
     }
   });
 
-  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm, shell: ui }), isTrustedSender);
+  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm, assistant, shell: ui }), isTrustedSender);
   installMenu(controller, ui);
 
   const win = ui.openMainWindow();
@@ -115,6 +119,7 @@ async function main(): Promise<void> {
     quitting = true;
     event.preventDefault();
     translation.dispose();
+    assistant.dispose(); // M3 assistant
     void llm.dispose();
     void controller
       .stop()

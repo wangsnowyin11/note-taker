@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { LangCode, Speaker, SpeakerKey } from '@shared/index';
 import { useApi } from '../api';
+import { useAssistant } from '../lib/assistantContext';
 import { failureMessage } from '../lib/failures';
 import { formatElapsed, formatTurnTime } from '../lib/format';
 import { langBadge, langName } from '../lib/langs';
@@ -43,8 +44,21 @@ export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, 
   // A switch main refused is said whatever the turn shows; a failed translation only matters in translated view.
   const error = failure ?? (display.showing === 'preferred' ? (display.error?.message ?? null) : null);
 
+  /* ---- M3 assistant: explain on click, and the sentence an Ask citation points at ---- */
+  const assistant = useAssistant();
+  const cited = assistant?.focus?.turnId === turn.id ? assistant.focus.utteranceId : null;
+  // A plain click on a finished sentence asks for its explanation. A click that is part of selecting text
+  // (a drag, a double-click) is not one: the selection gets its own "Explain" chip instead.
+  const onTextClick = (e: React.MouseEvent<HTMLParagraphElement>): void => {
+    if (!assistant || e.detail !== 1 || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    if (!window.getSelection()?.isCollapsed) return;
+    const sentence = (e.target as HTMLElement).closest<HTMLElement>('.sentence[data-utterance-id]');
+    if (sentence) assistant.sentenceClicked({ element: sentence, meetingId: turn.meetingId, utteranceId: sentence.dataset.utteranceId! });
+  };
+  /* ---- end M3 assistant ---- */
+
   return (
-    <article className="turn" data-testid="turn" data-turn-id={turn.id} data-display={display.showing}>
+    <article className="turn" data-testid="turn" data-turn-id={turn.id} data-meeting-id={turn.meetingId} data-display={display.showing}>
       <header className="turn-head">
         <SpeakerLabel speaker={speaker} fallback={turn.speakerKey} onRename={onRename} />
         <time className="turn-time" title={`${formatElapsed(turn.startMs)} into the meeting`}>
@@ -56,11 +70,18 @@ export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, 
         </span>
       </header>
       {/* dir="auto": a right-to-left turn (Arabic, Hebrew) is laid out from the right, whatever the UI language. */}
-      <p className="turn-text" lang={turn.sourceLang} dir="auto" aria-busy={display.busy || undefined}>
+      <p
+        className={assistant ? 'turn-text turn-text-explainable' : 'turn-text'}
+        lang={turn.sourceLang}
+        dir="auto"
+        aria-busy={display.busy || undefined}
+        onClick={assistant ? onTextClick : undefined}
+        onDoubleClick={assistant ? () => assistant.cancelSentenceClick() : undefined}
+      >
         {shown.map((sentence, i) => (
           <span
             key={sentence.id}
-            className={sentence.state === 'waiting' ? 'sentence sentence-waiting' : 'sentence'}
+            className={`sentence${sentence.state === 'waiting' ? ' sentence-waiting' : ''}${cited === sentence.id ? ' sentence-cited' : ''}`}
             lang={sentence.lang}
             data-utterance-id={sentence.id}
             data-state={sentence.state}

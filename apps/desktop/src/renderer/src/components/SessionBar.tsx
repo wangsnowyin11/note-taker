@@ -17,6 +17,8 @@ type Props = {
   busy: boolean;
   onStart: (options: { scenario: Scenario; title: string }) => void;
   onStop: () => void;
+  /** What goes in the assist area of the bar (M3: the Ask box). */
+  assist?: React.ReactNode;
 };
 
 /**
@@ -24,7 +26,7 @@ type Props = {
  * area for the M3 "Catch me up" and "Ask" buttons, and the persistent
  * listening indicator on the right.
  */
-export function SessionBar({ session, defaultScenario, busy, onStart, onStop }: Props): React.JSX.Element {
+export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist }: Props): React.JSX.Element {
   const [scenario, setScenario] = useState<Scenario | null>(null);
   const [title, setTitle] = useState('');
   const active = isSessionActive(session);
@@ -98,7 +100,9 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop }: 
       )}
 
       {/* Reserved for M3: "Catch me up" and "Ask…" go here. */}
-      <div className="session-bar-slot" data-slot="assist" />
+      <div className="session-bar-slot" data-slot="assist">
+        {assist}
+      </div>
 
       <div className="indicator-group">
         <ListeningIndicator session={session} />

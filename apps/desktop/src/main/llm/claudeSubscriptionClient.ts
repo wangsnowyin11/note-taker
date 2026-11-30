@@ -63,7 +63,7 @@ export function subscriptionEnv(processEnv: NodeJS.ProcessEnv): Record<string, s
  * model turn, and never a permission prompt.
  */
 export function textOnlyOptions(
-  req: Pick<LlmRequest, 'system' | 'model' | 'reasoning'>,
+  req: Pick<LlmRequest, 'system' | 'model' | 'reasoning' | 'effort'>,
   base: { env: Record<string, string>; cwd: string; executablePath?: string },
 ): Options {
   return {
@@ -80,6 +80,7 @@ export function textOnlyOptions(
     cwd: base.cwd,
     env: base.env,
     ...(req.reasoning === 'none' ? { thinking: { type: 'disabled' } } : {}),
+    ...(req.effort ? { effort: req.effort } : {}),
     ...(base.executablePath ? { pathToClaudeCodeExecutable: base.executablePath } : {}),
   };
 }
@@ -130,7 +131,7 @@ export class ClaudeSubscriptionClient implements LlmClient {
     return n;
   }
 
-  prepare(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning'>): void {
+  prepare(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning' | 'effort'>): void {
     if (this.disposed) return;
     this.fill(req);
     this.touch();
@@ -213,7 +214,7 @@ export class ClaudeSubscriptionClient implements LlmClient {
     this.closeAll();
   }
 
-  private spawn(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning'>): Warm {
+  private spawn(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning' | 'effort'>): Warm {
     const abort = new AbortController();
     const startedAt = this.now();
     const warm: Warm = { settled: false, spawnMs: null, abort, ready: null as never };
@@ -239,7 +240,7 @@ export class ClaudeSubscriptionClient implements LlmClient {
   }
 
   /** Tops the pool for this (model, system prompt) up to `poolSize`; pools for other prompts are closed. */
-  private fill(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning'>): void {
+  private fill(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning' | 'effort'>): void {
     if (this.disposed) return;
     const key = poolKey(req);
     for (const [other, pool] of this.pools) {
@@ -280,8 +281,8 @@ function closePool(pool: Warm[]): void {
   }
 }
 
-function poolKey(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning'>): string {
-  return `${req.model}\u0000${req.reasoning ?? 'default'}\u0000${req.system}`;
+function poolKey(req: Pick<LlmRequest, 'system' | 'model' | 'reasoning' | 'effort'>): string {
+  return `${req.model}\u0000${req.reasoning ?? 'default'}\u0000${req.effort ?? ''}\u0000${req.system}`;
 }
 
 /** The SDK takes one prompt. A multi-message request is rendered as one user message with the turns labelled. */

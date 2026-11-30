@@ -66,6 +66,7 @@ export class AnthropicApiClient implements LlmClient {
             system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
             messages: req.messages.map((m) => ({ role: m.role, content: m.content })),
             ...(req.reasoning === 'none' ? { thinking: { type: 'disabled' as const } } : {}),
+            ...(req.effort ? { output_config: { effort: req.effort } } : {}),
           },
           { signal: req.signal },
         );

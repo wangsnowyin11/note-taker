@@ -11,6 +11,9 @@ import {
   type SpeakerKey,
 } from '@shared/index';
 import { useApi } from './api';
+import type { SentenceFocus } from './lib/assistantContext'; // M3 assistant
+import { AskPanel } from './components/AskPanel'; // M3 assistant
+import { AssistantLayer } from './components/Assistant'; // M3 assistant
 import { CaptionList } from './components/CaptionList';
 import { EditableTitle } from './components/EditableTitle';
 import { ErrorBanner } from './components/ErrorBanner';
@@ -176,6 +179,11 @@ export function App(): React.JSX.Element {
   const shownError = error && error !== dismissed ? error : null;
   const defaultStart = { scenario: defaultScenario, title: '' };
 
+  /* ---- M3 assistant ---- */
+  const [focus, setFocus] = useState<SentenceFocus | null>(null);
+  const askMeetingId = view.name === 'live' ? live.meetingId : view.name === 'meeting' ? view.id : null;
+  /* ---- end M3 assistant ---- */
+
   const openMeeting = (id: MeetingId): void => {
     // The meeting in session is shown live, not as a saved copy.
     go(id === session.meetingId ? { name: 'live' } : { name: 'meeting', id });
@@ -228,6 +236,8 @@ export function App(): React.JSX.Element {
         </button>
       </header>
 
+      {/* M3 assistant: explain popover and cited-sentence marking for everything inside. */}
+      <AssistantLayer preferredLang={preferredLang} focus={focus}>
       <main className="main">
         {view.name === 'live' && (
           <div className="live">
@@ -265,8 +275,24 @@ export function App(): React.JSX.Element {
         )}
         {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} />}
       </main>
+      </AssistantLayer>
 
-      <SessionBar session={session} defaultScenario={defaultScenario} busy={busy} onStart={start} onStop={stop} />
+      <SessionBar
+        session={session}
+        defaultScenario={defaultScenario}
+        busy={busy}
+        onStart={start}
+        onStop={stop}
+        assist={
+          /* M3 assistant: Ask, for the meeting on screen. */
+          <AskPanel
+            meetingId={askMeetingId}
+            hasText={view.name === 'meeting' || turns.length > 0}
+            preferredLang={preferredLang}
+            onCite={(citation) => setFocus({ turnId: citation.turnId, utteranceId: citation.utteranceId, nonce: Date.now() + Math.random() })}
+          />
+        }
+      />
     </div>
   );
 }

@@ -64,6 +64,9 @@ assertType<
     | 'translation.failed'
     | 'turn.displayLang'
     | 'translation.progress'
+    | 'explain.delta'
+    | 'ask.delta'
+    | 'assistant.failed'
     | 'keypoints.updated'
   >
 >();
@@ -74,7 +77,7 @@ assertType<
 assertType<
   Equal<
     Exclude<AppEvent, TranscriptEvent>['type'],
-    'session.state' | 'meeting.renamed' | 'translation.failed' | 'turn.displayLang' | 'translation.progress'
+    'session.state' | 'meeting.renamed' | 'translation.failed' | 'turn.displayLang' | 'translation.progress' | 'explain.delta' | 'ask.delta' | 'assistant.failed'
   >
 >();
 
@@ -103,7 +106,7 @@ assertType<Equal<NoteTakerApi['settings']['set'], Method<'settings.set'>>>();
 assertType<Equal<NoteTakerApi['session']['start'], (req?: CommandReq<'session.start'>) => Promise<SessionSnapshot>>>();
 
 // No generic passthrough: the API has these groups and nothing else.
-assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui'>>();
+assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui' | 'assistant'>>();
 assertType<Equal<NoteTakerApi['translation']['request'], Method<'translation.request'>>>();
 assertType<Equal<NoteTakerApi['translation']['setDisplayLang'], Method<'turn.setDisplayLang'>>>();
 assertType<Equal<NoteTakerApi['translation']['translateAll'], Method<'translation.translateAll'>>>();
@@ -161,6 +164,11 @@ describe('contract types', () => {
           return event.displayLang;
         case 'translation.progress':
           return event.state;
+        case 'explain.delta':
+        case 'ask.delta':
+          return event.delta;
+        case 'assistant.failed':
+          return event.error.code;
         case 'keypoints.updated':
           return String(event.updatedAt);
         default:
@@ -209,6 +217,10 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.translation.cancelAll('m');
   void api.llm.getStatus();
   void api.llm.test();
+  void api.assistant.explain({ requestId: 'r1', meetingId: 'm', utteranceId: 'u', targetLang: 'zh-Hans' });
+  void api.assistant.ask({ requestId: 'r2', meetingId: 'm', question: 'What was decided?', targetLang: 'zh-Hans' });
+  void api.assistant.cancel('r1');
+  void api.assistant.askHistory('m');
   void api.overlay.getState();
   void api.overlay.setVisible(true);
   void api.overlay.expand();
@@ -256,6 +268,10 @@ describe('preload bridge', () => {
         'translation.cancelAll',
         'llm.getStatus',
         'llm.test',
+        'assistant.explain',
+        'assistant.ask',
+        'assistant.cancel',
+        'assistant.askHistory',
       ].sort(),
     );
     expect(paths).toHaveLength(COMMAND_NAMES.length + 3);
@@ -411,6 +427,32 @@ describe('translation commands (M2-F)', () => {
     expect(() => validators['translation.cancelAll']({ meetingId: 'm' })).toThrow('Invalid request');
     expect(() => validators['llm.test']('now')).toThrow('Invalid request');
     expect(validators['llm.getStatus'](undefined)).toBeUndefined();
+  });
+});
+
+describe('assistant commands (M3: Explain and Ask)', () => {
+  it('validates assistant.explain: ids, a language, and a selection that is a phrase', () => {
+    const validate = validators['assistant.explain'];
+    const base = { requestId: 'r', meetingId: 'm', utteranceId: 'u', targetLang: 'zh-Hans' };
+    expect(validate({ ...base, extra: 1 })).toEqual(base);
+    expect(validate({ ...base, selection: '  flying   blind ' })).toEqual({ ...base, selection: 'flying blind' });
+    expect(validate({ ...base, selection: '   ' })).toEqual(base);
+    expect(() => validate({ ...base, selection: 'x'.repeat(201) })).toThrow('Invalid request');
+    expect(() => validate({ ...base, selection: 42 })).toThrow('Invalid request');
+    expect(() => validate({ ...base, targetLang: 'Chinese' })).toThrow('Invalid request');
+    expect(() => validate({ ...base, utteranceId: '' })).toThrow('Invalid request');
+  });
+
+  it('validates assistant.ask: a question of 1 to 500 characters, trimmed', () => {
+    const validate = validators['assistant.ask'];
+    const base = { requestId: 'r', meetingId: 'm', targetLang: 'zh-Hans' };
+    expect(validate({ ...base, question: '  What did David   say? ' })).toEqual({ ...base, question: 'What did David say?' });
+    expect(() => validate({ ...base, question: '   ' })).toThrow('Invalid request');
+    expect(() => validate({ ...base, question: 'x'.repeat(501) })).toThrow('Invalid request');
+    expect(() => validate({ ...base })).toThrow('Invalid request');
+    expect(validators['assistant.cancel']('r')).toBe('r');
+    expect(validators['assistant.askHistory']('m')).toBe('m');
+    expect(() => validators['assistant.askHistory'](undefined)).toThrow('Invalid request');
   });
 });
 

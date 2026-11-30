@@ -7,6 +7,7 @@ import {
   STT_PROVIDER_IDS,
   type MenuAction,
   type AppEvent,
+  type AskEntry,
   type LlmStatus,
   type LlmTestResult,
   type SetTurnDisplayLangRequest,
@@ -296,6 +297,12 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       setDisplayLang: vi.fn(async (_req: SetTurnDisplayLangRequest) => undefined),
       translateAll: vi.fn(async (_req: TranslateAllRequest) => ({ total: 3 })),
       cancelAll: vi.fn(async (_id: string) => undefined),
+    },
+    assistant: {
+      explain: vi.fn(async (_req: unknown): Promise<{ cached: string | null }> => ({ cached: null })),
+      ask: vi.fn(async (_req: unknown) => undefined),
+      cancel: vi.fn(async (_id: string) => undefined),
+      askHistory: vi.fn(async (_id: string): Promise<AskEntry[]> => []),
     },
     llm: {
       getStatus: vi.fn(async (): Promise<LlmStatus> => options.llmStatus ?? { backend: 'claude-subscription', state: 'unknown', error: null, model: 'claude-haiku-5-5' }),

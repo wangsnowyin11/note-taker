@@ -30,6 +30,7 @@ import type {
 } from './domain';
 import type { LangCode } from './lang';
 import type { LlmError } from './llm';
+import type { AskDeltaEvent, AssistantFailedEvent, ExplainDeltaEvent } from './assistant'; // M3 assistant
 
 /** Session lifecycle changed. `session` is the complete new state, not a diff. */
 export type SessionStateEvent = {
@@ -177,6 +178,11 @@ export type AppEvent =
   | TranslationFailedEvent
   | TurnDisplayLangEvent
   | TranslationProgressEvent
+  /* ---- M3 assistant (Explain and Ask) ---- */
+  | ExplainDeltaEvent
+  | AskDeltaEvent
+  | AssistantFailedEvent
+  /* ---- end M3 assistant ---- */
   | KeypointsUpdatedEvent;
 
 export type AppEventType = AppEvent['type'];
@@ -195,6 +201,11 @@ export const APP_EVENT_TYPES = [
   'translation.failed',
   'turn.displayLang',
   'translation.progress',
+  /* ---- M3 assistant ---- */
+  'explain.delta',
+  'ask.delta',
+  'assistant.failed',
+  /* ---- end M3 assistant ---- */
   'keypoints.updated',
 ] as const satisfies readonly AppEventType[];
 
@@ -208,6 +219,8 @@ export const APP_EVENT_TYPES = [
 export type TranscriptEvent = Exclude<
   AppEvent,
   SessionStateEvent | MeetingRenamedEvent | TranslationFailedEvent | TurnDisplayLangEvent | TranslationProgressEvent
+  /* M3 assistant: only the assistant service emits these. */
+  | ExplainDeltaEvent | AskDeltaEvent | AssistantFailedEvent
 >;
 
 export function isAppEventType(value: unknown): value is AppEventType {
