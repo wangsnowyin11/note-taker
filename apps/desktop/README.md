@@ -224,6 +224,64 @@ measured latencies: [docs/m3/insights-notes.md](../../docs/m3/insights-notes.md)
   [src/main/insights/devFake.ts](src/main/insights/devFake.ts) (`NOTE_TAKER_FAKE_INSIGHTS_FAIL_ONCE`,
   `NOTE_TAKER_FAKE_INSIGHTS_BAD_ONCE`).
 
+## Glossary and "This is me" (M4)
+
+**Glossary** (PRD 6.2). Names and jargon, each with an optional note that says what the term means
+or how to write it ("ARR = annual recurring revenue; keep as ARR"). A note can also give a
+pronunciation ("Nguyen = sounds like: win"), which Speechmatics uses.
+
+- *Global* terms are managed in Settings > Glossary: add, edit, delete, names you gave speakers as
+  one-click suggestions, and the whole list as plain text (one `term = note` per line) to export
+  and import. Up to 500 terms.
+- *A meeting's own* terms are typed under "Terms" in the bottom bar, before Start or during the
+  meeting. Up to 50; they are deleted with the meeting.
+- Earlier terms have priority: the meeting's own first, then the global ones in list order.
+
+Where it goes:
+
+| Consumer | How | When a change applies |
+|---|---|---|
+| Speech recognition | Key terms, cut to each provider's documented limit by `planKeyterms` ([src/shared/glossary.ts](src/shared/glossary.ts)): Deepgram 500 tokens in total (the app stays under an estimated 450), Speechmatics 1000 terms of at most 6 words, Soniox 8000 context tokens (6000 used), AssemblyAI 100 terms of at most 50 characters. Settings says how many terms the chosen provider will not get; the app log has a `key terms:` line per session. | From the next session. Deepgram and AssemblyAI document mid-stream updates; the app does not use them yet. |
+| Translation, Explain | The entries that occur in the sentences at hand. | The next request. |
+| Key points, Catch me up, Ask, notes | The first entries that fit a size budget. | The next request. |
+
+**"This is me"** (M1 defect D-06). In In room and Hybrid meetings every speaker label offers "This
+is me" on hover or keyboard focus; the marked speaker is "Me" in captions, the overlay, key points
+and exports, and is the reader the Claude features address. One speaker per meeting; choosing
+another moves the mark; "Not me" removes it. Online meetings keep the automatic "Me" for the
+microphone. Command `speaker.setSelf`, event `speaker.selfChanged`. Key points and notes written
+before the mark was set keep their old wording until they are regenerated.
+
+**One helper for every prompt**: [src/main/llm/promptContext.ts](src/main/llm/promptContext.ts).
+It names speakers in the language the model writes in (a given name; otherwise "发言人 2",
+"話者 2", "Speaker 2"; the user's own label, "我" / "Me"), says who the reader is on a separate
+line, and builds the `<glossary>` block and the one sentence that explains it. Translation,
+Explain, Ask, key points, Catch me up and notes all go through it, so none of them depends on the
+English labels. The app's own UI labels stay "Me" / "Speaker N".
+
+### Hybrid: checking for duplicate captions
+
+In Hybrid the microphone also hears the remote side from the loudspeaker. The helper's echo
+cancellation removes most of it and the assembler drops microphone text that repeats system audio.
+To measure what is left (needs a stored speech key; the mock provider's captions do not depend on
+the audio, so it cannot show this):
+
+1. Settings: a real speech provider, "Keep raw audio" on. `npm run dev:app`, start a Hybrid meeting.
+2. Play speech through the Mac's speakers and say nothing yourself, for example
+   `say "Production is planned for Thursday the twelfth."` for a dozen sentences.
+3. Stop. In the meeting's audio directory, `stt-segments.jsonl` has what the provider heard:
+   `"ch":0` lines with `"final":true` are echo that got past echo cancellation. The saved transcript
+   shows what got past the assembler as well: every microphone turn in it is a duplicate or a
+   garbled one.
+
+One run on 2026-11-29 (MacBook Pro speakers and microphone, Deepgram, 12 sentences from two `say`
+voices, 60 s): the provider transcribed 3 microphone segments, all in the first 18 s while echo
+cancellation was still adapting, none after. The assembler dropped 2 as duplicates. 1 reached the
+transcript: a garbled echo ("Give me the top one." for "The staging cluster moved…"), which no
+text comparison can recognise. So: no exact duplicates, one wrong microphone caption at the start.
+A single run in one room, not a rate. In the same run Deepgram gave the two voices three speaker
+ids and split one sentence between two of them.
+
 ## The live pipeline
 
 `session.start` runs: audio helper -> speech provider -> `TranscriptAssembler` -> contract events
@@ -388,7 +446,7 @@ Verified by running the app:
 - `npm run test:e2e`: replay, live with the mock provider fed by a recording, raw audio on and off,
   the missing-key error (which leaves no meeting behind), settings.
 
-Verified in tests only (`npm test`, 342 tests):
+Verified in tests only (`npm test`):
 
 - The Deepgram, Speechmatics, Soniox and AssemblyAI adapters, reconnect and the replay buffer,
   against fake WebSocket servers built from each provider's documentation.

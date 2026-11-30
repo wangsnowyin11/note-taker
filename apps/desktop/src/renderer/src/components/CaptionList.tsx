@@ -21,6 +21,8 @@ type Props = {
   /** Changes when a different meeting is shown; resets scroll and follow state. */
   meetingKey: string | null;
   onRename?: (speakerKey: SpeakerKey, displayName: string | null) => void;
+  /** M4 "this is me"; omit in an Online meeting. */
+  onSetSelf?: (speakerKey: SpeakerKey, isSelf: boolean) => void;
   /** Accessible name of the list. */
   label: string;
   /** Shown instead of the list when there are no turns. */
@@ -375,6 +377,7 @@ export function CaptionList(props: Props): React.JSX.Element {
                     meetingStartedAt={meetingStartedAt}
                     preferredLang={preferredLang}
                     onRename={onRename}
+                    onSetSelf={props.onSetSelf}
                   />
                 </div>
               );

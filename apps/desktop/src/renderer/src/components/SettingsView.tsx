@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import { GlossarySettings } from './GlossarySettings'; // M4
 import {
   isLlmBackendId,
   isSttProviderId,
@@ -31,9 +32,11 @@ type Props = {
   onClose: () => void;
   /** The Claude connection's status and test. Without it the choice is shown but cannot be tested. */
   llm?: NoteTakerApi['llm'];
+  /** M4: the glossary commands. Without them the Glossary section is not shown. */
+  glossary?: NoteTakerApi['glossary'];
 };
 
-export function SettingsView({ view, onChange, onClose, llm }: Props): React.JSX.Element {
+export function SettingsView({ view, onChange, onClose, llm, glossary }: Props): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const ids = { preferred: useId(), source: useId(), scenario: useId(), audio: useId(), audioHelp: useId(), provider: useId(), llm: useId() };
 
@@ -170,6 +173,10 @@ export function SettingsView({ view, onChange, onClose, llm }: Props): React.JSX
 
           <h2>Speech recognition</h2>
           <SpeechProviderField id={ids.provider} view={view} onChange={(sttProvider) => applyQuietly({ sttProvider })} />
+
+          {/* ---- M4 glossary ---- */}
+          {glossary && <GlossarySettings api={glossary} provider={view.settings.sttProvider} />}
+          {/* ---- end M4 glossary ---- */}
 
           <h2>Claude</h2>
           <ClaudeConnectionField id={ids.llm} view={view} llm={llm} onChange={(llmBackend) => apply({ llmBackend })} />

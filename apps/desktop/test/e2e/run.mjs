@@ -1620,6 +1620,103 @@ try {
       return { listBottom: Math.round(box.bottom), contentBelow: Math.round(sc.scrollHeight - sc.clientHeight - sc.scrollTop), jump: !!document.querySelector('.jump-to-live') };`);
     assert(end.contentBelow <= 2, `${end.contentBelow} px of captions are below the visible list after the meeting ended (jump button: ${end.jump})`);
   });
+
+  /* ------------------------------------------------ M4: glossary and "this is me" */
+  // Each check launches the app itself, so either can be run alone with --only "m4".
+  /** Types into a React-controlled field (the value is set the way a keystroke would set it). */
+  const TYPE = `const type = (el, value) => { const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(proto, 'value').set.call(el, value); el.dispatchEvent(new Event('input', { bubbles: true })); };`;
+  const openSettings = async () => {
+    await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Settings').click();`);
+    await until(`return [...document.querySelectorAll('.settings h2')].some((h) => h.textContent === 'Glossary');`, 'the Glossary section of Settings');
+  };
+
+  await check('m4 glossary: a term is added in Settings, a list is imported, the provider\'s limit is stated, and it all survives a restart', async () => {
+    await relaunch({});
+    await page(`await ${api}.glossary.import({ text: '', mode: 'replace' }); await ${api}.settings.set({ sttProvider: 'assemblyai' });`);
+    await openSettings();
+    await page(`${TYPE} const form = document.querySelector('form[aria-label="Add a glossary term"]'); const [term, note] = form.querySelectorAll('input');
+      type(term, 'ARR'); type(note, 'annual recurring revenue; keep as ARR');`);
+    await page(`document.querySelector('form[aria-label="Add a glossary term"] button[type=submit]').click();`);
+    await until(`return [...document.querySelectorAll('[data-testid=glossary-list] .glossary-term')].some((el) => el.textContent === 'ARR');`, 'the new term in the list');
+    assert(await page(`return document.querySelector('[data-testid=glossary-limit]') === null;`), 'a limit note is shown although one term fits every provider');
+
+    // Import through the text box: 104 more terms than there were.
+    await page(`const d = document.querySelector('details.glossary-text'); d.open = true;`);
+    await until(`return !!document.querySelector('.glossary-textarea');`, 'the import box');
+    const lines = Array.from({ length: 104 }, (_, i) => `term ${i + 1}`).join('\\n');
+    await page(`${TYPE} type(document.querySelector('.glossary-textarea'), "ARR = this note is replaced\\n${lines}");
+      [...document.querySelectorAll('.glossary-text-actions button')].find((b) => b.textContent.trim() === 'Add these lines').click();`);
+    await until(`return document.querySelector('[data-testid=glossary-imported]')?.textContent.startsWith('104 added, 1 updated');`, 'the import result');
+    const shown = await page(`return { count: document.querySelector('[data-testid=glossary-count]').textContent, limit: document.querySelector('[data-testid=glossary-limit]')?.textContent ?? '',
+      overflow: document.documentElement.scrollWidth > innerWidth };`);
+    assert(shown.count === '105 of 500 terms.', shown.count);
+    assert(shown.limit.startsWith('AssemblyAI takes 100 terms of at most 50 characters each: the last 5 terms in this list are not sent to it.'), `limit note: ${shown.limit}`);
+    assert(!shown.overflow, 'the Glossary section widens the page');
+
+    await relaunch({});
+    const stored = await page(`const v = await ${api}.glossary.get(); return { n: v.entries.length, first: v.entries[0] };`);
+    assert(stored.n === 105 && stored.first.term === 'ARR' && stored.first.note === 'this note is replaced', JSON.stringify(stored));
+    await page(`await ${api}.glossary.import({ text: '', mode: 'replace' }); await ${api}.settings.set({ sttProvider: 'mock' });`);
+  });
+
+  await check('m4 this is me: in an In room meeting, terms typed before Start are saved with it and sent to speech recognition; "This is me" labels one speaker "Me" everywhere, moves, persists, and is not offered Online', async () => {
+    await relaunch({});
+    await page(`await ${api}.settings.set({ sttProvider: 'mock', keepRawAudio: false }); await ${api}.glossary.import({ text: 'ARR = annual recurring revenue', mode: 'replace' });`);
+    const logFrom = appLog.length;
+    // Through the window: choose In room, type a term for this meeting, press Start.
+    await page(`document.querySelector('input[name=scenario][value=room]').click(); document.querySelector('.session-controls [data-testid=terms-button]').click();`);
+    await page(`${TYPE} const box = document.querySelector('.session-controls [data-testid=terms-popover]'); type(box.querySelector('input'), 'Kestrel = the Q3 project');`);
+    await page(`[...document.querySelectorAll('.session-controls [data-testid=terms-popover] button')].find((b) => b.textContent.trim() === 'Add').click();`);
+    await until(`return document.querySelector('.session-controls [data-testid=terms-button]').textContent === 'Terms (1)';`, 'the term in the draft');
+    await page(`document.querySelector('.session-controls button[type=submit]').click();`);
+    await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening';`, 'the listening indicator');
+    const meetingId = await page(`return (await ${api}.session.getState()).meetingId;`);
+    const terms = await page(`return (await ${api}.glossary.get({ meetingId: ${JSON.stringify(meetingId)} })).meetingEntries.map((e) => [e.term, e.note]);`);
+    assert(JSON.stringify(terms) === JSON.stringify([['Kestrel', 'the Q3 project']]), `meeting terms: ${JSON.stringify(terms)}`);
+    assert(/key terms: 2 of 2 sent to mock/.test(appLog.slice(logFrom)), 'the app log does not say that both key terms went to speech recognition');
+    // During the meeting the same control shows the meeting's terms.
+    await until(`return document.querySelector('.session-controls [data-testid=terms-button]')?.textContent === 'Terms (1)';`, 'the Terms button of the running meeting');
+
+    // Two different speakers with finished sentences (the mock's script, about 20 s of audio).
+    const labels = `[...document.querySelectorAll('article.turn')].filter((t) => t.querySelector('.sentence')).map((t) => ({ label: t.querySelector('.speaker-label').textContent, me: t.querySelector('[data-testid=speaker-me]')?.textContent ?? null }))`;
+    await until(`return new Set(${labels}.map((t) => t.label)).size >= 2;`, 'two speakers with captions', 45000);
+    const before = await page(`return ${labels};`);
+    assert(before.every((t) => /^Speaker \d$/.test(t.label) && t.me === 'This is me'), `nobody is "Me" at first, and every label offers the action: ${JSON.stringify(before)}`);
+    const firstLabel = before[0].label;
+    const otherLabel = before.find((t) => t.label !== firstLabel).label;
+    const clickMe = (label) => page(`[...document.querySelectorAll('article.turn')].find((t) => t.querySelector('.speaker-label').textContent === ${JSON.stringify(label)}).querySelector('[data-testid=speaker-me]').click();`);
+    const tops = `[...document.querySelectorAll('.sentence')].map((el) => Math.round(el.getBoundingClientRect().top))`;
+    const topsBefore = await page(`return ${tops};`);
+    await clickMe(firstLabel);
+    await until(`return ${labels}.some((t) => t.label === 'Me');`, 'the label "Me"');
+    const marked = await page(`return { turns: ${labels}, tops: ${tops}, selves: (await ${api}.meetings.get(${JSON.stringify(meetingId)})).speakers.filter((s) => s.isSelf).length };`);
+    assert(!marked.turns.some((t) => t.label === firstLabel), `every turn of that speaker says "Me": ${JSON.stringify(marked.turns)}`);
+    assert(marked.turns.filter((t) => t.label === 'Me').every((t) => t.me === 'Not me'), 'the marked speaker does not offer "Not me"');
+    assert(marked.selves === 1, `${marked.selves} speakers are stored as me`);
+    assert(JSON.stringify(marked.tops.slice(0, topsBefore.length)) === JSON.stringify(topsBefore), 'marking a speaker moved caption text');
+
+    // Choosing another speaker moves the mark.
+    await clickMe(otherLabel);
+    await until(`const t = ${labels}; return t.some((x) => x.label === 'Me') && t.some((x) => x.label === ${JSON.stringify(firstLabel)});`, 'the mark to move');
+    const moved = await page(`return (await ${api}.meetings.get(${JSON.stringify(meetingId)})).speakers.filter((s) => s.isSelf).map((s) => s.ordinal);`);
+    assert(moved.length === 1 && `Speaker ${moved[0]}` === otherLabel, `stored as me: ${JSON.stringify(moved)}, expected ${otherLabel}`);
+
+    await stop();
+    const saved = await page(`return (await ${api}.meetings.get(${JSON.stringify(meetingId)})).speakers.filter((s) => s.isSelf).length;`);
+    assert(saved === 1, 'the mark was not kept when the meeting ended');
+
+    // Online: the microphone is "Me" by itself, and nothing offers to change that.
+    const online = await startLive({ scenario: 'online', title: 'm4 online' });
+    await until(`return document.querySelectorAll('article.turn .sentence').length > 0;`, 'a caption in the online meeting', 30000);
+    const offered = await page(`return document.querySelectorAll('[data-testid=speaker-me]').length;`);
+    const refused = await page(`const d = await ${api}.meetings.get(${JSON.stringify(online.meetingId)});
+      try { await ${api}.speakers.setSelf({ meetingId: d.meeting.id, speakerKey: d.speakers[0].speakerKey, isSelf: true }); return 'accepted'; } catch (err) { return String(err.message); }`);
+    await stop();
+    assert(offered === 0, '"This is me" is offered in an online meeting');
+    assert(/always "Me"/.test(refused), `speaker.setSelf in an online meeting: ${refused}`);
+    await page(`await ${api}.glossary.import({ text: '', mode: 'replace' });`);
+  });
 } finally {
   full.close();
   main.close();
