@@ -55,7 +55,8 @@ function createDevFake(env: NodeJS.ProcessEnv): FakeLlmClient {
   const echo = echoTranslation({ firstDelayMs: Number.isFinite(delay) ? delay : 120, chunkDelayMs: 12 });
   let failOnce = env.NOTE_TAKER_FAKE_LLM_FAIL_ONCE || null;
   const script: FakeScript = (req, index) => {
-    if (failOnce && (req.messages.at(-1)?.content ?? '').includes(failOnce)) {
+    // Translation requests only: an Explain or Ask request that merely quotes that sentence as context is not the target.
+    if (failOnce && /<sentences\b/.test(req.messages.at(-1)?.content ?? '') && (req.messages.at(-1)?.content ?? '').includes(failOnce)) {
       failOnce = null;
       return { firstDelayMs: 60, error: new LlmFailure('overloaded') };
     }

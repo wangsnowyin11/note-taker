@@ -35,7 +35,13 @@ let nextRequest = 0;
 const newRequestId = (kind: string): string => `${kind}-${Date.now().toString(36)}-${(nextRequest++).toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 export { newRequestId };
 
-type Anchor = { element: HTMLElement; range: Range | null };
+type Anchor = { element: HTMLElement; range: Range | null; utteranceId: UtteranceId };
+
+/** The sentence's element now: a row can be re-rendered (or leave and re-enter the virtualized list) while a popover is open. */
+function liveSentence(element: HTMLElement, utteranceId: UtteranceId): HTMLElement | null {
+  if (element.isConnected) return element;
+  return document.querySelector<HTMLElement>(`.turn-text-explainable .sentence[data-utterance-id="${CSS.escape(utteranceId)}"]`);
+}
 type Chip = { meetingId: MeetingId; utteranceId: UtteranceId; element: HTMLElement; range: Range; text: string; top: number; left: number };
 
 type Props = {
@@ -70,7 +76,7 @@ export function AssistantLayer({ preferredLang, focus, children }: Props): React
       const current = stateRef.current;
       if (current.open && (current.status === 'loading' || current.status === 'streaming')) void api.assistant.cancel(current.requestId).catch(() => undefined);
       const requestId = newRequestId('explain');
-      anchor.current = { element: target.element, range: target.range };
+      anchor.current = { element: target.element, range: target.range, utteranceId: target.utteranceId };
       setChip(null);
       dispatch({ kind: 'open', target: { requestId, meetingId: target.meetingId, utteranceId: target.utteranceId, selection: target.selection, label: target.label, lang: preferredLang } });
       api.assistant
@@ -93,8 +99,9 @@ export function AssistantLayer({ preferredLang, focus, children }: Props): React
       clickTimer.current = setTimeout(() => {
         clickTimer.current = null;
         // A selection that appeared meanwhile means the click was the start of selecting.
-        if (!element.isConnected || !window.getSelection()?.isCollapsed) return;
-        open({ element, range: null, meetingId, utteranceId, selection: '', label: (element.textContent ?? '').trim() });
+        const sentence = liveSentence(element, utteranceId);
+        if (!sentence || !window.getSelection()?.isCollapsed) return;
+        open({ element: sentence, range: null, meetingId, utteranceId, selection: '', label: (sentence.textContent ?? '').trim() });
       }, CLICK_SETTLE_MS);
     },
     [cancelSentenceClick, open],
@@ -144,7 +151,10 @@ export function AssistantLayer({ preferredLang, focus, children }: Props): React
     const target = anchor.current;
     const popover = popoverRef.current;
     if (!target || !popover) return;
-    if (!target.element.isConnected) return close(); // the row left the (virtualized) list
+    const element = liveSentence(target.element, target.utteranceId);
+    if (!element) return close(); // the row left the (virtualized) list
+    if (element !== target.element) anchor.current = { ...target, element, range: null };
+    target.element = element;
     const useRange = target.range !== null && target.range.startContainer.isConnected && typeof target.range.getBoundingClientRect === 'function';
     const rect = useRange ? target.range!.getBoundingClientRect() : (target.element.getClientRects()[0] ?? target.element.getBoundingClientRect());
     const last = useRange ? rect : (Array.from(target.element.getClientRects()).at(-1) ?? rect);
