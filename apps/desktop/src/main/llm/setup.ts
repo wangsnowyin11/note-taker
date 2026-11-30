@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { PROVIDER_KEY_ANTHROPIC } from '@shared/settings';
 import { createLogger } from '../log';
 import type { SettingsStore } from '../settings/settingsStore';
+import { fakeNotesAnswer, isNotesRequest } from '../notes/fakeNotes';
 import { TRANSLATION_MODEL } from '../translation/config';
 import { AnthropicApiClient } from './anthropicApiClient';
 import { ClaudeSubscriptionClient } from './claudeSubscriptionClient';
@@ -59,6 +60,8 @@ function createDevFake(env: NodeJS.ProcessEnv): FakeLlmClient {
       failOnce = null;
       return { firstDelayMs: 60, error: new LlmFailure('overloaded') };
     }
+    // M3 "After the meeting": meeting notes have their own deterministic stand-in.
+    if (isNotesRequest(req)) return fakeNotesAnswer(req);
     return echo(req, index);
   };
   return new FakeLlmClient(script);

@@ -133,6 +133,7 @@ export class SessionController {
         sourceLang: options.sourceLang,
         preferredLang: settings.preferredLang,
         audioDir: rawAudioDir,
+        mode: options.mode,
       });
     }
 

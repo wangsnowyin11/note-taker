@@ -20,6 +20,7 @@ import {
   type TranslateTurnRequest,
   type TranslationReason,
 } from '@shared/commands';
+import { SEARCH_QUERY_MAX, type AddBookmarkRequest, type ExportNotesRequest, type GenerateNotesRequest, type SearchRequest } from '@shared/afterMeeting';
 import { MEETING_TITLE_MAX, SCENARIOS, type Scenario } from '@shared/domain';
 import { isLangCode } from '@shared/lang';
 import type { SettingsPatch } from '@shared/settings';
@@ -155,6 +156,48 @@ function flag(value: unknown): boolean {
 }
 /* ---- end workstream G ---- */
 
+/* ---- M3 "After the meeting" ---- */
+function optionalLabel(value: unknown): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length > 400) fail('label must be a short text');
+  return value;
+}
+function addBookmarkReq(value: unknown): AddBookmarkRequest {
+  if (value === undefined || value === null) return {};
+  const obj = asObject(value, 'request');
+  const req: AddBookmarkRequest = {};
+  if (obj.meetingId !== undefined) req.meetingId = asId(obj.meetingId, 'meetingId');
+  if (obj.atMs !== undefined) {
+    if (typeof obj.atMs !== 'number' || !Number.isFinite(obj.atMs) || obj.atMs < 0) fail('atMs must be a position in the meeting');
+    req.atMs = obj.atMs;
+  }
+  const label = optionalLabel(obj.label);
+  if (label !== undefined) req.label = label;
+  return req;
+}
+function bookmarkId(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) fail('id must be a bookmark id');
+  return value;
+}
+function notesTarget(value: unknown): GenerateNotesRequest {
+  const obj = asObject(value, 'request');
+  if (!isLangCode(obj.lang)) fail('lang must be a language code');
+  return { meetingId: asId(obj.meetingId, 'meetingId'), lang: obj.lang as string };
+}
+function exportReq(value: unknown): ExportNotesRequest {
+  const obj = asObject(value, 'request');
+  if (obj.lang !== null && !isLangCode(obj.lang)) fail('lang must be a language code or null');
+  if (typeof obj.includeTranscript !== 'boolean') fail('includeTranscript must be true or false');
+  if (obj.lang === null && !obj.includeTranscript) fail('nothing to export');
+  return { meetingId: asId(obj.meetingId, 'meetingId'), lang: obj.lang as string | null, includeTranscript: obj.includeTranscript };
+}
+function searchReq(value: unknown): SearchRequest {
+  const obj = asObject(value, 'request');
+  if (typeof obj.query !== 'string' || obj.query.length > SEARCH_QUERY_MAX) fail(`query must be a text of at most ${SEARCH_QUERY_MAX} characters`);
+  return { query: obj.query.trim() };
+}
+/* ---- end "After the meeting" ---- */
+
 export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> } = {
   'session.start': startSession,
   'session.stop': none,
@@ -185,4 +228,21 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
     return raw as MainWindowView;
   },
   /* ---- end workstream G ---- */
+  /* ---- M3 "After the meeting" ---- */
+  'bookmarks.add': addBookmarkReq,
+  'bookmarks.update': (raw) => {
+    const obj = asObject(raw, 'request');
+    return { meetingId: asId(obj.meetingId, 'meetingId'), id: bookmarkId(obj.id), label: optionalLabel(obj.label) ?? fail('label must be a short text') };
+  },
+  'bookmarks.remove': (raw) => {
+    const obj = asObject(raw, 'request');
+    return { meetingId: asId(obj.meetingId, 'meetingId'), id: bookmarkId(obj.id) };
+  },
+  'notes.get': (raw) => asId(raw, 'meeting id'),
+  'notes.generate': notesTarget,
+  'notes.cancel': notesTarget,
+  'notes.copy': exportReq,
+  'notes.export': exportReq,
+  'meetings.search': searchReq,
+  /* ---- end "After the meeting" ---- */
 };

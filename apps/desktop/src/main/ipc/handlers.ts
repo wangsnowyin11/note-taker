@@ -31,6 +31,17 @@ export type ShellCommands = {
 };
 /* ---- end workstream G ---- */
 
+/* ---- M3 "After the meeting" ---- */
+/** Built in `src/main/index.ts` from the notes service and Electron's clipboard and save dialog. */
+export type AfterMeetingCommands = Pick<
+  CommandHandlers,
+  'bookmarks.add' | 'bookmarks.update' | 'bookmarks.remove' | 'notes.get' | 'notes.generate' | 'notes.cancel' | 'notes.copy' | 'notes.export' | 'meetings.search'
+> & {
+  /** A meeting is about to be deleted. */
+  cancelMeeting(meetingId: string): void;
+};
+/* ---- end "After the meeting" ---- */
+
 /** Binds each contract command to the service that implements it. */
 export function createCommandHandlers(deps: {
   controller: SessionController;
@@ -44,6 +55,8 @@ export function createCommandHandlers(deps: {
   broadcast?: (event: AppEvent) => void;
   /** Workstream G: overlay, hotkeys, and telling every window about a settings change. */
   shell: ShellCommands;
+  /** M3 "After the meeting": notes, bookmarks, search, export. */
+  afterMeeting: AfterMeetingCommands;
 }): CommandHandlers {
   const { controller, store, settings, translation, llm, shell } = deps;
   return {
@@ -56,6 +69,7 @@ export function createCommandHandlers(deps: {
     'meetings.delete': (id) => {
       // Translation still running for this meeting would write into rows that are about to go.
       translation.cancelMeeting(id);
+      deps.afterMeeting.cancelMeeting(id); // a notes run for it stops too
       return controller.deleteMeeting(id);
     },
     'settings.get': () => settings.view(),
@@ -84,5 +98,16 @@ export function createCommandHandlers(deps: {
     'translation.cancelAll': (id) => translation.cancelAll(id),
     'llm.getStatus': () => llm.status(),
     'llm.test': () => llm.test(),
+    /* ---- M3 "After the meeting" ---- */
+    'bookmarks.add': deps.afterMeeting['bookmarks.add'],
+    'bookmarks.update': deps.afterMeeting['bookmarks.update'],
+    'bookmarks.remove': deps.afterMeeting['bookmarks.remove'],
+    'notes.get': deps.afterMeeting['notes.get'],
+    'notes.generate': deps.afterMeeting['notes.generate'],
+    'notes.cancel': deps.afterMeeting['notes.cancel'],
+    'notes.copy': deps.afterMeeting['notes.copy'],
+    'notes.export': deps.afterMeeting['notes.export'],
+    'meetings.search': deps.afterMeeting['meetings.search'],
+    /* ---- end "After the meeting" ---- */
   };
 }

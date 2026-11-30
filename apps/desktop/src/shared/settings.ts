@@ -45,6 +45,13 @@ export type Settings = {
   /** Global shortcuts; see `hotkeys.ts`. Always a complete table. */
   hotkeys: HotkeySettings;
   /* ---- end workstream G ---- */
+
+  /* ---- M3 "After the meeting": meeting notes ---- */
+  /** Write meeting notes by themselves when a live meeting ends. Each run uses the Claude plan or key. */
+  autoNotes: boolean;
+  /** Also write the notes in the language the meeting was held in, when that is not "my language". */
+  notesAlsoInMeetingLang: boolean;
+  /* ---- end "After the meeting" ---- */
 };
 
 /** Claude access backends behind the one `LlmClient` interface (TECH_DESIGN, "Claude access"). Added in M2-F. */
@@ -131,6 +138,10 @@ export const DEFAULT_SETTINGS: Settings = {
   overlayHideFromCapture: true,
   hotkeys: DEFAULT_HOTKEYS,
   /* ---- end workstream G ---- */
+  /* ---- M3 "After the meeting" ---- */
+  autoNotes: true,
+  notesAlsoInMeetingLang: false,
+  /* ---- end "After the meeting" ---- */
 };
 
 /**

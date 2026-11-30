@@ -7,6 +7,8 @@
  *  - `speakers.is_self` / `speakers.ordinal`: default labels without assuming a UI language.
  *  - `meetings.audio_dir`: where kept raw audio lives (`keepRawAudio`).
  *  - `keypoints.lang`: the state is stored per rendering language.
+ *  - `meetings.mode`: 'live' or 'replay' (NULL for meetings saved before it was recorded).
+ *  - `notes.updated_at`: when the notes in that language were written.
  *  - `meetings.last_alive_at`: heartbeat of a running session, so a meeting cut
  *    short by a crash still gets a sensible end time.
  *
@@ -127,5 +129,10 @@ export const MIGRATIONS: readonly string[] = [
   `,
   /* 2 */ `
   ALTER TABLE meetings ADD COLUMN last_alive_at INTEGER;
+  `,
+  /* 3: M3 "After the meeting". How a meeting was produced (live or replay; NULL for older rows),
+        and when its notes were written. */ `
+  ALTER TABLE meetings ADD COLUMN mode TEXT;
+  ALTER TABLE notes ADD COLUMN updated_at INTEGER;
   `,
 ];

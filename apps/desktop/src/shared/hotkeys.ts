@@ -7,7 +7,7 @@
  * Settings screen records and displays them). No Electron or DOM import.
  */
 
-/** `bookmark` is reserved for M3: it has a place in the settings but is never registered. */
+/** `bookmark` became available in M3 ("After the meeting"). */
 export const HOTKEY_ACTIONS = ['toggleSession', 'toggleOverlay', 'translateLatest', 'bookmark'] as const;
 export type HotkeyAction = (typeof HOTKEY_ACTIONS)[number];
 
@@ -22,7 +22,7 @@ export const HOTKEY_INFO: Record<HotkeyAction, HotkeyInfo> = {
   toggleSession: { label: 'Start or stop listening', description: 'Starts a meeting with your default meeting type, or stops the one in progress.', available: true },
   toggleOverlay: { label: 'Show or hide the overlay', description: 'The small always-on-top caption strip.', available: true },
   translateLatest: { label: 'Translate the latest turn', description: 'Switches the most recent turn to your language, or back.', available: true },
-  bookmark: { label: 'Bookmark this moment', description: 'Coming in a later version.', available: false },
+  bookmark: { label: 'Bookmark this moment', description: 'Marks "this matters" at the current point of the meeting; it shows in the transcript and in the notes.', available: true },
 };
 
 /** null = no shortcut for that action. */
@@ -33,7 +33,7 @@ export const DEFAULT_HOTKEYS: HotkeySettings = {
   toggleSession: 'Control+Alt+S',
   toggleOverlay: 'Control+Alt+O',
   translateLatest: 'Control+Alt+T',
-  bookmark: null,
+  bookmark: 'Control+Alt+B',
 };
 
 const MODIFIERS = ['Control', 'Alt', 'Shift', 'Command'] as const;

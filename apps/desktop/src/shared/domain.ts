@@ -114,7 +114,8 @@ export type KeyPointsState = {
   actionItems: ActionItem[];
 };
 
-export type Bookmark = { meetingId: MeetingId; atMs: number; label: string };
+/** `id` is set on every bookmark read from the store (added in M3, to edit and remove one). */
+export type Bookmark = { meetingId: MeetingId; atMs: number; label: string; id?: number };
 export type GlossaryEntry = { id: string; term: string; note: string };
 export type MeetingNotes = { meetingId: MeetingId; lang: LangCode; markdown: string };
 
@@ -128,6 +129,8 @@ export type MeetingDetail = {
   turns: TurnWithUtterances[];
   /** All stored translations for this meeting's utterances, any language. */
   translations: Translation[];
+  /** The meeting's bookmarks, in time order. Added in M3; absent from older producers. */
+  bookmarks?: Bookmark[];
 };
 
 /**

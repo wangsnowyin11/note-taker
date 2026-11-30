@@ -9,6 +9,19 @@
  * request fields. Never rename, remove or re-type an existing one.
  */
 import type { DisplayLang, Meeting, MeetingDetail, MeetingId, Scenario, SessionSnapshot, SpeakerKey, TurnId } from './domain';
+import type {
+  AddBookmarkRequest,
+  AfterMeetingUiEvent,
+  ExportNotesRequest,
+  ExportNotesResult,
+  GenerateNotesRequest,
+  NotesView,
+  RemoveBookmarkRequest,
+  SearchRequest,
+  SearchResults,
+  StoredBookmark,
+  UpdateBookmarkRequest,
+} from './afterMeeting';
 import type { AppEvent } from './events';
 import type { HotkeyStatus } from './hotkeys';
 import type { LangCode, SourceLangSetting } from './lang';
@@ -89,11 +102,13 @@ export type OverlayState = { visible: boolean };
  */
 export const IPC_UI_CHANNEL = 'nt:ui';
 export type UiEvent =
+  /* M3 "After the meeting": bookmarks changed, notes progress. */
+  | AfterMeetingUiEvent
   /** Settings were changed (in any window, or by main). Complete new view. */
   | { type: 'settings.changed'; view: SettingsView }
   /** The overlay was shown or hidden. */
   | { type: 'overlay.state'; state: OverlayState };
-export const UI_EVENT_TYPES = ['settings.changed', 'overlay.state'] as const satisfies readonly UiEvent['type'][];
+export const UI_EVENT_TYPES = ['settings.changed', 'overlay.state', 'bookmarks.changed', 'notes.progress'] as const satisfies readonly UiEvent['type'][];
 /* ---- end workstream G ---- */
 
 export type CommandMap = {
@@ -174,6 +189,24 @@ export type CommandMap = {
   'llm.getStatus': { req: void; res: LlmStatus };
   /** "Test connection": one tiny real request through the selected backend. M2-F. */
   'llm.test': { req: void; res: LlmTestResult };
+
+  /* ---- M3 "After the meeting": bookmarks, notes, history search ---- */
+  /** Marks a moment. With an empty request: now, in the meeting in session. Emits `bookmarks.changed`. */
+  'bookmarks.add': { req: AddBookmarkRequest; res: StoredBookmark };
+  'bookmarks.update': { req: UpdateBookmarkRequest; res: StoredBookmark };
+  'bookmarks.remove': { req: RemoveBookmarkRequest; res: void };
+  /** Stored notes of a meeting in every language, and any run in progress. */
+  'notes.get': { req: MeetingId; res: NotesView };
+  /** Writes (or rewrites) the notes in one language. Progress arrives as `notes.progress`. Calls the model. */
+  'notes.generate': { req: GenerateNotesRequest; res: void };
+  'notes.cancel': { req: GenerateNotesRequest; res: void };
+  /** Copies the notes (and optionally the transcript) to the clipboard as Markdown. */
+  'notes.copy': { req: ExportNotesRequest; res: void };
+  /** Saves the same Markdown to a file the user picks in a save dialog. */
+  'notes.export': { req: ExportNotesRequest; res: ExportNotesResult };
+  /** Searches titles, transcript text and stored translations of every meeting. */
+  'meetings.search': { req: SearchRequest; res: SearchResults };
+  /* ---- end "After the meeting" ---- */
 };
 
 export type CommandName = keyof CommandMap;
@@ -208,6 +241,17 @@ export const COMMAND_NAMES = [
   'hotkeys.setSuspended',
   'window.showMain',
   /* ---- end workstream G ---- */
+  /* ---- M3 "After the meeting" ---- */
+  'bookmarks.add',
+  'bookmarks.update',
+  'bookmarks.remove',
+  'notes.get',
+  'notes.generate',
+  'notes.cancel',
+  'notes.copy',
+  'notes.export',
+  'meetings.search',
+  /* ---- end "After the meeting" ---- */
 ] as const satisfies readonly CommandName[];
 
 /** IPC channel names. Internal to preload and main; the renderer never sees them. */
@@ -293,4 +337,21 @@ export type NoteTakerApi = {
     subscribe(listener: (event: UiEvent) => void): Unsubscribe;
   };
   /* ---- end workstream G ---- */
+  /* ---- M3 "After the meeting" ---- */
+  bookmarks: {
+    add(req?: AddBookmarkRequest): Promise<StoredBookmark>;
+    update(req: UpdateBookmarkRequest): Promise<StoredBookmark>;
+    remove(req: RemoveBookmarkRequest): Promise<void>;
+  };
+  notes: {
+    get(meetingId: MeetingId): Promise<NotesView>;
+    generate(req: GenerateNotesRequest): Promise<void>;
+    cancel(req: GenerateNotesRequest): Promise<void>;
+    copy(req: ExportNotesRequest): Promise<void>;
+    export(req: ExportNotesRequest): Promise<ExportNotesResult>;
+  };
+  search: {
+    meetings(req: SearchRequest): Promise<SearchResults>;
+  };
+  /* ---- end "After the meeting" ---- */
 };

@@ -125,6 +125,10 @@ function sanitize(input: Record<string, unknown>, onInvalid: 'default' | 'throw'
     overlayHideFromCapture: pick('overlayHideFromCapture', (v) => typeof v === 'boolean'),
     hotkeys: sanitizeHotkeys(input.hotkeys, onInvalid),
     /* ---- end workstream G ---- */
+    /* ---- M3 "After the meeting" ---- */
+    autoNotes: pick('autoNotes', (v) => typeof v === 'boolean'),
+    notesAlsoInMeetingLang: pick('notesAlsoInMeetingLang', (v) => typeof v === 'boolean'),
+    /* ---- end "After the meeting" ---- */
   };
 }
 
