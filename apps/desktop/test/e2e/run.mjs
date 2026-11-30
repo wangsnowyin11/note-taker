@@ -924,6 +924,201 @@ try {
     assert(seen.meetings === before, `meetings ${before} -> ${seen.meetings}`);
     assert(/replay log could not be played/.test(await main.page(`return T.describe().tray.statusLabel;`)), 'the menu-bar item does not name the replay failure');
   });
+
+  /* ------------------------------------------------ M3-H: key points and "Catch me up" */
+  // Each check launches the app itself, so any one of them can be run alone with --only.
+  const english = join(root, 'fixtures/replay/english-3-speakers.jsonl');
+  const insightsLog = () => {
+    const file = join(userData, 'insights-latency.jsonl');
+    return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
+  };
+  const sentences = `document.querySelectorAll('.sentence').length`;
+  const kpItems = `[...document.querySelectorAll('.kp-item')].map((li) => ({ id: li.dataset.itemId, text: li.textContent, top: Math.round(li.getBoundingClientRect().top) }))`;
+  const startInsightsRun = async (speed, extraEnv = {}) => {
+    await relaunch({ NOTE_TAKER_REPLAY: english, NOTE_TAKER_REPLAY_SPEED: String(speed), ...extraEnv });
+    await page(`await ${api}.settings.set({ preferredLang: 'zh-Hans', keyPointsBackground: false, catchUpMinutes: 2 });`);
+    await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening' && ${sentences} >= 6;`, 'the replay to be under way', 40000);
+    return page(`return (await ${api}.session.getState()).meetingId;`);
+  };
+
+  await check('key points: nothing is summarized while the panel is closed; opening it mid-meeting catches up; a failure offers "Try again"; Stop adds the rest without moving what was there', async () => {
+    const before = insightsLog().length;
+    // The first key-points request of this run fails once; the second answer is unusable once (and is asked for again).
+    const meetingId = await startInsightsRun(5, { NOTE_TAKER_FAKE_INSIGHTS_FAIL_ONCE: 'launch date', NOTE_TAKER_FAKE_INSIGHTS_BAD_ONCE: 'launch date' });
+    const closed = await page(`return { open: document.querySelector('[data-testid=key-points-panel]').dataset.open, stored: (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints };`);
+    assert(closed.open === 'false' && closed.stored === null, `collapsed by default, nothing stored: ${JSON.stringify(closed)}`);
+    assert(insightsLog().length === before, 'a summary was requested while the panel was closed');
+
+    await page(`document.querySelector('[data-testid=key-points-panel] .side-panel-toggle').click(); return true;`);
+    await until(`return document.querySelector('[data-testid=key-points-error]')?.dataset.errorCode === 'overloaded';`, 'the error state after the failed first update');
+    const failed = await page(`return { text: document.querySelector('[data-testid=key-points-error]').textContent, items: document.querySelectorAll('.kp-item').length, stored: (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints };`);
+    assert(/Try again/.test(failed.text) && failed.items === 0 && failed.stored === null, JSON.stringify(failed));
+
+    await page(`[...document.querySelectorAll('[data-testid=key-points-error] button')].find((b) => b.textContent === 'Try again').click(); return true;`);
+    await until(`return document.querySelectorAll('.kp-item').length >= 2 && !document.querySelector('[data-testid=key-points-error]');`, 'key points after "Try again"');
+    const first = await page(`return { items: ${kpItems}, heads: [...document.querySelectorAll('.kp-section h3')].map((h) => h.textContent), lang: document.querySelector('[data-testid=key-points-lists]').lang,
+      updated: document.querySelector('[data-testid=key-points-updated]').textContent, speakerClass: document.querySelector('.kp-speaker').className };`);
+    assert(first.items.every((i) => i.text.startsWith('⟦zh-Hans⟧')) && first.lang === 'zh-Hans', `not in my language: ${JSON.stringify(first.items)}`);
+    assert(first.heads.includes('Decisions') && first.heads.includes('Action items') && first.heads.some((h) => /^(Speaker \d|Me)$/.test(h)), `sections: ${first.heads}`);
+    assert(/^Updated \d/.test(first.updated) && /speaker-(self|\d)/.test(first.speakerClass), JSON.stringify(first));
+    const log = insightsLog().slice(before).filter((e) => e.kind === 'key-points');
+    assert(log.length === 2 && log[0].outcome === 'overloaded' && log[1].outcome === 'ok' && log[1].requests === 2, `failed once, then unusable once and repaired: ${JSON.stringify(log.map((e) => [e.reason, e.outcome, e.requests]))}`);
+    assert(!JSON.stringify(log).includes('launch'), 'the latency log holds transcript text');
+
+    // A rename shows in the panel without a new summary.
+    const speakerKey = await page(`return document.querySelector('.kp-section[data-speaker]').dataset.speaker;`);
+    await page(`await ${api}.speakers.rename({ meetingId: ${JSON.stringify(meetingId)}, speakerKey: ${JSON.stringify(speakerKey)}, displayName: 'Priya' }); return true;`);
+    await until(`return document.querySelector('.kp-section[data-speaker] h3').textContent === 'Priya';`, 'the renamed speaker in the panel');
+
+    // The replay plays to its end; Stop makes the final update.
+    await until(`return (await ${api}.session.getState()).status === 'idle' && (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints?.behind === 0
+      && document.querySelector('[data-testid=key-points-panel]').dataset.updating === 'false';`, 'the final update at Stop', 60000);
+    const last = await page(`return { items: ${kpItems}, total: ${sentences} };`);
+    assert(last.items.length > first.items.length, `Stop added nothing: ${first.items.length} -> ${last.items.length}`);
+    const ids = last.items.map((i) => i.id);
+    assert(new Set(ids).size === ids.length, `an id is used twice: ${ids}`);
+    // Every item that was there is still there with the same text, and in the same order.
+    const kept = last.items.filter((i) => first.items.some((f) => f.id === i.id));
+    assert(JSON.stringify(kept.map((i) => [i.id, i.text])) === JSON.stringify(first.items.map((i) => [i.id, i.text])), `existing items changed: ${JSON.stringify(first.items)} -> ${JSON.stringify(kept)}`);
+    // Stored, and what is stored is what the panel shows.
+    const stored = await page(`const k = (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints; const s = k.state;
+      return { lang: k.lang, ids: [...Object.values(s.speakers).flatMap((v) => v.points), ...s.decisions, ...s.actionItems].map((i) => i.id), sources: [...Object.values(s.speakers).flatMap((v) => v.points), ...s.decisions, ...s.actionItems].every((i) => i.sourceUtteranceIds.length > 0) };`);
+    assert(stored.lang === 'zh-Hans' && stored.sources && JSON.stringify(stored.ids) === JSON.stringify(ids), `stored ${JSON.stringify(stored)} vs shown ${ids}`);
+  });
+
+  await check('key points: a click on an item shows its sentence in the transcript; on a narrow window the panel is a sheet that takes no width from the captions; a saved meeting shows the stored points', async () => {
+    const meetingId = await startInsightsRun(20);
+    await page(`document.querySelector('[data-testid=key-points-panel] .side-panel-toggle').click(); return true;`);
+    await until(`return (await ${api}.session.getState()).status === 'idle' && document.querySelectorAll('.kp-item .kp-link').length >= 3
+      && document.querySelector('[data-testid=key-points-panel]').dataset.updating === 'false';`, 'the key points of the finished replay', 40000);
+
+    // The first item is about an early sentence; the list is at its end.
+    await page(`const list = document.querySelector('.captions-scroll'); list.scrollTop = list.scrollHeight; return true;`);
+    const source = await page(`const k = (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints.state; const first = Object.values(k.speakers)[0].points[0];
+      document.querySelector('.kp-item[data-item-id="' + first.id + '"] .kp-link').click(); return first.sourceUtteranceIds[0];`);
+    await until(`return !!document.querySelector('.sentence-focus');`, 'the source sentence to be highlighted');
+    const shown = await page(`const el = document.querySelector('.sentence-focus'); const r = el.getBoundingClientRect(); const view = document.querySelector('.captions-scroll').getBoundingClientRect();
+      return { id: el.dataset.utteranceId, inView: r.top >= view.top && r.bottom <= view.bottom, count: document.querySelectorAll('.sentence-focus').length };`);
+    assert(shown.id === source && shown.inView && shown.count === 1, JSON.stringify({ shown, source }));
+    await until(`return !document.querySelector('.sentence-focus');`, 'the highlight to fade');
+
+    // Wide window: the panel is a column beside the captions. Narrow: a sheet over them, and the captions keep their width.
+    const widths = async () => page(`const p = document.querySelector('[data-testid=key-points-panel]'); return { captions: Math.round(document.querySelector('.live-captions').getBoundingClientRect().width),
+      panel: Math.round(p.getBoundingClientRect().width), position: getComputedStyle(p).position, window: window.innerWidth, pageWidth: document.documentElement.scrollWidth };`);
+    const toggle = () => page(`document.querySelector('[data-testid=key-points-panel] .side-panel-toggle').click(); return true;`);
+    await main.page(`fullWin().setSize(1000, 700); return true;`);
+    await until(`return window.innerWidth === 1000;`, 'the window to be 1000 wide');
+    const wideOpen = await widths();
+    assert(wideOpen.position !== 'absolute' && wideOpen.panel >= 240 && wideOpen.captions >= 520 && wideOpen.captions + wideOpen.panel === wideOpen.window, `wide: ${JSON.stringify(wideOpen)}`);
+    await main.page(`fullWin().setSize(600, 700); return true;`);
+    await until(`return window.innerWidth === 600;`, 'the window to be 600 wide');
+    const narrowOpen = await widths();
+    await toggle();
+    const narrowClosed = await widths();
+    await toggle();
+    assert(narrowOpen.position === 'absolute' && narrowOpen.panel >= 240, `narrow, open: ${JSON.stringify(narrowOpen)}`);
+    assert(narrowOpen.captions === narrowClosed.captions && narrowClosed.captions >= 520 && narrowOpen.pageWidth === 600, `the sheet changed the caption width: ${JSON.stringify({ narrowOpen, narrowClosed })}`);
+    await main.page(`fullWin().setSize(980, 720); return true;`);
+
+    // The saved meeting: the same points, from the store, with no new request.
+    const before = insightsLog().length;
+    const live = await page(`return ${kpItems}.map((i) => i.text);`);
+    await page(`[...document.querySelectorAll('.tab')].find((b) => b.textContent === 'Meetings').click(); return true;`);
+    await until(`return document.querySelectorAll('[data-testid=meeting-item] .meeting-open').length > 0;`, 'the meetings list');
+    await page(`document.querySelector('[data-testid=meeting-item] .meeting-open').click(); return true;`);
+    await until(`return !!document.querySelector('.transcript-page [data-testid=key-points-panel]') && ${sentences} > 0;`, 'the saved transcript');
+    assert((await page(`return document.querySelector('[data-testid=key-points-panel]').dataset.open;`)) === 'false', 'the panel of a saved meeting is not collapsed by default');
+    await toggle();
+    await until(`return document.querySelectorAll('.kp-item').length > 0;`, 'the stored key points');
+    const saved = await page(`return { items: ${kpItems}.map((i) => i.text), offer: [...document.querySelectorAll('.kp-offer button')].map((b) => b.textContent), updated: document.querySelector('[data-testid=key-points-updated]').textContent };`);
+    assert(JSON.stringify(saved.items) === JSON.stringify(live) && saved.offer.length === 0 && /^Updated \d/.test(saved.updated), JSON.stringify({ saved, live }));
+    await sleep(300);
+    assert(insightsLog().length === before, 'opening a saved meeting asked the model for something');
+  });
+
+  await check('catch me up: one press gives a streamed summary of the last minutes above the captions, linked to its sentences, with the panel closed; first text under 1.5 s, complete under 4 s; the hotkey does the same', async () => {
+    const before = insightsLog().length;
+    const meetingId = await startInsightsRun(1);
+    await until(`return ${sentences} >= 8;`, 'a few more sentences', 60000);
+    assert((await page(`return document.querySelector('[data-testid=key-points-panel]').dataset.open;`)) === 'false', 'the panel is open');
+    assert(!(await page(`return document.querySelector('[data-testid=catch-up-button]').disabled;`)), 'the button is disabled during a meeting with captions');
+
+    // Time from the click to the first summary text and to the finished card, sampled every frame in the page.
+    const timing = await page(`const t0 = performance.now(); let first = null;
+      document.querySelector('[data-testid=catch-up-button]').click();
+      for (;;) {
+        await new Promise(requestAnimationFrame);
+        const card = document.querySelector('[data-testid=catch-up-card]');
+        if (first === null && card?.querySelector('.catch-up-list li')?.textContent) first = performance.now() - t0;
+        if (card?.dataset.status === 'done' || card?.dataset.status === 'failed') return { first, done: performance.now() - t0, status: card.dataset.status };
+        if (performance.now() - t0 > 8000) return { first, done: null, status: card?.dataset.status ?? 'none' };
+      }`);
+    assert(timing.status === 'done' && timing.first !== null && timing.first < 1500 && timing.done < 4000, `timing: ${JSON.stringify(timing)}`);
+
+    const card = await page(`const c = document.querySelector('[data-testid=catch-up-card]').getBoundingClientRect(); const list = document.querySelector('.captions-scroll'); const l = list.getBoundingClientRect();
+      const lines = [...document.querySelectorAll('.turn-text')]; const lastLine = lines.at(-1).getBoundingClientRect();
+      return { bullets: [...document.querySelectorAll('.catch-up-list li')].map((li) => li.textContent), links: document.querySelectorAll('.catch-up-list .kp-link').length, lang: document.querySelector('.catch-up-list').lang,
+        above: c.bottom <= l.top + 0.5, lastLineVisible: lastLine.bottom <= l.bottom + 1 && lastLine.top >= c.bottom, atLiveEdge: list.scrollHeight - list.scrollTop - list.clientHeight < 2,
+        head: document.querySelector('.catch-up-head').textContent };`);
+    assert(card.bullets.length >= 3 && card.bullets.length <= 5 && card.bullets.every((b) => b.startsWith('⟦zh-Hans⟧') && !/\[\d/.test(b)) && card.lang === 'zh-Hans', `bullets: ${JSON.stringify(card)}`);
+    assert(card.links === card.bullets.length && /last 2 minutes/.test(card.head), JSON.stringify(card));
+    assert(card.above && card.lastLineVisible && card.atLiveEdge, `the card covers captions or moved the live edge: ${JSON.stringify(card)}`);
+
+    // No key points were made for it, and the log has the request without any text.
+    const log = insightsLog().slice(before);
+    assert(log.length === 1 && log[0].kind === 'catch-up' && log[0].reason === 'button' && log[0].outcome === 'ok' && log[0].firstTextMs < 1500 && log[0].completeMs < 4000, JSON.stringify(log));
+    assert((await page(`return (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints;`)) === null, 'key points were made although the panel is closed');
+
+    // A bullet leads to its sentence.
+    await page(`document.querySelector('.catch-up-list .kp-link').click(); return true;`);
+    await until(`return !!document.querySelector('.sentence-focus');`, 'the bullet\'s sentence to be highlighted');
+    await page(`document.querySelector('.catch-up-close').click(); return true;`);
+    await until(`return !document.querySelector('[data-testid=catch-up-card]');`, 'the card to close');
+
+    // The global hotkey.
+    const hotkey = await main.page(`const h = T.describe().hotkeys.find((x) => x.action === 'catchUp'); T.simulate({ hotkey: 'catchUp' }); return h;`);
+    assert(hotkey.state === 'registered' && hotkey.accelerator === 'Control+Alt+C', JSON.stringify(hotkey));
+    await until(`return document.querySelector('[data-testid=catch-up-card]')?.dataset.status === 'done';`, 'the summary from the hotkey');
+    assert(insightsLog().slice(before).at(-1).reason === 'hotkey', 'the hotkey request was not logged as one');
+    await stop();
+  });
+
+  await check('catch me up in the overlay: the strip grows upward for the card and shrinks back; the caption lines do not move on screen', async () => {
+    await startInsightsRun(1);
+    await page(`await ${api}.overlay.setVisible(true); return true;`);
+    const strip = await overlayWindow();
+    try {
+      await strip.until(`return !!document.querySelector('[data-testid=overlay]') && document.querySelectorAll('.sentence').length > 0;`, 'captions in the overlay');
+      // Somewhere with room above, at a known size.
+      await main.page(`const w = overlayWin(); const area = E.screen.getDisplayMatching(w.getBounds()).workArea; w.setBounds({ x: area.x + 40, y: area.y + area.height - 260, width: 700, height: 150 }); return true;`);
+      await sleep(600);
+      const measure = () => main.page(`const b = overlayWin().getBounds(); return { ...b, bottom: b.y + b.height, extra: T.describe().overlay.cardExtra };`);
+      const lastLineFromBottom = () => strip.page(`const t = [...document.querySelectorAll('.overlay-turn')].at(-1).getBoundingClientRect(); return Math.round(window.innerHeight - t.bottom);`);
+      const before = { bounds: await measure(), line: await lastLineFromBottom() };
+
+      await strip.page(`document.querySelector('[data-slot=catch-up] button').click(); return true;`);
+      await strip.until(`return document.querySelector('[data-testid=catch-up-card]')?.dataset.status === 'done';`, 'the summary in the overlay');
+      const during = { bounds: await measure(), line: await lastLineFromBottom(), card: await strip.page(`const c = document.querySelector('.overlay-card').getBoundingClientRect(); const caps = document.querySelector('.overlay-captions').getBoundingClientRect();
+        return { height: Math.round(c.height), aboveCaptions: c.bottom <= caps.top + 0.5, bullets: document.querySelectorAll('.catch-up-list li').length, links: document.querySelectorAll('.catch-up-list button').length, captionsHeight: Math.round(caps.height) };`) };
+      assert(during.bounds.height === before.bounds.height + 150 && during.bounds.bottom === before.bounds.bottom && during.bounds.extra === 150, `the window did not grow upward by the card: ${JSON.stringify({ before: before.bounds, during: during.bounds })}`);
+      assert(during.card.height === 150 && during.card.aboveCaptions && during.card.bullets >= 3 && during.card.links === 0, JSON.stringify(during.card));
+      assert(Math.abs(during.line - before.line) <= 1, `the newest caption line moved: ${before.line} -> ${during.line} px from the bottom`);
+
+      await strip.page(`document.querySelector('.catch-up-close').click(); return true;`);
+      await strip.until(`return !document.querySelector('[data-testid=catch-up-card]');`, 'the card to close');
+      await sleep(300);
+      const after = await measure();
+      assert(after.height === before.bounds.height && after.y === before.bounds.y && after.extra === 0, `the window did not go back to its size: ${JSON.stringify({ before: before.bounds, after })}`);
+      // The grown size was never remembered as the overlay's own.
+      await sleep(600);
+      const saved = JSON.parse(readFileSync(join(userData, 'overlay-window.json'), 'utf8'));
+      assert(Object.values(saved.byDisplay).every((r) => r.height === before.bounds.height), `saved overlay size: ${JSON.stringify(saved.byDisplay)}`);
+    } finally {
+      strip.close();
+      await page(`await ${api}.overlay.setVisible(false); return true;`);
+      await stop();
+    }
+  });
 } finally {
   full.close();
   main.close();

@@ -13,6 +13,8 @@ src/
                         "Translate all" progress                                 (test/rendererState.test.ts)
     app.ts              session snapshot + the live meeting's transcript
     useLiveSession.ts   the hooks both windows share: session + transcript, settings, overlay visibility
+    insights.ts         pure reducer: key points and the catch-up card of one meeting  (test/insightsState.test.ts)
+    useInsights.ts      the hook around it: the `keypoints.open` subscription, catch-up, refresh
   components/
     CaptionList.tsx     virtualized list, follow / pause / jump to live
     TurnRow.tsx         one turn: label, time, translate button, sentences (source or translation), in-progress line
@@ -23,7 +25,8 @@ src/
     SettingsView.tsx    languages, default scenario, keep raw audio, Claude connection (status, test), write-only API keys
     MeetingsView.tsx    past meetings, delete with confirmation
     MeetingTranscript.tsx  a saved meeting, read-only, in the same CaptionList; "Translate all" bar
-    KeyPointsPanel.tsx  empty shell of the M3 side panel
+    KeyPointsPanel.tsx  the key-points side panel: per-speaker bullets, decisions, action items (M3-H)
+    CatchUp.tsx         the "Catch me up" button and its card (full window and overlay) (M3-H)
     OverlaySettings.tsx Settings > Overlay and Settings > Shortcuts (records a global hotkey)
   overlay/
     OverlayApp.tsx      the compact overlay window: the same page on `#overlay` (see main.tsx)
@@ -82,12 +85,53 @@ CSS variable set here from the settings.
 | Feature | Place | Today |
 |---|---|---|
 | M2 translate button | `.turn-slot` at the right of each turn header (`TurnRow.tsx`) | **built (M2-F)**, see "Translation" below |
-| M3 key points | `KeyPointsPanel` to the right of the captions (`App.tsx`) | not rendered; `FEATURES.keyPointsPanel` shows the collapsible shell |
-| M3 Catch me up / Ask | `.session-bar-slot` in the bottom bar (`SessionBar.tsx`); in the overlay, `.overlay-slot` in its bar (`OverlayApp.tsx`) | empty |
+| M3 key points | `KeyPointsPanel` to the right of the captions (`App.tsx`, and `MeetingTranscript.tsx` for a saved meeting) | **built (M3-H)**, see "Key points and Catch me up" below |
+| M3 Catch me up / Ask | `.session-bar-slot` in the bottom bar (`SessionBar.tsx`, prop `assist`); in the overlay, `.overlay-slot` in its bar (`OverlayApp.tsx`) | **Catch me up built (M3-H)**; Ask goes next to it in the `assist` fragment in `App.tsx` |
 | M3 explain a sentence | each sentence is a `span.sentence[data-utterance-id]` | no handler |
 
-Opening the key-points panel narrows the caption column, which re-wraps caption text once. If that
-is not acceptable in M3, give the caption column a fixed width instead of `flex: 1`.
+Opening the key-points panel narrows the caption column on a wide window, which re-wraps caption
+text once. Below 860 px the panel is a sheet over the captions and nothing re-wraps.
+
+## Key points and Catch me up (M3-H)
+
+- **State.** `state/insights.ts` holds one meeting's key points and its catch-up card, built from
+  the `keypoints.*` and `catchup.*` events plus snapshots (`keypoints.open`, `meetings.get`). Every
+  action is idempotent; an older state never replaces a newer one; `fresh` names exactly the items
+  the last update added or reworded, and an unchanged item keeps its object, so its row is not
+  re-rendered. `useInsights(api, meetingId, panelOpen)` wraps it for the full window, the saved
+  transcript and the overlay.
+- **The panel is the cost switch.** Only while `panelOpen` is true does a window hold the
+  `keypoints.open` subscription that lets the main process summarize a running meeting. The full
+  window passes "open and on the live view", so a panel nobody can see costs nothing. Collapsed by
+  default, in every window, at every launch.
+- **Nothing reshuffles.** Items are drawn in the order of the state, and the state only appends
+  (the main process applies the model's changes as a patch; ids never change or get reused). A new
+  or reworded item fades in where it stands (`data-fresh`, paint only). A new item in an upper
+  section does push the sections below it down by its height: that is inherent in grouping by
+  speaker, and the panel's own scroll position is not touched.
+- **Layout.** At 860 px and wider the open panel is a column (`clamp(240px, 32%, 340px)`), which
+  leaves the captions at least 520 px. Narrower, the rail and the open panel sit over a 36 px strip
+  reserved at the right edge; the open panel is a sheet over the captions, whose width does not
+  change (checked by `npm run test:e2e`).
+- **Showing a source sentence.** `CaptionList` takes `focus={{ utteranceId, nonce }}`: it scrolls to
+  that sentence, stops following the live edge (as a scroll up by hand does), and adds the class
+  `sentence-focus` to the `span.sentence` for about two seconds. `TurnRow` is not involved. Key
+  points, catch-up bullets, and later Ask citations or search hits can all use it.
+- **The catch-up card** is a block in the flow at the top of the caption column, never an overlay:
+  it takes its height from the top of the list, and the list stays pinned to the newest line, so the
+  line being read does not move and is never covered. It stays until dismissed or replaced; a
+  summary still being written is cancelled by dismissing it. In the full window a bullet is a button
+  to its source sentence.
+- **In the overlay** the strip is too small for a card, so the window grows by a fixed 150 px
+  (`OVERLAY_CARD_HEIGHT`: a header and five lines) while a card is shown. It grows upward (the main
+  process moves the top edge; downward only if the strip is at the top of the screen), and the
+  captions are anchored to the bottom, so the caption lines stay where they are on screen. The card
+  is drawn only after the window has grown, the height is fixed so streaming text causes no further
+  resizing (a longer summary scrolls inside the card), dismissing gives the room back, and the grown
+  size is never saved as the overlay's size. Bullets are plain text there (no transcript to jump to).
+- **Not built: the panel-level switch to the meeting's language.** It is a second rendering of the
+  state by the model (TECH_DESIGN 3.5), so it is not cheap: it would double the cost of every update
+  while it is on. Left out; the store already keys key points by language, so it can be added.
 
 ## Translation (M2-F)
 
