@@ -161,12 +161,11 @@ const settle = (ms = 0): Promise<void> => act(async () => void (await new Promis
 /* ---------------------------------------------------------------- the panel */
 
 describe('KeyPointsPanel', () => {
-  const props = { onToggle: () => {}, speakers: SPEAKERS, hasTranscript: true, onRefresh: () => {}, onShowSource: () => {} };
+  const props = { speakers: SPEAKERS, hasTranscript: true, onRefresh: () => {}, onShowSource: () => {} };
 
-  it('is a narrow rail when collapsed: nothing of the key points is rendered', () => {
+  it('renders nothing of the key points while its tab does not show', () => {
     render(<KeyPointsPanel {...props} open={false} view={VIEW} mode="live" />);
-    const toggle = screen.getByRole('button', { name: 'Key points' });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('key-points-panel').dataset.open).toBe('false');
     expect(screen.queryByTestId('key-points-lists')).toBeNull();
     expect(screen.queryByText('发布推迟到第二季度')).toBeNull();
   });
@@ -319,19 +318,19 @@ describe('App: key points and catch-up', () => {
     expect(panel.getAttribute('data-open')).toBe('false');
     expect(api.insights.openKeyPoints).not.toHaveBeenCalled();
 
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
     expect(panel.getAttribute('data-open')).toBe('true');
     expect(api.insights.openKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
     expect(api.insights.closeKeyPoints).not.toHaveBeenCalled();
 
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
     expect(api.insights.closeKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
   });
 
   it('leaving the live view counts as closing the panel (no summaries for a panel nobody sees)', async () => {
     const { api } = fakeApi({ session: LISTENING, detail: DETAIL });
     await mount(api);
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Settings' })));
     expect(api.insights.closeKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Live' })));
@@ -341,7 +340,7 @@ describe('App: key points and catch-up', () => {
   it('shows the stored key points on opening, then updates as events arrive; a click on an item highlights its sentence', async () => {
     const { api, emit } = fakeApi({ session: LISTENING, detail: DETAIL, snapshot: { lang: ZH, state: STATE, updatedAt: Date.now() - 5_000, behind: 0 } });
     await mount(api);
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
     expect(screen.getByText('发布推迟到第二季度')).toBeTruthy();
     expect(document.querySelectorAll('.kp-item[data-fresh=true]')).toHaveLength(0);
 
@@ -359,10 +358,13 @@ describe('App: key points and catch-up', () => {
     expect(document.querySelector('[data-utterance-id=u1]')!.classList.contains('sentence-focus')).toBe(false);
   });
 
-  it('"Catch me up" is available once the meeting has captions, and shows a card above the captions that fills as text streams', async () => {
+  it('"Catch me up" is offered during a meeting with captions, and shows its card in the side region, which fills as text streams', async () => {
     const idle = fakeApi();
     await mount(idle.api);
-    expect((screen.getByTestId('catch-up-button') as HTMLButtonElement).disabled).toBe(true);
+    // No session: the bar holds only what starts a meeting (M3-D-10).
+    expect(screen.queryByTestId('catch-up-button')).toBeNull();
+    expect(screen.queryByTestId('ask-button')).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Catch me up' })).toBeNull();
     cleanup();
 
     const { api, emit } = fakeApi({ session: LISTENING, detail: DETAIL });
@@ -379,9 +381,10 @@ describe('App: key points and catch-up', () => {
     emit({ type: 'catchup.started', meetingId: M, requestId: 'c1', lang: ZH, minutes: 2, startedAt: 1 });
     const card = screen.getByTestId('catch-up-card');
     expect(card.dataset.status).toBe('streaming');
-    // In the caption column, before the list: it takes room, it does not lie over the captions.
-    expect(card.parentElement!.className).toBe('live-captions');
-    expect(card.nextElementSibling!.className).toBe('captions');
+    // In the side region, never in the caption column: opening or filling it moves no caption (M3-D-04).
+    expect(card.closest('.live-captions')).toBeNull();
+    expect(card.closest('[data-testid=side-region]')!.getAttribute('data-tab')).toBe('catchUp');
+    expect(document.querySelector('.live-captions')!.children).toHaveLength(1);
 
     emit({ type: 'catchup.delta', meetingId: M, requestId: 'c1', lang: ZH, minutes: 2, bullets: [{ text: '合同月底前', sourceUtteranceIds: [] }], done: false });
     emit({ type: 'catchup.delta', meetingId: M, requestId: 'c1', lang: ZH, minutes: 2, bullets: [{ text: '合同月底前签不了', sourceUtteranceIds: ['u2'] }], done: true });
@@ -392,7 +395,33 @@ describe('App: key points and catch-up', () => {
 
     fireEvent.click(within(card).getByRole('button', { name: 'Dismiss the summary' }));
     expect(screen.queryByTestId('catch-up-card')).toBeNull();
-    expect(api.insights.cancelCatchUp).not.toHaveBeenCalled(); // it was finished
+    // Told to the main process although it was finished: the card closes in the overlay too (M3-D-07).
+    expect(api.insights.cancelCatchUp).toHaveBeenCalledExactlyOnceWith(M);
+    expect(screen.getByTestId('side-region').getAttribute('data-open')).toBe('false');
+  });
+
+  it('the side region shows one thing at a time; the summarizer runs only while Key points is the one showing', async () => {
+    const { api } = fakeApi({ session: LISTENING, detail: DETAIL });
+    await mount(api);
+    const region = screen.getByTestId('side-region');
+    expect(region.getAttribute('data-open')).toBe('false');
+    await act(async () => void fireEvent.click(screen.getByTestId('ask-button')));
+    expect(region.getAttribute('data-tab')).toBe('ask');
+    expect(document.activeElement).toBe(screen.getByLabelText('Ask a question about this meeting'));
+    // Open on Ask is not open on Key points: nothing is summarized.
+    expect(api.insights.openKeyPoints).not.toHaveBeenCalled();
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    expect(region.getAttribute('data-tab')).toBe('keyPoints');
+    expect(api.insights.openKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Ask' })));
+    expect(api.insights.closeKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
+    // Ask is in the region, not over the captions (M3-D-03).
+    expect(screen.getByTestId('ask-panel').closest('[data-testid=side-region]')).toBe(region);
+    // The "Catch me up" tab is an action: with no summary on screen it asks for one.
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Catch me up' })));
+    expect(api.insights.catchUp).toHaveBeenCalledExactlyOnceWith({ meetingId: M });
+    fireEvent.keyDown(region, { key: 'Escape' });
+    expect(region.getAttribute('data-open')).toBe('false');
   });
 
   it('dismissing a summary that is still being written cancels it; a rejected request shows why', async () => {
@@ -430,7 +459,7 @@ describe('MeetingTranscript: stored key points', () => {
     const { api } = fakeApi({ detail: { ...ended, keyPoints: { lang: ZH, state: STATE, updatedAt: MEETING.startedAt + 50_000, behind: 0 } } });
     await mount(api, <MeetingTranscript meetingId={M} preferredLang={ZH} onBack={() => {}} />);
     expect(screen.queryByText('发布推迟到第二季度')).toBeNull(); // collapsed by default
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
     expect(screen.getByText('发布推迟到第二季度')).toBeTruthy();
     expect(screen.getByText('Sarah', { selector: 'h3' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Update' })).toBeNull();
@@ -444,7 +473,7 @@ describe('MeetingTranscript: stored key points', () => {
   it('a meeting without key points offers to make them, and makes none until asked', async () => {
     const { api } = fakeApi({ detail: { ...ended, keyPoints: null } });
     await mount(api, <MeetingTranscript meetingId={M} preferredLang={ZH} onBack={() => {}} />);
-    await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
     expect(api.insights.refreshKeyPoints).not.toHaveBeenCalled();
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Make key points' })));
     expect(api.insights.refreshKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
@@ -466,7 +495,7 @@ describe('OverlayApp: catch me up', () => {
     await act(async () => void fireEvent.click(button));
     expect(api.insights.catchUp).toHaveBeenCalledExactlyOnceWith({ meetingId: M });
 
-    emit({ type: 'catchup.started', meetingId: M, requestId: 'c1', lang: ZH, minutes: 2, startedAt: 1 });
+    emit({ type: 'catchup.started', meetingId: M, requestId: 'c1', lang: ZH, minutes: 2, startedAt: Date.now() });
     expect(api.insights.setOverlayCardHeight).toHaveBeenLastCalledWith(OVERLAY_CARD_HEIGHT);
     // The window has not grown yet: no card, so the caption lines are not squeezed.
     expect(screen.queryByTestId('catch-up-card')).toBeNull();
@@ -482,6 +511,25 @@ describe('OverlayApp: catch me up', () => {
     expect(within(card).queryByRole('button', { name: '合同月底前签不了' })).toBeNull(); // no transcript to jump to here
 
     await act(async () => void fireEvent.click(within(card).getByRole('button', { name: 'Dismiss the summary' })));
+    expect(screen.queryByTestId('catch-up-card')).toBeNull();
+    expect(api.insights.setOverlayCardHeight).toHaveBeenLastCalledWith(0);
+  });
+
+  it('M3-D-07: a card dismissed in the other window closes here, and an old one is not shown at all', async () => {
+    const { api, emit } = fakeApi({ session: LISTENING, detail: DETAIL });
+    await mount(api, <OverlayApp />);
+    const bullets = [{ text: '合同月底前签不了', sourceUtteranceIds: [] }];
+    emit({ type: 'catchup.started', meetingId: M, requestId: 'c1', lang: ZH, minutes: 2, startedAt: Date.now() });
+    await act(async () => void emit({ type: 'catchup.delta', meetingId: M, requestId: 'c1', lang: ZH, minutes: 2, bullets, done: true }));
+    expect(screen.getByTestId('catch-up-card')).toBeTruthy();
+    // What the main process sends to every window when the card is closed anywhere.
+    await act(async () => void emit({ type: 'catchup.failed', meetingId: M, requestId: 'c1', error: { code: 'aborted', message: 'Dismissed.' } }));
+    expect(screen.queryByTestId('catch-up-card')).toBeNull();
+    expect(api.insights.setOverlayCardHeight).toHaveBeenLastCalledWith(0);
+
+    // A finished summary from four minutes ago: no card, and no room asked for it.
+    emit({ type: 'catchup.started', meetingId: M, requestId: 'c2', lang: ZH, minutes: 2, startedAt: Date.now() - 4 * 60_000 });
+    await act(async () => void emit({ type: 'catchup.delta', meetingId: M, requestId: 'c2', lang: ZH, minutes: 2, bullets, done: true }));
     expect(screen.queryByTestId('catch-up-card')).toBeNull();
     expect(api.insights.setOverlayCardHeight).toHaveBeenLastCalledWith(0);
   });

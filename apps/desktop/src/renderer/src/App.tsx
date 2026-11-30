@@ -25,6 +25,7 @@ import { BookmarkButton } from './components/Bookmarks';
 import { MeetingTranscript, type MeetingTab } from './components/MeetingTranscript';
 import { PRIVACY_REMINDER, SessionBar } from './components/SessionBar';
 import { SettingsView } from './components/SettingsView';
+import { SideRegion, type SideTab } from './components/SideRegion';
 import { FEATURES } from './features';
 import { applyZoomAction } from './lib/captionZoom';
 import { failureMessage } from './lib/failures';
@@ -41,6 +42,8 @@ type View =
   | { name: 'meeting'; id: MeetingId; initial?: { tab?: MeetingTab; utteranceId?: string } }
   | { name: 'settings' };
 type StartOptions = { scenario: Scenario; title: string };
+/** What the side region of the live view can show; one at a time. */
+type LiveTab = 'keyPoints' | 'catchUp' | 'ask';
 
 const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 
@@ -51,8 +54,11 @@ function isTypingTarget(target: EventTarget | null): boolean {
 /**
  * The full window. Layout, top to bottom:
  *   top bar     Live / Meetings, the meeting title, Settings
- *   main        captions (always the largest thing) + the reserved key-points panel
- *   bottom bar  Start / Stop, reserved assist area, the listening indicator
+ *   main        captions (always the largest thing) + the side region: key points, catch-up, Ask
+ *   bottom bar  Start / Stop, the ways into the side region, the listening indicator
+ *
+ * The rule of the live view: nothing is ever inserted into the caption flow and nothing
+ * is drawn over the line being spoken. Everything on demand opens in the side region.
  */
 export function App(): React.JSX.Element {
   const api = useApi();
@@ -65,7 +71,8 @@ export function App(): React.JSX.Element {
   /** A command that was rejected outright (as opposed to a session that ended in `error`). */
   const [commandError, setCommandError] = useState<SessionError | null>(null);
   const [dismissed, setDismissed] = useState<SessionError | null>(null);
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [side, setSide] = useState<LiveTab | null>(null);
+  const [askFocus, setAskFocus] = useState(0);
   const lastStart = useRef<StartOptions | null>(null);
 
   const { session, live } = state;
@@ -187,8 +194,9 @@ export function App(): React.JSX.Element {
   const active = isSessionActive(session);
 
   /* ---- M3-H: key points and "Catch me up" ---- */
-  // The panel counts as open (and the summarizer as wanted) only while it is on screen.
-  const insights = useInsights(api, liveMeetingId, panelOpen && view.name === 'live', active);
+  // The key points count as open (and the summarizer as wanted) only while that tab is on
+  // screen: not when the side region shows the catch-up or Ask.
+  const insights = useInsights(api, liveMeetingId, side === 'keyPoints' && view.name === 'live', active);
   const [focus, setFocus] = useState<{ utteranceId: UtteranceId; nonce: number } | null>(null);
   const showSource = useCallback(
     (utteranceId: UtteranceId) => {
@@ -200,7 +208,17 @@ export function App(): React.JSX.Element {
   const catchUp = useCallback(() => {
     go({ name: 'live' });
     insights.catchUp();
+    setSide('catchUp');
   }, [go, insights.catchUp]);
+  // A summary asked for elsewhere (the hotkey, the overlay) opens its tab; a card that is
+  // closed (here or in the overlay) closes it.
+  const cardId = insights.state.catchUp?.requestId ?? null;
+  const seenCard = useRef(cardId);
+  useEffect(() => {
+    if (cardId === seenCard.current) return;
+    seenCard.current = cardId;
+    setSide((current) => (cardId ? 'catchUp' : current === 'catchUp' ? null : current));
+  }, [cardId]);
   const catchUpShortcut = settings?.settings.hotkeys.catchUp ?? null;
   /* ---- end M3-H ---- */
   const preferredLang = settings?.settings.preferredLang ?? DEFAULT_PREFERRED_LANG;
@@ -209,11 +227,19 @@ export function App(): React.JSX.Element {
   const shownError = error && error !== dismissed ? error : null;
   const defaultStart = { scenario: defaultScenario, title: '' };
 
-  /* ---- M3 assistant ---- */
-  // An Ask citation in a saved meeting: that page shows the sentence with its own (M3-H) scroll-to-source.
-  const [meetingFocus, setMeetingFocus] = useState<{ utteranceId: UtteranceId; nonce: number } | null>(null);
-  const askMeetingId = view.name === 'live' ? live.meetingId : view.name === 'meeting' ? view.id : null;
-  /* ---- end M3 assistant ---- */
+  const hasCaptions = turns.length > 0;
+  const canCatchUp = active && liveMeetingId !== null && hasCaptions;
+  const catchUpMinutes = settings?.settings.catchUpMinutes ?? DEFAULT_SETTINGS.catchUpMinutes;
+  const selectSide = (tab: LiveTab | null): void => {
+    // "Catch me up" is an action: with no summary on screen, pressing its tab asks for one.
+    if (tab === 'catchUp' && !insights.state.catchUp && canCatchUp) insights.catchUp();
+    setSide(tab);
+  };
+  const openAsk = (): void => {
+    go({ name: 'live' });
+    setSide('ask');
+    setAskFocus((n) => n + 1);
+  };
 
   const openMeeting = (id: MeetingId, target?: { utteranceId: string }): void => {
     // The meeting in session is shown live, not as a saved copy.
@@ -232,6 +258,91 @@ export function App(): React.JSX.Element {
   const notesFailed = notesEntries.find((entry) => entry.state === 'failed');
   const notesReady = notesEntries.some((entry) => entry.state === 'done' && entry.markdown !== '');
   /* ---- end "After the meeting" ---- */
+
+  const sideTabs: SideTab<LiveTab>[] = [
+    ...(FEATURES.keyPointsPanel
+      ? [
+          {
+            id: 'keyPoints' as const,
+            label: 'Key points',
+            hint: 'What each person said, decisions and action items',
+            content: (
+              <KeyPointsPanel
+                open={side === 'keyPoints'}
+                view={insights.state.keyPoints}
+                speakers={live.speakers}
+                mode={active ? 'live' : liveMeetingId ? 'ended' : 'none'}
+                hasTranscript={turns.some((turn) => turn.utterances.length > 0)}
+                onRefresh={insights.refreshKeyPoints}
+                onShowSource={showSource}
+              />
+            ),
+          },
+        ]
+      : []),
+    // Offered while a meeting runs; afterwards only as long as a summary is still on screen.
+    ...(active || insights.state.catchUp
+      ? [
+          {
+            id: 'catchUp' as const,
+            label: 'Catch me up',
+            hint: `A short summary of the last ${catchUpMinutes === 1 ? 'minute' : `${catchUpMinutes} minutes`}, in your language`,
+            content: (
+              <div className="catch-up-tab">
+                {insights.state.catchUp ? (
+                  <CatchUpCard catchUp={insights.state.catchUp} onDismiss={insights.dismissCatchUp} onRetry={catchUp} onShowSource={showSource} />
+                ) : (
+                  <p className="muted">{canCatchUp ? 'A short summary of the last minutes appears here.' : 'Available once the meeting has captions.'}</p>
+                )}
+                {canCatchUp && insights.state.catchUp && insights.state.catchUp.status !== 'streaming' && (
+                  <CatchUpButton enabled minutes={catchUpMinutes} label="Catch me up again" testId="catch-up-again" className="button button-quiet" onClick={catchUp} />
+                )}
+              </div>
+            ),
+          },
+        ]
+      : []),
+    {
+      id: 'ask' as const,
+      label: 'Ask',
+      hint: 'Ask a question about this meeting',
+      content: (
+        <AskPanel
+          showing={side === 'ask'}
+          focusNonce={askFocus}
+          meetingId={liveMeetingId}
+          hasText={hasCaptions}
+          preferredLang={preferredLang}
+          onCite={(citation) => showSource(citation.utteranceId)}
+        />
+      ),
+    },
+  ];
+  // M3: once the meeting has ended, the way to its notes. In the side region's strip, not in
+  // the caption column: the last thing said stays where it is (M3-D-02).
+  const notesNotice =
+    !active && live.meetingId && hasCaptions ? (
+      <div className="notes-bar" data-testid="notes-bar" data-state={notesWriting ? 'generating' : notesFailed ? 'failed' : notesReady ? 'done' : 'none'}>
+        <span role="status">
+          <span className="notes-long">
+            {notesWriting
+              ? 'The meeting has ended. Writing the notes…'
+              : notesFailed
+                ? `The notes could not be written. ${notesFailed.error?.message ?? ''}`
+                : notesReady
+                  ? 'The meeting has ended. Its notes are ready.'
+                  : 'The meeting has ended and is saved under Meetings.'}
+          </span>
+          {/* The same in a few words, for the one-row strip of a narrow window (styles.css). */}
+          <span className="notes-short" aria-hidden="true">
+            {notesWriting ? 'Writing notes…' : notesFailed ? 'Notes failed' : notesReady ? 'Notes ready' : 'Meeting saved'}
+          </span>
+        </span>
+        <button type="button" className="button" onClick={() => go({ name: 'meeting', id: live.meetingId!, initial: { tab: 'notes' } })}>
+          {notesWriting || notesReady ? 'Open notes' : 'Notes…'}
+        </button>
+      </div>
+    ) : null;
 
   return (
     <div className="app">
@@ -298,27 +409,6 @@ export function App(): React.JSX.Element {
                   }}
                 />
               )}
-              {/* M3-H: above the captions, never over them; the newest line stays where it is. */}
-              {insights.state.catchUp && (
-                <CatchUpCard catchUp={insights.state.catchUp} onDismiss={insights.dismissCatchUp} onRetry={catchUp} onShowSource={showSource} />
-              )}
-              {/* M3: once the meeting has ended, the way to its notes. */}
-              {!active && live.meetingId && turns.length > 0 && (
-                <div className="notes-bar" data-testid="notes-bar" data-state={notesWriting ? 'generating' : notesFailed ? 'failed' : notesReady ? 'done' : 'none'}>
-                  <span role="status">
-                    {notesWriting
-                      ? 'The meeting has ended. Writing the notes…'
-                      : notesFailed
-                        ? `The notes could not be written. ${notesFailed.error?.message ?? ''}`
-                        : notesReady
-                          ? 'The meeting has ended. Its notes are ready.'
-                          : 'The meeting has ended and is saved under Meetings.'}
-                  </span>
-                  <button type="button" className="button" onClick={() => go({ name: 'meeting', id: live.meetingId!, initial: { tab: 'notes' } })}>
-                    {notesWriting || notesReady ? 'Open notes' : 'Notes…'}
-                  </button>
-                </div>
-              )}
               <CaptionList
                 focus={focus}
                 bookmarks={liveBookmarks}
@@ -333,18 +423,7 @@ export function App(): React.JSX.Element {
                 empty={<EmptyLive active={active} />}
               />
             </div>
-            {FEATURES.keyPointsPanel && (
-              <KeyPointsPanel
-                open={panelOpen}
-                onToggle={() => setPanelOpen((open) => !open)}
-                view={insights.state.keyPoints}
-                speakers={live.speakers}
-                mode={active ? 'live' : liveMeetingId ? 'ended' : 'none'}
-                hasTranscript={turns.some((turn) => turn.utterances.length > 0)}
-                onRefresh={insights.refreshKeyPoints}
-                onShowSource={showSource}
-              />
-            )}
+            <SideRegion<LiveTab> label="Key points, catch-up and questions" tabs={sideTabs} active={side} onSelect={selectSide} notice={notesNotice} />
           </div>
         )}
         {view.name === 'meetings' && <MeetingsView activeMeetingId={session.meetingId} activeMode={session.mode} onOpen={openMeeting} />}
@@ -355,7 +434,6 @@ export function App(): React.JSX.Element {
             preferredLang={preferredLang}
             initial={view.initial}
             onBack={() => go({ name: 'meetings' })}
-            showSentence={meetingFocus}
           />
         )}
         {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} />}
@@ -368,26 +446,21 @@ export function App(): React.JSX.Element {
         busy={busy}
         onStart={start}
         onStop={stop}
+        showStart={view.name !== 'meeting'}
         whileRunning={
           <BookmarkButton count={liveBookmarks.length} onAdd={addBookmark} shortcut={bookmarkShortcut ? formatAccelerator(bookmarkShortcut, IS_MAC) : null} />
         }
         assist={
-          <>
-            {/* M3-H */}
-            <CatchUpButton
-              enabled={liveMeetingId !== null && turns.length > 0}
-              minutes={settings?.settings.catchUpMinutes ?? DEFAULT_SETTINGS.catchUpMinutes}
-              shortcut={catchUpShortcut ? formatAccelerator(catchUpShortcut, IS_MAC) : null}
-              onClick={catchUp}
-            />
-            {/* M3 assistant: Ask, for the meeting on screen. A citation shows its sentence the way a key point does. */}
-            <AskPanel
-              meetingId={askMeetingId}
-              hasText={view.name === 'meeting' || turns.length > 0}
-              preferredLang={preferredLang}
-              onCite={(citation) => (view.name === 'meeting' ? setMeetingFocus((previous) => ({ utteranceId: citation.utteranceId, nonce: (previous?.nonce ?? 0) + 1 })) : showSource(citation.utteranceId))}
-            />
-          </>
+          active && view.name === 'live' ? (
+            <>
+              {/* M3-H */}
+              <CatchUpButton enabled={canCatchUp} minutes={catchUpMinutes} shortcut={catchUpShortcut ? formatAccelerator(catchUpShortcut, IS_MAC) : null} onClick={catchUp} />
+              {/* M3 assistant: opens the Ask tab of the side region with the question box ready. */}
+              <button type="button" className="button" data-testid="ask-button" aria-pressed={side === 'ask'} title="Ask a question about this meeting" onClick={openAsk}>
+                Ask
+              </button>
+            </>
+          ) : null
         }
       />
     </div>

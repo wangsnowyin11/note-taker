@@ -329,24 +329,32 @@ describe('OverlayApp: defects from the M2 test report', () => {
   });
 });
 
-describe('overlay fit (M2-D-11)', () => {
-  const last = { lineHeight: 28, belowText: 2 };
+describe('overlay fit (M2-D-11, M3-D-09)', () => {
+  /** A turn: a 22 px header, `lines` lines of text, 2 px under the text. */
+  const row = (lines: number, lineHeight = 28) => ({ height: 22 + lines * lineHeight + 2, lineHeight, textHeight: lines * lineHeight, belowText: 2 });
   it('shows every turn when all fit', () => {
-    expect(planOverlayFit([52, 52], 122, last)).toEqual({ hidden: 0, topInset: 0 });
-    expect(planOverlayFit([], 122, last)).toEqual({ hidden: 0, topInset: 0 });
+    expect(planOverlayFit([row(1), row(1)], 122)).toEqual({ hidden: 0, topInset: 0 });
+    expect(planOverlayFit([], 122)).toEqual({ hidden: 0, topInset: 0 });
   });
-  it('leaves out the oldest turns as a whole when they do not fit, never a part of one', () => {
-    expect(planOverlayFit([52, 80, 52], 140, last)).toEqual({ hidden: 1, topInset: 0 });
-    expect(planOverlayFit([52, 80, 52], 100, last)).toEqual({ hidden: 2, topInset: 0 });
-    expect(planOverlayFit([200, 52, 52], 104, last)).toEqual({ hidden: 1, topInset: 0 });
+  it('fills the room above the newest turns with the last whole lines of the turn before them', () => {
+    // 52 px for the newest turn; 70 px left: 2 px under the text, two lines (56 px), 12 px clipped.
+    expect(planOverlayFit([row(1), row(4), row(1)], 122)).toEqual({ hidden: 1, topInset: 12 });
+    // Never more lines than the turn has: the cut then falls at the top of its text, not in its header.
+    expect(planOverlayFit([row(1), row(2), row(1)], 122)).toEqual({ hidden: 1, topInset: 12 });
+    expect(planOverlayFit([row(3), row(1)], 151)).toEqual({ hidden: 0, topInset: 13 });
+  });
+  it('shows nothing of a turn when not even one of its lines fits', () => {
+    // 52 px used, 20 px left: less than a line.
+    expect(planOverlayFit([row(1), row(4), row(1)], 72)).toEqual({ hidden: 2, topInset: 0 });
+    expect(planOverlayFit([{ ...row(4), lineHeight: 0 }, row(1)], 122)).toEqual({ hidden: 1, topInset: 0 });
   });
   it('cuts a newest turn that is taller than the strip exactly between two lines', () => {
     // 122 px of room, 2 px under the text: 4 whole lines (112 px) fit, 8 px are clipped off the top.
-    expect(planOverlayFit([52, 52, 250], 122, last)).toEqual({ hidden: 2, topInset: 8 });
-    expect(planOverlayFit([250], 58, last)).toEqual({ hidden: 0, topInset: 0 });
+    expect(planOverlayFit([row(1), row(1), row(8)], 122)).toEqual({ hidden: 2, topInset: 8 });
+    expect(planOverlayFit([row(8)], 58)).toEqual({ hidden: 0, topInset: 0 });
     // Always at least one line, even in a strip shorter than a line.
-    expect(planOverlayFit([250], 20, last)).toEqual({ hidden: 0, topInset: 0 });
-    expect(planOverlayFit([250], 122, { lineHeight: 42, belowText: 2 })).toEqual({ hidden: 0, topInset: 36 });
+    expect(planOverlayFit([row(8)], 20)).toEqual({ hidden: 0, topInset: 0 });
+    expect(planOverlayFit([row(8, 42)], 122)).toEqual({ hidden: 0, topInset: 36 });
   });
 });
 

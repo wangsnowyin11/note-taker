@@ -5,8 +5,8 @@ import { speakerColorClass } from '../lib/speakers';
 import { isEmptyKeyPoints, type KeyPointsView } from '../state/insights';
 
 type Props = {
+  /** True while the Key points tab of the side region shows. Nothing is drawn (or asked for) otherwise. */
   open: boolean;
-  onToggle: () => void;
   view: KeyPointsView;
   /** The meeting's speakers, for names (after a rename too) and colours. */
   speakers: Record<SpeakerKey, Speaker>;
@@ -37,34 +37,21 @@ export function agoText(updatedAt: number, now: number): string | null {
 
 /**
  * The rolling key points (PRD 6.3, right-hand panel): per-speaker bullets, then
- * decisions and action items. Collapsed it is a narrow rail; open it takes its
- * width from the captions on a wide window and lies over them as a sheet on a
- * narrow one (styles.css), so the captions never get too narrow to read.
+ * decisions and action items. It is one tab of the side region (SideRegion.tsx),
+ * which decides where it sits; it never lies over the captions.
  *
  * Items are drawn in the order of the state, which only ever appends, so a new
  * item never changes the order of the ones already there; an item the latest
  * update added or reworded fades in (`data-fresh`).
  */
-export function KeyPointsPanel({ open, onToggle, view, speakers, mode, hasTranscript, onRefresh, onShowSource }: Props): React.JSX.Element {
+export function KeyPointsPanel({ open, view, speakers, mode, hasTranscript, onRefresh, onShowSource }: Props): React.JSX.Element {
   const { state, updatedAt, updating, error } = view;
   const empty = isEmptyKeyPoints(state);
   const fresh = new Set(view.fresh);
   const lang = view.lang ?? undefined;
 
   return (
-    <aside className="side-panel key-points" data-open={open} aria-label="Key points" data-testid="key-points-panel" data-updating={updating}>
-      <button
-        type="button"
-        className="side-panel-toggle"
-        aria-expanded={open}
-        aria-controls="key-points-body"
-        onClick={onToggle}
-        title={open ? 'Hide key points' : 'Show key points'}
-      >
-        <span aria-hidden="true">{open ? '›' : '‹'}</span>
-        <span className={open ? '' : 'visually-hidden'}>Key points</span>
-      </button>
-      <div id="key-points-body" className="side-panel-body" hidden={!open}>
+    <div className="key-points" data-open={open} data-testid="key-points-panel" data-updating={updating}>
         {open && (
           <>
             <UpdatedLine view={view} mode={mode} />
@@ -149,8 +136,7 @@ export function KeyPointsPanel({ open, onToggle, view, speakers, mode, hasTransc
             )}
           </>
         )}
-      </div>
-    </aside>
+    </div>
   );
 }
 

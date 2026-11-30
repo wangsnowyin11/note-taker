@@ -8,7 +8,7 @@ export type Insights = {
   dispatch: React.Dispatch<InsightsAction>;
   /** Asks for a catch-up summary of the meeting. */
   catchUp: () => void;
-  /** Closes the card; a summary still being written is cancelled. */
+  /** Closes the card, here and in the other window; a summary still being written is cancelled. */
   dismissCatchUp: () => void;
   /** "Try again", "Update" and "Make key points": brings the key points up to date now. */
   refreshKeyPoints: () => void;
@@ -51,11 +51,11 @@ export function useInsights(api: NoteTakerApi, meetingId: MeetingId | null, pane
     });
   }, [api, meetingId]);
 
-  const streaming = state.catchUp?.status === 'streaming';
+  // Closing the card closes it in every window (M3-D-07): the main process withdraws it.
   const dismissCatchUp = useCallback(() => {
-    if (meetingId && streaming) void api.insights.cancelCatchUp(meetingId).catch(() => undefined);
+    if (meetingId) void api.insights.cancelCatchUp(meetingId).catch(() => undefined);
     dispatch({ kind: 'dismissCatchUp' });
-  }, [api, meetingId, streaming]);
+  }, [api, meetingId]);
 
   const refreshKeyPoints = useCallback(() => {
     if (!meetingId) return;

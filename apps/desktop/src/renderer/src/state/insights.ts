@@ -44,7 +44,12 @@ export type CatchUpView = {
   bullets: CatchUpBullet[];
   status: 'streaming' | 'done' | 'failed';
   error: LlmError | null;
+  /** When it was asked for (the same in every window): what its age is counted from. */
+  startedAt?: number;
 };
+
+/** A summary of "the last minutes" this old is no longer shown in the overlay (M3-D-07). */
+export const CATCH_UP_STALE_MS = 3 * 60_000;
 
 export type InsightsState = {
   /** The meeting this state belongs to. Events for any other meeting are ignored. */
@@ -194,7 +199,7 @@ function applyEvent(state: InsightsState, event: AppEvent): InsightsState {
       if (state.catchUp?.requestId === event.requestId) return state;
       return {
         ...state,
-        catchUp: { requestId: event.requestId, lang: event.lang, minutes: event.minutes, bullets: [], status: 'streaming', error: null },
+        catchUp: { requestId: event.requestId, lang: event.lang, minutes: event.minutes, bullets: [], status: 'streaming', error: null, startedAt: event.startedAt },
         dismissedCatchUp: null,
       };
     case 'catchup.delta': {
@@ -207,7 +212,7 @@ function applyEvent(state: InsightsState, event: AppEvent): InsightsState {
       // No `started` seen (the window opened mid-stream): the snapshot is all that is needed.
       return {
         ...state,
-        catchUp: { requestId: event.requestId, lang: event.lang, minutes: event.minutes, bullets: event.bullets, status, error: null },
+        catchUp: { requestId: event.requestId, lang: event.lang, minutes: event.minutes, bullets: event.bullets, status, error: null, ...(current?.startedAt !== undefined ? { startedAt: current.startedAt } : {}) },
       };
     }
     case 'catchup.failed': {

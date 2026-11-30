@@ -258,7 +258,7 @@ describe('Ask', () => {
   it('asks, shows the answer as it streams, and turns its citations into buttons that point at the sentence', async () => {
     const { api, typed, emit } = fakeApi();
     const onCite = await mountAsk(typed);
-    expect(screen.queryByTestId('ask-panel')).toBeNull();
+    expect(screen.getByTestId('ask-empty').textContent).toContain('Ask anything about this meeting');
     fireEvent.change(input(), { target: { value: '  Is the contract   signed? ' } });
     fireEvent.submit(input().closest('form')!);
     expect(api.assistant.ask).toHaveBeenCalledExactlyOnceWith({ requestId: expect.any(String), meetingId: M, question: 'Is the contract signed?', targetLang: ZH });
@@ -283,26 +283,22 @@ describe('Ask', () => {
     expect(answered.querySelector('.ask-answer')!.textContent).toBe('还没有签署 3。'); // the unknown [99] is dropped
     fireEvent.click(within(answered).getByRole('button', { name: 'Source sentence 3' }));
     expect(onCite).toHaveBeenCalledExactlyOnceWith(cite);
-    expect(screen.getByTestId('ask-panel')).toBeTruthy(); // stays open while the user looks at the source
+    expect(screen.getByTestId('ask-entry')).toBeTruthy(); // stays while the user looks at the source
+    expect(screen.queryByTestId('ask-empty')).toBeNull();
   });
 
-  it('loads the meeting\'s earlier questions, opens them with a click in the box (or an arrow key), and closes with Escape without leaving the page', async () => {
+  it('loads the meeting\'s earlier questions and shows them above the box; the box takes the focus when asked for', async () => {
     const { api, typed } = fakeApi({ history: [stored, { ...stored, id: 'none', question: 'Budget?', answer: '会议中没有提到。', citations: [], notInMeeting: true, createdAt: 2 }] });
     await mountAsk(typed);
     expect(api.assistant.askHistory).toHaveBeenCalledExactlyOnceWith(M);
-    fireEvent.click(input());
     const entries = screen.getAllByTestId('ask-entry');
     expect(entries.map((e) => e.querySelector('.ask-question')!.textContent)).toEqual(['Earlier question?', 'Budget?']);
     expect(entries[1]!.dataset.notInMeeting).toBe('true');
     expect(entries[1]!.querySelectorAll('button')).toHaveLength(0);
-    const behind = vi.fn();
-    window.addEventListener('keydown', behind);
-    fireEvent.keyDown(input(), { key: 'Escape' });
-    expect(screen.queryByTestId('ask-panel')).toBeNull();
-    expect(behind).not.toHaveBeenCalled();
-    window.removeEventListener('keydown', behind);
-    fireEvent.keyDown(input(), { key: 'ArrowUp' });
-    expect(screen.getByTestId('ask-panel')).toBeTruthy();
+    expect(document.activeElement).not.toBe(input());
+    cleanup();
+    await mountAsk(typed, { focusNonce: 1 });
+    expect(document.activeElement).toBe(input());
   });
 
   it('a failure stays with the question, with a retry; a rejected command is explained', async () => {

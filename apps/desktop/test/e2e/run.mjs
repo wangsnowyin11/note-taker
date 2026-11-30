@@ -491,6 +491,9 @@ try {
       await send('Input.insertText', { text: question });
       await pressKey('Enter', 'Enter', 13);
     };
+    // Ask is a tab of the side region (M3-D-03): it opens beside the captions, never over them.
+    await page(`document.querySelector('[data-testid=side-tab-ask]').click();`);
+    await until(`return document.querySelector('[data-testid=side-region]').dataset.tab === 'ask';`, 'the Ask tab');
     assert(await page(`return !${input}.disabled;`), 'the Ask box is disabled although a meeting is on screen');
     await askIt('What did they say about the launch?');
     await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 1 && !document.querySelector('[data-testid=ask-pending]');`, 'the answer');
@@ -513,41 +516,42 @@ try {
     assert(lat.length === 2 && lat.every((e) => e.model === 'claude-sonnet-5-5' && e.outcome === 'ok' && e.firstTextMs < 1000), JSON.stringify(lat));
     assert(!/launch\?|budget|answer⟧|explain /.test(readFileSync(assistantLog, 'utf8')) && !/What did they say|What is the budget|⟦answer⟧|⟦explain/.test(appLog), 'a question, an answer or an explanation is in a log');
 
-    // With "Catch me up" next to it, the Ask box still fits at the minimum window width, panel included.
-    await page(`${input}.focus();`);
+    // Where the panel is: beside the caption list on a wide window, under it at the minimum size; never over it.
+    const place = () => page(`const box = (el) => { const r = el.getBoundingClientRect(); return { left: Math.floor(r.left), right: Math.ceil(r.right), top: Math.floor(r.top), bottom: Math.ceil(r.bottom), width: Math.round(r.width) }; };
+      const list = box(document.querySelector('.captions-scroll')); const region = box(document.querySelector('[data-testid=side-region]'));
+      return { doc: document.documentElement.scrollWidth, win: innerWidth, list, region, input: box(${input}), panel: box(document.querySelector('[data-testid=ask-panel]')),
+        overlap: !(region.left >= list.right - 1 || region.top >= list.bottom - 1), bar: Math.round(document.querySelector('.session-bar').getBoundingClientRect().height) };`);
+    const wide = await place();
+    assert(!wide.overlap && wide.region.left >= wide.list.right && wide.bar <= 56, `at the default width: ${JSON.stringify(wide)}`);
     await send('Emulation.setDeviceMetricsOverride', { width: 480, height: 360, deviceScaleFactor: 0, mobile: false });
     await until(`return innerWidth === 480;`, 'the minimum window size');
-    await clickAt(`return ${input};`);
     await sleep(300);
-    const narrow = await page(`const box = (el) => { const r = el.getBoundingClientRect(); return { left: Math.floor(r.left), right: Math.ceil(r.right), width: Math.round(r.width) }; };
-      const slot = document.querySelector('[data-slot=assist]');
-      return { doc: document.documentElement.scrollWidth, win: innerWidth, input: box(${input}), ask: box([...slot.querySelectorAll('button')].find((b) => b.textContent === 'Ask')),
-        catchUp: box([...slot.querySelectorAll('button')].find((b) => /Catch me up/.test(b.textContent))), indicator: box(document.querySelector('.indicator')),
-        panel: document.querySelector('[data-testid=ask-panel]') ? box(document.querySelector('[data-testid=ask-panel]')) : null };`);
+    const narrow = await place();
     await send('Emulation.clearDeviceMetricsOverride');
     const inside = (b) => b && b.left >= 0 && b.right <= narrow.win;
-    assert(narrow.doc <= narrow.win && inside(narrow.input) && inside(narrow.ask) && inside(narrow.catchUp) && inside(narrow.indicator) && inside(narrow.panel), `at 480 px: ${JSON.stringify(narrow)}`);
-    assert(narrow.input.width >= 120, `the Ask box is only ${narrow.input.width} px wide at 480 px`);
-    // At the default width everything in the bar is on one line (the assist area does not wrap under itself).
-    const barHeight = await page(`return Math.round(document.querySelector('.session-bar').getBoundingClientRect().height);`);
-    assert(barHeight <= 56, `the bottom bar is ${barHeight} px tall at the default width`);
+    assert(narrow.doc <= narrow.win && inside(narrow.input) && inside(narrow.panel) && !narrow.overlap, `at 480 px: ${JSON.stringify(narrow)}`);
+    assert(narrow.input.width >= 120 && narrow.bar <= 56 && narrow.list.bottom - narrow.list.top >= 84, `at 480 px the Ask box is ${narrow.input.width} px wide, the bar ${narrow.bar} px tall, the captions ${narrow.list.bottom - narrow.list.top} px tall`);
 
-    // Escape closes the panel and stays on the page; the saved meeting has the same history.
+    // Escape closes the region and stays on the page; the saved meeting has the same history.
     await page(`${input}.focus();`);
     await pressKey('Escape', 'Escape', 27);
-    await until(`return !document.querySelector('[data-testid=ask-panel]');`, 'the panel to close');
+    await until(`return document.querySelector('[data-testid=side-region]').dataset.open === 'false';`, 'the region to close');
     const id = await page(`return (await ${api}.meetings.list()).find((m) => m.title.startsWith('Sample: mixed')).id;`);
     const stored = await page(`return await ${api}.assistant.askHistory(${JSON.stringify(id)});`);
     assert(stored.length === 2 && stored[0].citations.length === 2 && stored[1].notInMeeting === true, JSON.stringify(stored));
     await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
     await until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Sample: mixed'));`, 'the meetings list');
-    assert(await page(`return ${input}.disabled;`), 'the Ask box is enabled with no meeting on screen');
+    assert(await page(`return !${input};`), 'there is an Ask box with no meeting on screen');
     await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Sample: mixed')).click();`);
-    await until(`return document.querySelectorAll('[data-testid=turn]').length === 6 && !${input}.disabled;`, 'the saved transcript');
-    await clickAt(`return ${input};`);
+    await until(`return document.querySelectorAll('[data-testid=turn]').length === 6 && !!${input} && !${input}.disabled;`, 'the saved transcript');
+    await page(`document.querySelector('[data-testid=side-tab-ask]').click();`);
     await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 2;`, 'the history in the saved meeting');
+    // A saved meeting's page has no session controls and no Catch me up (M3-D-10).
+    const savedBar = await page(`const bar = document.querySelector('.session-bar'); return { buttons: [...bar.querySelectorAll('button, input')].filter((el) => el.getBoundingClientRect().width > 0).map((el) => el.getAttribute('aria-label') ?? el.textContent.trim()),
+      status: !!bar.querySelector('[data-testid=session-status]'), catchUpTab: !!document.querySelector('[data-testid=side-tab-catchUp]') };`);
+    assert(savedBar.status && savedBar.buttons.length === 1 && /Privacy/.test(savedBar.buttons[0]) && !savedBar.catchUpTab, `the bar on a saved meeting: ${JSON.stringify(savedBar)}`);
     // Explain works on a saved transcript too.
-    await pressKey('Escape', 'Escape', 27);
+    await page(`document.querySelector('[data-testid=side-region] .side-close').click();`);
     await page(`(() => { ${sentenceOf('Sounds good')} })().scrollIntoView({ block: 'center' });`);
     await sleep(300);
     await clickAt(sentenceOf('Sounds good'));
@@ -948,7 +952,13 @@ try {
     const started = await startLive({ scenario: 'room', title: 'e2e after the meeting' });
     afterId = started.meetingId;
     await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening' && document.querySelectorAll('.sentence').length >= 1;`, 'a finished sentence', 30000);
-    await ui(`$('[data-testid=bookmark-button]').click();`);
+    // M3-D-05: the marker is in the turn's margin; the turn it marks does not move.
+    const sentenceTops = `[...document.querySelectorAll('[data-utterance-id]')].map((el) => [el.dataset.utteranceId, Math.round((el.getBoundingClientRect().top - document.querySelector('.captions-sizer').getBoundingClientRect().top) * 2) / 2])`;
+    const marked = await ui(`const before = new Map(${sentenceTops}); $('[data-testid=bookmark-button]').click();
+      for (let i = 0; i < 100 && !$('[data-testid=bookmark-marker]'); i++) await wait(30);
+      const after = ${sentenceTops}; const m = $('[data-testid=bookmark-marker]');
+      return { marker: !!m, moved: after.filter(([id, top]) => before.has(id) && Math.abs(before.get(id) - top) > 1), position: m ? getComputedStyle(m).position : null, gutterHeight: m ? m.parentElement.getBoundingClientRect().height : null };`);
+    assert(marked.marker && marked.moved.length === 0 && marked.position === 'absolute' && marked.gutterHeight === 0, `the bookmark moved text or takes room: ${JSON.stringify(marked)}`);
     await until(`return document.querySelectorAll('[data-testid=bookmark-marker]').length === 1;`, 'the marker of the first bookmark');
     await sleep(1200);
     await main.page(`T.simulate({ hotkey: 'bookmark' }); return true;`); // what the global shortcut runs
@@ -1076,6 +1086,10 @@ try {
   await check('caption list: at the live edge, a turn that gets longer or shorter does not move the turns above it', async () => {
     // All 24 turns have arrived (the burst takes 2.5 s); from here on the log is silent for two minutes.
     await until(`return [...document.querySelectorAll('[data-testid=turn]')].some((t) => t.dataset.turnId.endsWith('q23')) && document.querySelector('[data-testid=session-status]').dataset.status === 'listening';`, 'the quiet replay on screen');
+    // The log's turns are written to wrap differently once translated at the full caption width (760 px):
+    // a window wide enough for the caption column to have it next to the side region.
+    await main.page(`fullWin().setSize(1120, 720); return true;`);
+    await until(`return window.innerWidth === 1120;`, 'the window to be 1120 wide');
     await sleep(1000); // every row measured
     const r = await page(`
       const list = document.querySelector('.captions-scroll');
@@ -1127,6 +1141,7 @@ try {
     assert(r.found.pinnedAtBottom && r.found.movedOnShrinkFromBottom <= 0.5 && r.found.scrollKept && r.found.slack >= 20, JSON.stringify(r.found));
     assert(new Set(r.found.sentences).size === 1 && r.found.partials === 0, `captions changed during the measurement: ${JSON.stringify(r.found)}`);
     assert(r.status === 'listening' && r.stillFollowing, `no longer following: ${JSON.stringify(r)}`);
+    await main.page(`fullWin().setSize(980, 720); return true;`);
     await stop();
     await until(`return (await ${api}.session.getState()).status === 'idle';`, 'the quiet replay to stop');
   });
@@ -1216,7 +1231,7 @@ try {
     assert(closed.open === 'false' && closed.stored === null, `collapsed by default, nothing stored: ${JSON.stringify(closed)}`);
     assert(insightsLog().length === before, 'a summary was requested while the panel was closed');
 
-    await page(`document.querySelector('[data-testid=key-points-panel] .side-panel-toggle').click(); return true;`);
+    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
     await until(`return document.querySelector('[data-testid=key-points-error]')?.dataset.errorCode === 'overloaded';`, 'the error state after the failed first update');
     const failed = await page(`return { text: document.querySelector('[data-testid=key-points-error]').textContent, items: document.querySelectorAll('.kp-item').length, stored: (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints };`);
     assert(/Try again/.test(failed.text) && failed.items === 0 && failed.stored === null, JSON.stringify(failed));
@@ -1253,9 +1268,9 @@ try {
     assert(stored.lang === 'zh-Hans' && stored.sources && JSON.stringify(stored.ids) === JSON.stringify(ids), `stored ${JSON.stringify(stored)} vs shown ${ids}`);
   });
 
-  await check('key points: a click on an item shows its sentence in the transcript; on a narrow window the panel is a sheet that takes no width from the captions; a saved meeting shows the stored points', async () => {
+  await check('key points: a click on an item shows its sentence in the transcript; it never takes width from the captions (a reserved column on a wide window, a sheet under them on a narrow one); a saved meeting shows the stored points', async () => {
     const meetingId = await startInsightsRun(20);
-    await page(`document.querySelector('[data-testid=key-points-panel] .side-panel-toggle').click(); return true;`);
+    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
     await until(`return (await ${api}.session.getState()).status === 'idle' && document.querySelectorAll('.kp-item .kp-link').length >= 3
       && document.querySelector('[data-testid=key-points-panel]').dataset.updating === 'false';`, 'the key points of the finished replay', 40000);
 
@@ -1269,22 +1284,28 @@ try {
     assert(shown.id === source && shown.inView && shown.count === 1, JSON.stringify({ shown, source }));
     await until(`return !document.querySelector('.sentence-focus');`, 'the highlight to fade');
 
-    // Wide window: the panel is a column beside the captions. Narrow: a sheet over them, and the captions keep their width.
-    const widths = async () => page(`const p = document.querySelector('[data-testid=key-points-panel]'); return { captions: Math.round(document.querySelector('.live-captions').getBoundingClientRect().width),
-      panel: Math.round(p.getBoundingClientRect().width), position: getComputedStyle(p).position, window: window.innerWidth, pageWidth: document.documentElement.scrollWidth };`);
-    const toggle = () => page(`document.querySelector('[data-testid=key-points-panel] .side-panel-toggle').click(); return true;`);
+    // Wide window: a column beside the captions whose width is reserved, open or closed. Narrow: a sheet under them.
+    // Either way the captions keep their width, so opening it re-wraps nothing (M3-D-06).
+    const widths = async () => page(`const region = document.querySelector('[data-testid=side-region]').getBoundingClientRect(); const captions = document.querySelector('.live-captions').getBoundingClientRect();
+      return { captions: Math.round(captions.width), region: Math.round(region.width), regionHeight: Math.round(region.height), beside: region.left >= captions.right - 0.5, under: region.top >= captions.bottom - 0.5,
+        captionsHeight: Math.round(captions.height), open: document.querySelector('[data-testid=side-region]').dataset.open, window: window.innerWidth, pageWidth: document.documentElement.scrollWidth };`);
+    const toggle = () => page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
     await main.page(`fullWin().setSize(1000, 700); return true;`);
     await until(`return window.innerWidth === 1000;`, 'the window to be 1000 wide');
     const wideOpen = await widths();
-    assert(wideOpen.position !== 'absolute' && wideOpen.panel >= 240 && wideOpen.captions >= 520 && wideOpen.captions + wideOpen.panel === wideOpen.window, `wide: ${JSON.stringify(wideOpen)}`);
+    await toggle();
+    const wideClosed = await widths();
+    await toggle();
+    assert(wideOpen.open === 'true' && wideClosed.open === 'false' && wideOpen.beside && wideOpen.region >= 240 && wideOpen.captions >= 520 && wideOpen.captions + wideOpen.region === wideOpen.window, `wide: ${JSON.stringify(wideOpen)}`);
+    assert(wideOpen.captions === wideClosed.captions && wideOpen.captionsHeight === wideClosed.captionsHeight, `opening the region changed the caption column: ${JSON.stringify({ wideOpen, wideClosed })}`);
     await main.page(`fullWin().setSize(600, 700); return true;`);
     await until(`return window.innerWidth === 600;`, 'the window to be 600 wide');
     const narrowOpen = await widths();
     await toggle();
     const narrowClosed = await widths();
     await toggle();
-    assert(narrowOpen.position === 'absolute' && narrowOpen.panel >= 240, `narrow, open: ${JSON.stringify(narrowOpen)}`);
-    assert(narrowOpen.captions === narrowClosed.captions && narrowClosed.captions >= 520 && narrowOpen.pageWidth === 600, `the sheet changed the caption width: ${JSON.stringify({ narrowOpen, narrowClosed })}`);
+    assert(narrowOpen.under && narrowClosed.under && narrowOpen.regionHeight >= 120 && narrowOpen.regionHeight <= 300 && narrowClosed.regionHeight <= 40, `narrow: ${JSON.stringify({ narrowOpen, narrowClosed })}`);
+    assert(narrowOpen.captions === 600 && narrowClosed.captions === 600 && narrowOpen.pageWidth === 600 && narrowOpen.captionsHeight >= 200, `the sheet changed the caption width or left them no room: ${JSON.stringify({ narrowOpen, narrowClosed })}`);
     await main.page(`fullWin().setSize(980, 720); return true;`);
 
     // The saved meeting: the same points, from the store, with no new request.
@@ -1294,7 +1315,7 @@ try {
     await until(`return document.querySelectorAll('[data-testid=meeting-item] .meeting-open').length > 0;`, 'the meetings list');
     await page(`document.querySelector('[data-testid=meeting-item] .meeting-open').click(); return true;`);
     await until(`return !!document.querySelector('.transcript-page [data-testid=key-points-panel]') && ${sentences} > 0;`, 'the saved transcript');
-    assert((await page(`return document.querySelector('[data-testid=key-points-panel]').dataset.open;`)) === 'false', 'the panel of a saved meeting is not collapsed by default');
+    assert((await page(`return document.querySelector('.transcript-page [data-testid=key-points-panel]').dataset.open;`)) === 'false', 'the panel of a saved meeting is not collapsed by default');
     await toggle();
     await until(`return document.querySelectorAll('.kp-item').length > 0;`, 'the stored key points');
     const saved = await page(`return { items: ${kpItems}.map((i) => i.text), offer: [...document.querySelectorAll('.kp-offer button')].map((b) => b.textContent), updated: document.querySelector('[data-testid=key-points-updated]').textContent };`);
@@ -1303,13 +1324,15 @@ try {
     assert(insightsLog().length === before, 'opening a saved meeting asked the model for something');
   });
 
-  await check('catch me up: one press gives a streamed summary of the last minutes above the captions, linked to its sentences, with the panel closed; first text under 1.5 s, complete under 4 s; the hotkey does the same', async () => {
+  await check('catch me up: one press gives a streamed summary of the last minutes beside the captions (which do not move), linked to its sentences, with the panel closed; first text under 1.5 s, complete under 4 s; the hotkey does the same', async () => {
     const before = insightsLog().length;
     const meetingId = await startInsightsRun(1);
     await until(`return ${sentences} >= 8;`, 'a few more sentences', 60000);
     assert((await page(`return document.querySelector('[data-testid=key-points-panel]').dataset.open;`)) === 'false', 'the panel is open');
     assert(!(await page(`return document.querySelector('[data-testid=catch-up-button]').disabled;`)), 'the button is disabled during a meeting with captions');
 
+    const listBox = `(() => { const r = document.querySelector('.captions-scroll').getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(','); })()`;
+    const listBefore = await page(`return ${listBox};`);
     // Time from the click to the first summary text and to the finished card, sampled every frame in the page.
     const timing = await page(`const t0 = performance.now(); let first = null;
       document.querySelector('[data-testid=catch-up-button]').click();
@@ -1325,11 +1348,13 @@ try {
     const card = await page(`const c = document.querySelector('[data-testid=catch-up-card]').getBoundingClientRect(); const list = document.querySelector('.captions-scroll'); const l = list.getBoundingClientRect();
       const lines = [...document.querySelectorAll('.turn-text')]; const lastLine = lines.at(-1).getBoundingClientRect();
       return { bullets: [...document.querySelectorAll('.catch-up-list li')].map((li) => li.textContent), links: document.querySelectorAll('.catch-up-list .kp-link').length, lang: document.querySelector('.catch-up-list').lang,
-        above: c.bottom <= l.top + 0.5, lastLineVisible: lastLine.bottom <= l.bottom + 1 && lastLine.top >= c.bottom, atLiveEdge: list.scrollHeight - list.scrollTop - list.clientHeight < 2,
+        apart: c.left >= l.right - 0.5 || c.top >= l.bottom - 0.5, inRegion: !!document.querySelector('[data-testid=side-region] [data-testid=catch-up-card]'), listBox: ${listBox},
+        lastLineVisible: lastLine.bottom <= l.bottom + 1 && lastLine.top >= l.top, atLiveEdge: list.scrollHeight - list.scrollTop - list.clientHeight < 2,
         head: document.querySelector('.catch-up-head').textContent };`);
     assert(card.bullets.length >= 3 && card.bullets.length <= 5 && card.bullets.every((b) => b.startsWith('⟦zh-Hans⟧') && !/\[\d/.test(b)) && card.lang === 'zh-Hans', `bullets: ${JSON.stringify(card)}`);
     assert(card.links === card.bullets.length && /last 2 minutes/.test(card.head), JSON.stringify(card));
-    assert(card.above && card.lastLineVisible && card.atLiveEdge, `the card covers captions or moved the live edge: ${JSON.stringify(card)}`);
+    assert(card.apart && card.inRegion && card.lastLineVisible && card.atLiveEdge, `the card covers captions or moved the live edge: ${JSON.stringify(card)}`);
+    assert(card.listBox === listBefore, `M3-D-04: the caption list changed place or size when the card opened: ${listBefore} -> ${card.listBox}`);
 
     // No key points were made for it, and the log has the request without any text.
     const log = insightsLog().slice(before);
@@ -1387,6 +1412,191 @@ try {
     }
   });
 
+  /* ---- M3 layout (M3-D-02 to D-10): nothing is inserted into the caption flow, nothing sits on the line being spoken.
+     Self-sufficient: run alone with --only "layout". ---- */
+
+  // Watches every finished sentence, every 25 ms, from the page. Reports: a sentence that moved inside the
+  // list (something was inserted above it, or it was re-wrapped), the list itself changing place or size,
+  // and a sentence that moved on screen in a moment when no caption text arrived.
+  const POSITION_MONITOR = `window.__positions = (() => {
+    const seen = new Map(); const issues = []; let box = null; let captionKey = null; let grace = 0; let samples = 0;
+    const tick = () => {
+      const sc = document.querySelector('.captions-scroll'); const sizer = document.querySelector('.captions-sizer');
+      if (!sc || !sizer) return;
+      samples++;
+      const b = sc.getBoundingClientRect();
+      const now = [b.left, b.top, b.width, b.height].map(Math.round).join(',');
+      if (box && box !== now) issues.push('the caption list changed place or size: ' + box + ' -> ' + now);
+      box = now;
+      const top = sizer.getBoundingClientRect().top;
+      const sentences = [...sc.querySelectorAll('[data-utterance-id]')];
+      const key = (sentences.at(-1)?.dataset.utteranceId ?? '') + ':' + (sc.querySelector('.partial')?.textContent ?? '') + ':' + sc.querySelectorAll('article.turn').length;
+      if (key !== captionKey) grace = 4; // new caption text: the list may scroll for it, for a few samples
+      captionKey = key;
+      for (const el of sentences) {
+        const id = el.dataset.utteranceId; const r = el.getBoundingClientRect(); const y = r.top - top; const prev = seen.get(id);
+        if (prev) {
+          if (Math.abs(prev.y - y) > 1 || Math.abs(prev.x - r.left) > 1 || Math.abs(prev.w - r.width) > 1) issues.push('a sentence moved inside the list: y ' + Math.round(prev.y) + ' -> ' + Math.round(y) + ', x ' + Math.round(prev.x) + ' -> ' + Math.round(r.left) + ', width ' + Math.round(prev.w) + ' -> ' + Math.round(r.width));
+          else if (Math.abs(prev.screen - r.top) > 1 && grace <= 0) issues.push('a sentence moved on screen with no new caption: ' + Math.round(prev.screen) + ' -> ' + Math.round(r.top));
+        }
+        seen.set(id, { y, x: r.left, w: r.width, screen: r.top });
+      }
+      if (grace > 0) grace--;
+    };
+    const timer = setInterval(tick, 25);
+    return { count: () => issues.length, stop: () => { clearInterval(timer); tick(); return { issues: [...new Set(issues)].slice(0, 8), sentences: seen.size, samples }; } };
+  })(); return true;`;
+
+  await check('layout: opening Catch me up, adding a bookmark, asking a question, opening Key points and the end of the meeting move no finished sentence (only new captions do)', async () => {
+    await startInsightsRun(2.5);
+    await main.page(`fullWin().setSize(980, 720); return true;`);
+    await until(`const sc = document.querySelector('.captions-scroll'); return window.innerWidth === 980 && !!sc && sc.scrollHeight > sc.clientHeight + 40;`, 'a caption list that is full', 60000);
+    await page(POSITION_MONITOR);
+    await sleep(500);
+    const step = async (label, act, done) => {
+      await act();
+      await until(done, label, 20000);
+      await sleep(400);
+      const n = await page(`return window.__positions.count();`);
+      console.log(`      ${label}: ${n === 0 ? 'nothing moved' : n + ' movement(s) so far'}`);
+    };
+    await step('Catch me up', () => page(`document.querySelector('[data-testid=catch-up-button]').click();`), `return document.querySelector('[data-testid=catch-up-card]')?.dataset.status === 'done';`);
+    await step('a bookmark', () => page(`document.querySelector('[data-testid=bookmark-button]').click();`), `return document.querySelectorAll('[data-testid=bookmark-marker]').length >= 1;`);
+    await step('Ask', async () => {
+      await page(`document.querySelector('[data-testid=ask-button]').click();`);
+      await until(`return document.activeElement === document.querySelector('[data-testid=ask] input');`, 'the question box to have the focus');
+      await send('Input.insertText', { text: 'What was decided?' });
+      await pressKey('Enter', 'Enter', 13);
+    }, `return document.querySelectorAll('[data-testid=ask-entry]').length >= 1 && !document.querySelector('[data-testid=ask-pending]');`);
+    await step('Key points', () => page(`document.querySelector('[data-testid=side-tab-keyPoints]').click();`), `return document.querySelectorAll('.kp-item').length >= 1;`);
+    assert(await page(`return (await ${api}.session.getState()).status !== 'idle';`), 'the replay ended before the four actions were done: nothing was tested against a running meeting');
+    // The end of the meeting: the bar changes, the notes line appears, and the last thing said stays where it is.
+    await until(`return (await ${api}.session.getState()).status === 'idle' && !!document.querySelector('[data-testid=notes-bar]');`, 'the end of the meeting', 90000);
+    await sleep(1200);
+    const end = await page(`const sc = document.querySelector('.captions-scroll'); const last = [...document.querySelectorAll('.turn-text')].at(-1).getBoundingClientRect(); const l = sc.getBoundingClientRect();
+      const notes = document.querySelector('[data-testid=notes-bar]').getBoundingClientRect();
+      return { below: Math.round(sc.scrollHeight - sc.clientHeight - sc.scrollTop), lastVisible: last.bottom <= l.bottom + 1 && last.top >= l.top, notesInCaptionColumn: !!document.querySelector('.live-captions [data-testid=notes-bar]'),
+        notesOverList: !(notes.left >= l.right - 0.5 || notes.top >= l.bottom - 0.5 || notes.bottom <= l.top + 0.5), bar: Math.round(document.querySelector('.session-bar').getBoundingClientRect().height) };`);
+    const seen = await page(`return window.__positions.stop();`);
+    assert(seen.sentences >= 20 && seen.samples > 200, `the monitor saw too little: ${JSON.stringify(seen)}`);
+    assert(seen.issues.length === 0, `finished text moved: ${JSON.stringify(seen.issues)}`);
+    assert(end.below <= 2 && end.lastVisible && !end.notesInCaptionColumn && !end.notesOverList, `after the meeting ended: ${JSON.stringify(end)}`);
+    console.log(`      ${seen.sentences} sentences watched over ${seen.samples} samples; after the end ${end.below} px below the view`);
+  });
+
+  await check('layout: the bottom bar is one row at 980 and at 480 px (idle: only what starts a meeting; in session: Stop, Bookmark, Catch me up, Ask, status); at 480 px the side region opens under the captions and the newest line stays visible', async () => {
+    await startInsightsRun(2);
+    const bar = () => page(`const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth + 0.5; };
+      const b = document.querySelector('.session-bar'); const items = [...b.querySelectorAll('button, input[type=text], fieldset, [data-testid=session-status]')].filter((el) => el.getBoundingClientRect().width > 0);
+      const tops = items.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2));
+      return { height: Math.round(b.getBoundingClientRect().height), names: items.map((el) => el.dataset.testid ?? el.getAttribute('aria-label') ?? el.textContent.trim()), allInside: items.every(vis),
+        oneRow: Math.max(...tops) - Math.min(...tops) <= 6, tabs: [...document.querySelectorAll('[data-testid=side-region] [role=tab]')].map((t) => t.textContent), page: document.documentElement.scrollWidth, win: innerWidth };`);
+    const size = async (width, height) => {
+      await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
+      await until(`return innerWidth === ${width};`, `a ${width} px window`);
+      await sleep(300);
+    };
+    try {
+      await size(980, 688);
+      const wide = await bar();
+      assert(wide.height <= 50 && wide.oneRow && wide.allInside && wide.page === 980, `in session at 980 px: ${JSON.stringify(wide)}`);
+      assert(['Stop', 'bookmark-button', 'catch-up-button', 'ask-button', 'session-status'].every((n) => wide.names.includes(n)), `in session at 980 px the bar holds ${JSON.stringify(wide.names)}`);
+
+      await size(480, 360);
+      const narrow = await bar();
+      assert(narrow.height <= 50 && narrow.oneRow && narrow.allInside && narrow.page === 480, `in session at 480 px: ${JSON.stringify(narrow)}`);
+      // At this width "Catch me up" and "Ask" are the tabs of the strip right above the bar.
+      assert(['Stop', 'bookmark-button', 'session-status'].every((n) => narrow.names.includes(n)) && narrow.tabs.includes('Catch me up') && narrow.tabs.includes('Ask'), `in session at 480 px: ${JSON.stringify(narrow)}`);
+      // The strip opens upward into a sheet; the caption list ends above it with the newest line in view.
+      const sheet = async (tab) => {
+        await page(`document.querySelector('[data-testid=side-tab-${tab}]').click();`);
+        await sleep(500);
+        return page(`const l = document.querySelector('.captions-scroll').getBoundingClientRect(); const region = document.querySelector('[data-testid=side-region]').getBoundingClientRect();
+          const last = [...document.querySelectorAll('.turn-text')].at(-1).getBoundingClientRect();
+          return { tab: document.querySelector('[data-testid=side-region]').dataset.tab, list: Math.round(l.height), sheet: Math.round(region.height), under: region.top >= l.bottom - 0.5,
+            newestVisible: last.bottom <= l.bottom + 1 && last.bottom - 28 >= l.top - 1, page: document.documentElement.scrollWidth };`);
+      };
+      const ask = await sheet('ask');
+      assert(ask.tab === 'ask' && ask.under && ask.newestVisible && ask.list >= 84 && ask.sheet >= 120 && ask.page === 480, `Ask at 480 px: ${JSON.stringify(ask)}`);
+      const kp = await sheet('keyPoints');
+      assert(kp.tab === 'keyPoints' && kp.under && kp.newestVisible && kp.list === ask.list, `Key points at 480 px (the sheet keeps its height from tab to tab): ${JSON.stringify({ kp, ask })}`);
+      await page(`document.querySelector('[data-testid=side-region] .side-close').click();`);
+
+      // Idle: only what starts a meeting, at both widths.
+      await stop();
+      await until(`return (await ${api}.session.getState()).status === 'idle' && !document.querySelector('.button-stop');`, 'the session to stop');
+      const idleNarrow = await bar();
+      await size(980, 688);
+      const idleWide = await bar();
+      for (const [at, idleBar] of [['480', idleNarrow], ['980', idleWide]]) {
+        assert(idleBar.height <= 50 && idleBar.oneRow && idleBar.allInside, `idle at ${at} px: ${JSON.stringify(idleBar)}`);
+        assert(idleBar.names.includes('Start') && idleBar.names.includes('Meeting type') && !idleBar.names.some((n) => /catch-up|ask-button|bookmark|Stop/.test(n)), `idle at ${at} px the bar holds ${JSON.stringify(idleBar.names)}`);
+      }
+      assert(idleNarrow.height === narrow.height && idleWide.height === wide.height, 'the bar changes height when the session ends');
+    } finally {
+      await send('Emulation.clearDeviceMetricsOverride');
+    }
+  });
+
+  await check('layout: the overlay fills its strip with whole lines of the newest turns (no cut header), the bookmark count is clear of the pause button, and a card closed in the full window closes in the overlay', async () => {
+    await startInsightsRun(2);
+    await page(`await ${api}.overlay.setVisible(true); return true;`);
+    const strip = await overlayWindow();
+    try {
+      await strip.until(`return !!document.querySelector('[data-testid=overlay]') && document.querySelectorAll('.overlay-turn').length >= 2;`, 'captions in the overlay');
+      await main.page(`const w = overlayWin(); const area = E.screen.getDisplayMatching(w.getBounds()).workArea; w.setBounds({ x: area.x + 40, y: area.y + area.height - 260, width: 700, height: 148 }); return true;`);
+      await sleep(600);
+      // M3-D-09, sampled while captions arrive.
+      const fill = `const area = document.querySelector('.overlay-captions'); const ab = area.getBoundingClientRect(); const inset = parseFloat((area.style.clipPath.match(/inset\\(([0-9.]+)px/) ?? [0, 0])[1]); const top = ab.top + inset;
+        const rows = [...document.querySelectorAll('.overlay-turn')].filter((row) => row.style.visibility !== 'hidden');
+        let lines = 0; let cutHeader = false; let cutLine = false; let lineHeight = 0;
+        for (const row of rows) {
+          const text = [...row.querySelectorAll('.turn-text')].at(-1); const tb = text.getBoundingClientRect(); lineHeight = parseFloat(getComputedStyle(text).lineHeight);
+          const head = row.querySelector('.turn-head').getBoundingClientRect();
+          if (head.top < top - 0.5 && head.bottom > top + 0.5) cutHeader = true;
+          const shown = (tb.bottom - Math.max(tb.top, top)) / lineHeight;
+          if (Math.abs(shown - Math.round(shown)) > 0.1) cutLine = true;
+          lines += Math.max(0, Math.round(shown));
+        }
+        const room = rows.length ? Math.max(0, rows[0].getBoundingClientRect().top - top) : 0;
+        const olderText = document.querySelectorAll('.overlay-turn').length > rows.length || inset > 0;
+        return { lines, cutHeader, cutLine, room: Math.round(room), lineHeight, olderText };`;
+      const samples = [];
+      for (let i = 0; i < 10; i++) {
+        samples.push(await strip.page(fill));
+        await sleep(900);
+      }
+      assert(samples.every((f) => !f.cutHeader && !f.cutLine), `a header or a line is cut: ${JSON.stringify(samples.filter((f) => f.cutHeader || f.cutLine))}`);
+      assert(samples.every((f) => f.lines >= 2), `fewer than two lines in a 148 px strip: ${JSON.stringify(samples.map((f) => f.lines))}`);
+      assert(samples.some((f) => f.lines >= 3), `never three lines: ${JSON.stringify(samples.map((f) => f.lines))}`);
+      console.log(`      lines shown over 10 samples at 148 px: ${samples.map((f) => f.lines).join(' ')}`);
+
+      // M3-D-08.
+      await strip.page(`document.querySelector('[data-testid=bookmark-button]').click(); return true;`);
+      await strip.until(`return !!document.querySelector('.bookmark-count');`, 'the bookmark count');
+      const spacing = await strip.page(`const b = document.querySelector('[data-testid=bookmark-button]'); const c = b.querySelector('.bookmark-count').getBoundingClientRect(); const next = b.nextElementSibling.getBoundingClientRect();
+        return { inside: c.right <= b.getBoundingClientRect().right + 0.5, gap: Math.round(next.left - c.right) };`);
+      assert(spacing.inside && spacing.gap >= 6, `the bookmark count and the pause button: ${JSON.stringify(spacing)}`);
+
+      // M3-D-07: asked for in the overlay, closed in the full window.
+      const height = () => main.page(`return overlayWin().getBounds().height;`);
+      const before = await height();
+      await strip.page(`document.querySelector('[data-slot=catch-up] button').click(); return true;`);
+      await strip.until(`return document.querySelector('[data-testid=catch-up-card]')?.dataset.status === 'done';`, 'the summary in the overlay');
+      await until(`return document.querySelector('[data-testid=catch-up-card]')?.dataset.status === 'done';`, 'the same summary in the full window');
+      const grown = await height();
+      await page(`document.querySelector('[data-testid=catch-up-card] .catch-up-close').click(); return true;`);
+      await strip.until(`return !document.querySelector('[data-testid=catch-up-card]');`, 'the card to close in the overlay too');
+      await sleep(600);
+      const after = await height();
+      assert(grown > before && after === before, `the overlay's height with the card ${grown}, before ${before}, after it was closed in the full window ${after}`);
+    } finally {
+      strip.close();
+      await page(`await ${api}.overlay.setVisible(false); return true;`);
+      if (await page(`return (await ${api}.session.getState()).status !== 'idle';`)) await stop();
+    }
+  });
+
   /* ---- M3 test pass (docs/m3/test-report.md). Each launches the app itself: run alone with --only "m3 pass". ---- */
 
   // M3-D-01. Speech providers tag Chinese as "zh"; "My language" is "zh-Hans". The pipeline-mock
@@ -1409,7 +1619,7 @@ try {
     const end = await page(`const sc = document.querySelector('.captions-scroll'); const box = sc.getBoundingClientRect();
       return { listBottom: Math.round(box.bottom), contentBelow: Math.round(sc.scrollHeight - sc.clientHeight - sc.scrollTop), jump: !!document.querySelector('.jump-to-live') };`);
     assert(end.contentBelow <= 2, `${end.contentBelow} px of captions are below the visible list after the meeting ended (jump button: ${end.jump})`);
-  }, 'M3-D-02');
+  });
 } finally {
   full.close();
   main.close();

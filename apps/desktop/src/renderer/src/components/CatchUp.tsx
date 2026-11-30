@@ -5,14 +5,17 @@ type ButtonProps = {
   /** False when there is no meeting with text to summarize. */
   enabled: boolean;
   minutes: number;
+  /** "Again": the label once a summary is on screen. */
+  label?: string;
   /** The global shortcut as the user reads it ("⌃⌥C"), when one is set. */
   shortcut?: string | null;
   onClick: () => void;
   className?: string;
+  testId?: string;
 };
 
 /** "Catch me up" (PRD 6.3): one press for a short summary of the last minutes, in the reader's language. */
-export function CatchUpButton({ enabled, minutes, shortcut, onClick, className = 'button' }: ButtonProps): React.JSX.Element {
+export function CatchUpButton({ enabled, minutes, shortcut, onClick, className = 'button', label = 'Catch me up', testId = 'catch-up-button' }: ButtonProps): React.JSX.Element {
   const what = `A short summary of the last ${minutes === 1 ? 'minute' : `${minutes} minutes`}, in your language`;
   return (
     <button
@@ -21,9 +24,9 @@ export function CatchUpButton({ enabled, minutes, shortcut, onClick, className =
       disabled={!enabled}
       onClick={onClick}
       title={enabled ? `${what}${shortcut ? ` (${shortcut})` : ''}` : 'Available once a meeting has captions'}
-      data-testid="catch-up-button"
+      data-testid={testId}
     >
-      Catch me up
+      {label}
     </button>
   );
 }
@@ -39,17 +42,25 @@ type CardProps = {
 const span = (minutes: number): string => (minutes === 1 ? 'the last minute' : `the last ${minutes} minutes`);
 
 /**
- * The catch-up summary: a card above the captions, never over them, that
- * stays until it is dismissed or replaced by a new one. Bullets appear as they
- * are written.
+ * The catch-up summary: a card in the side region (full window) or in the room
+ * the overlay grows for it, never in or over the captions. It stays until it is
+ * dismissed or replaced by a new one, and says up to when it reads, so an old
+ * one is not taken for the last minutes. Bullets appear as they are written.
  */
+const CLOCK = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+
 export function CatchUpCard({ catchUp, onDismiss, onRetry, onShowSource }: CardProps): React.JSX.Element {
   const { bullets, status, minutes, error } = catchUp;
   return (
     <section className="catch-up-card" aria-label="Catch me up" data-testid="catch-up-card" data-status={status}>
       <header className="catch-up-head">
         <strong>Catch me up</strong>
-        {minutes > 0 && <span className="muted">{span(minutes)}</span>}
+        {minutes > 0 && (
+          <span className="muted">
+            {span(minutes)}
+            {catchUp.startedAt ? <span data-testid="catch-up-time"> up to {CLOCK.format(catchUp.startedAt)}</span> : null}
+          </span>
+        )}
         <button type="button" className="catch-up-close" aria-label="Dismiss the summary" title="Dismiss" onClick={onDismiss}>
           <span aria-hidden="true">✕</span>
         </button>

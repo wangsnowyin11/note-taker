@@ -191,7 +191,7 @@ click. Design: [TECH_DESIGN 3.4](../../docs/TECH_DESIGN.md); findings and measur
 - **Explain**: click a finished sentence, or select a word or phrase in it and press the "Explain"
   chip, for a short explanation in your language in a popover. Stored per sentence, selection and
   language. Full window and saved transcripts; not in the compact overlay.
-- **Ask**: the box in the bottom bar answers a question about the meeting on screen, with
+- **Ask**: the Ask tab of the side region (opened by "Ask" in the bottom bar) answers a question about the meeting on screen, with
   citations that jump to the source sentence, and keeps the questions with the meeting.
 
 Code: [src/main/assistant](src/main/assistant) (prompts, the `AssistantService`), and in the
@@ -213,7 +213,7 @@ measured latencies: [docs/m3/insights-notes.md](../../docs/m3/insights-notes.md)
   open, or with Settings > "Keep key points updated in the background" (off by default). Opening the
   panel mid-meeting catches up from the stored state. A saved meeting shows its stored key points and
   is summarized only when the user presses "Make key points" / "Update".
-- **Catch me up**: the button in the bottom bar and in the overlay, or the global shortcut
+- **Catch me up**: the button in the bottom bar (the tab of the side region on a narrow window) and in the overlay, or the global shortcut
   (Settings > Shortcuts, default Ctrl+Alt+C). One streamed request over the last 2 minutes (Settings:
   1 to 5) with the key points as background, 3 to 5 bullets, each linked to its source sentences.
   Works with the panel closed.

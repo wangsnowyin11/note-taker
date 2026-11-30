@@ -25,7 +25,7 @@ type Props = {
   label: string;
   /** Shown instead of the list when there are no turns. */
   empty: React.ReactNode;
-  /** M3: moments the user marked; each shows as a thin marker above the turn it falls in. */
+  /** M3: moments the user marked; each shows as a star in the margin of the turn it falls in (never a row of its own: M3-D-05). */
   bookmarks?: readonly StoredBookmark[];
   /**
    * M3-H: a sentence to show. The list scrolls to it (and stops following the
@@ -66,6 +66,7 @@ export function CaptionList(props: Props): React.JSX.Element {
   const focus = props.focus ?? null;
   const scrollRef = useRef<HTMLDivElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
+  const windowRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(720);
   const zoom = useCaptionZoom();
 
@@ -90,6 +91,15 @@ export function CaptionList(props: Props): React.JSX.Element {
     // Stable identity: a new function here would make the library recompute every row offset.
     getItemKey: useCallback((index: number) => turnsRef.current[index]?.turn.id ?? index, []),
     estimateSize: (index) => {
+      // A row that is on screen has a real height, and that is the answer. The library keeps a
+      // measurement only when it differs from the estimate of that moment; a turn whose text
+      // then grows without wrapping (so its row does not resize) would otherwise be counted
+      // with a newer, taller estimate, and the list would end in empty room (M3-D-02).
+      const rendered = windowRef.current?.querySelector<HTMLElement>(`:scope > [data-index="${index}"]`);
+      if (rendered) {
+        const height = rendered.getBoundingClientRect().height;
+        if (height > 0) return height;
+      }
       const view = turnsRef.current[index];
       if (!view) return 72;
       const texts = view.utterances.map((u) => u.text);
@@ -103,11 +113,15 @@ export function CaptionList(props: Props): React.JSX.Element {
 
   // What stays still when heights change: see lib/followAnchor.ts.
   const slackRef = useRef<HTMLDivElement>(null);
-  const windowRef = useRef<HTMLDivElement>(null);
   /** Room kept under the last line (see resolveAnchor), and the spacer's height that provides it. */
   const slack = useRef(0);
   const slackPx = useRef(0);
   const anchorMode = useRef<'pin' | 'hold'>('pin');
+  /**
+   * The session ended while the list was following: it stays at its end (the last thing said
+   * stays on screen whatever changes size around the list) until the reader scrolls (M3-D-02).
+   */
+  const endPinned = useRef(false);
   const holdOnLastTurn = useRef(false);
   const settle = useCallback(() => {
     const el = scrollRef.current;
@@ -127,7 +141,7 @@ export function CaptionList(props: Props): React.JSX.Element {
     }
     const maxTop = Math.max(0, content - el.getBoundingClientRect().height);
     const next = resolveAnchor({
-      following: followingRef.current,
+      following: followingRef.current || endPinned.current,
       mode: anchorMode.current,
       holdOnLastTurn: holdOnLastTurn.current,
       lastTop: lastTop.current,
@@ -158,7 +172,10 @@ export function CaptionList(props: Props): React.JSX.Element {
 
   // A different meeting, or a session starting or ending: follow if live, otherwise stay put
   // (when a session ends the user may be reading, so the position is kept).
+  const wasLive = useRef({ live, meetingKey });
   useLayoutEffect(() => {
+    endPinned.current = !live && wasLive.current.live && wasLive.current.meetingKey === meetingKey && followingRef.current;
+    wasLive.current = { live, meetingKey };
     followingRef.current = live;
     setFollowingState(live);
     setCountAtPause(turnsRef.current.length);
@@ -235,12 +252,14 @@ export function CaptionList(props: Props): React.JSX.Element {
     } else if (live && top > lastTop.current && fromBottom <= RESUME_WITHIN_PX) {
       setFollowing(true);
     }
+    if (endPinned.current && top < lastTop.current - 1 && fromBottom > 2) endPinned.current = false;
     lastTop.current = top;
   };
 
   const onWheel = (e: React.WheelEvent): void => {
     // Pause on the first upward tick, before the scroll position has moved far enough to tell.
     if (e.deltaY < 0 && followingRef.current && (scrollRef.current?.scrollTop ?? 0) > 0) setFollowing(false);
+    if (e.deltaY < 0) endPinned.current = false;
   };
 
   const jumpToLive = useCallback(() => {
@@ -273,6 +292,7 @@ export function CaptionList(props: Props): React.JSX.Element {
     if (index === -1) return;
     // Like a scroll up by hand: new captions no longer pull the view back down.
     if (live) setFollowing(false);
+    endPinned.current = false;
     virtualizer.scrollToIndex(index, { align: 'center' });
     let frame = 0;
     let tries = 0;
@@ -330,12 +350,25 @@ export function CaptionList(props: Props): React.JSX.Element {
               if (!view) return null;
               return (
                 <div key={item.key} data-index={item.index} ref={virtualizer.measureElement} className="captions-row">
-                  {marksByTurn.get(view.turn.id)?.map((bookmark) => (
-                    <div key={bookmark.id} className="bookmark-marker" data-testid="bookmark-marker" title="You bookmarked this moment">
-                      <span aria-hidden="true">★</span> {formatTimelinePosition(bookmark.atMs)}
-                      {bookmark.label && <span className="bookmark-marker-label">{bookmark.label}</span>}
+                  {/* In the turn's left margin, out of the flow: a bookmark never moves the text it marks. */}
+                  {marksByTurn.has(view.turn.id) && (
+                    <div className="bookmark-gutter">
+                      {marksByTurn.get(view.turn.id)!.map((bookmark) => (
+                        <span
+                          key={bookmark.id}
+                          className="bookmark-marker"
+                          data-testid="bookmark-marker"
+                          title={`You bookmarked this moment (${formatTimelinePosition(bookmark.atMs)})${bookmark.label ? `: ${bookmark.label}` : ''}`}
+                        >
+                          <span aria-hidden="true">★</span>
+                          <span className="visually-hidden">
+                            Bookmark at {formatTimelinePosition(bookmark.atMs)}
+                            {bookmark.label ? `: ${bookmark.label}` : ''}
+                          </span>
+                        </span>
+                      ))}
                     </div>
-                  ))}
+                  )}
                   <TurnRow
                     view={view}
                     speaker={speakers[view.turn.speakerKey]}

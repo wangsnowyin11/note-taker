@@ -12,7 +12,9 @@ import { BookmarkList } from './Bookmarks';
 import { CaptionList } from './CaptionList';
 import { NotesPanel } from './NotesPanel';
 import { EditableTitle } from './EditableTitle';
+import { AskPanel } from './AskPanel';
 import { KeyPointsPanel } from './KeyPointsPanel';
+import { SideRegion } from './SideRegion';
 import { MeetingKind, meetingDuration } from './MeetingsView';
 
 export type MeetingTab = 'transcript' | 'notes' | 'bookmarks';
@@ -38,7 +40,8 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial, s
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /* ---- M3-H: the stored key points, in the same panel as the live view ---- */
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [side, setSide] = useState<'keyPoints' | 'ask' | null>(null);
+  const panelOpen = side === 'keyPoints';
   const insights = useInsights(api, meetingId, panelOpen);
   const insightsDispatch = insights.dispatch;
   const [focus, setFocus] = useState<{ utteranceId: UtteranceId; nonce: number } | null>(null);
@@ -269,15 +272,40 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial, s
           />
         </div>
         {meeting && (
-          <KeyPointsPanel
-            open={panelOpen}
-            onToggle={() => setPanelOpen((open) => !open)}
-            view={insights.state.keyPoints}
-            speakers={state.speakers}
-            mode="ended"
-            hasTranscript={turns.some((turn) => turn.utterances.length > 0)}
-            onRefresh={insights.refreshKeyPoints}
-            onShowSource={showSource}
+          <SideRegion
+            label="Key points and questions"
+            active={side}
+            onSelect={setSide}
+            tabs={[
+              {
+                id: 'keyPoints',
+                label: 'Key points',
+                content: (
+                  <KeyPointsPanel
+                    open={panelOpen}
+                    view={insights.state.keyPoints}
+                    speakers={state.speakers}
+                    mode="ended"
+                    hasTranscript={turns.some((turn) => turn.utterances.length > 0)}
+                    onRefresh={insights.refreshKeyPoints}
+                    onShowSource={showSource}
+                  />
+                ),
+              },
+              {
+                id: 'ask',
+                label: 'Ask',
+                content: (
+                  <AskPanel
+                    showing={side === 'ask'}
+                    meetingId={meetingId}
+                    hasText={turns.length > 0}
+                    preferredLang={preferredLang}
+                    onCite={(citation) => showSource(citation.utteranceId)}
+                  />
+                ),
+              },
+            ]}
           />
         )}
       </div>

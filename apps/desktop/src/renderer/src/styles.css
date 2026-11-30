@@ -603,38 +603,6 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
-/* -------------------------------------------------- reserved side panel (M3) */
-
-.side-panel {
-  flex: none;
-  width: 36px;
-  border-left: 1px solid var(--border);
-  background: var(--bg-raised);
-  display: flex;
-  flex-direction: column;
-}
-
-.side-panel[data-open='true'] {
-  width: clamp(220px, 30%, 320px);
-}
-
-.side-panel-toggle {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border: 0;
-  background: none;
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.side-panel-body {
-  padding: 4px 12px 12px;
-  overflow-y: auto;
-}
-
 /* ---------------------------------------------------------------- buttons */
 
 .button {
@@ -724,18 +692,6 @@ select {
 
 /* ------------------------------------------------------------- bottom bar */
 
-.session-bar {
-  position: relative;
-  display: flex;
-  flex-wrap: wrap; /* in a narrow window the indicator moves to its own line rather than off-screen */
-  align-items: center;
-  gap: 6px 12px;
-  min-height: 46px;
-  padding: 7px 12px;
-  border-top: 1px solid var(--border);
-  background: var(--bg-raised);
-}
-
 .session-controls {
   display: flex;
   align-items: center;
@@ -780,19 +736,6 @@ select {
 .segment input:focus-visible + span {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-
-.title-input {
-  width: 220px;
-  min-width: 80px;
-  flex-shrink: 1;
-}
-
-.session-bar-slot {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  gap: 8px;
 }
 
 .indicator-group {
@@ -1202,9 +1145,6 @@ select {
 
 /* Narrow windows (minimum width is 480px): drop what is optional. */
 @media (max-width: 640px) {
-  .title-input {
-    display: none;
-  }
   .error-banner {
     flex-direction: column;
     gap: 10px;
@@ -1282,49 +1222,6 @@ select {
 /* ---- end workstream G ---- */
 
 /* ---- M3-H: key points panel, "Catch me up" card, sentence highlight ---- */
-
-/*
- * The panel next to the captions. On a wide window it is a column of its own.
- * Below 860 px the captions keep their full width: the collapsed rail and the
- * open panel both sit over a strip reserved at the right edge, the open panel
- * as a sheet over the captions, so opening it re-wraps nothing.
- */
-.live {
-  position: relative;
-}
-
-.side-panel[data-open='true'] {
-  width: clamp(240px, 32%, 340px);
-}
-
-.side-panel-body {
-  flex: 1;
-  min-height: 0;
-}
-
-@media (max-width: 859px) {
-  .live {
-    padding-right: 36px;
-  }
-
-  .side-panel {
-    position: absolute;
-    top: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 5;
-  }
-
-  .side-panel[data-open='true'] {
-    width: min(340px, calc(100% - 44px));
-    box-shadow: -10px 0 28px rgb(0 0 0 / 0.2);
-  }
-}
-
-.key-points .side-panel-body {
-  font-size: 14px;
-  line-height: 1.45;
-}
 
 .kp-updated {
   margin: 0 0 10px;
@@ -1476,22 +1373,6 @@ select {
 }
 
 /* The catch-up summary: in the flow above the captions, so it never covers a caption line. */
-.catch-up-card {
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: 42%;
-  margin: 10px 16px 0;
-  padding: 8px 8px 10px 14px;
-  border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: 8px;
-  background: var(--bg-raised);
-  font-size: 15px;
-  line-height: 1.5;
-}
-
 .catch-up-head {
   flex: none;
   display: flex;
@@ -1664,59 +1545,6 @@ select {
  * it stays inside the window however narrow the box gets. The box keeps a usable width; when the
  * bar is too full for it (the 480 px minimum window), the assist area wraps to a line of its own.
  */
-.ask {
-  flex: 1 1 170px;
-  min-width: 150px;
-  max-width: 420px;
-}
-
-.session-bar-slot {
-  flex: 1 1 270px;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-}
-
-.ask-form {
-  display: flex;
-  gap: 6px;
-}
-
-.ask-input {
-  flex: 1;
-  min-width: 80px;
-}
-
-.ask-panel {
-  position: absolute;
-  right: 12px;
-  bottom: calc(100% + 6px);
-  z-index: 30;
-  width: min(440px, calc(100% - 24px));
-  max-height: min(420px, 60vh);
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-raised);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 22%);
-}
-
-.ask-panel-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 8px 6px 12px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.ask-scroll {
-  overflow-y: auto;
-  padding: 4px 12px 10px;
-}
-
 .ask-entry + .ask-entry {
   margin-top: 10px;
   padding-top: 10px;
@@ -1777,13 +1605,6 @@ select {
   border-color: var(--accent);
 }
 
-/* A narrow window: the star alone, so Stop, Bookmark, Catch me up and Ask share the bar. */
-@media (max-width: 640px) {
-  .bookmark-text {
-    display: none;
-  }
-}
-
 .bookmark-count {
   min-width: 18px;
   padding: 0 5px;
@@ -1792,52 +1613,6 @@ select {
   color: var(--text-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-
-/* A thin line above the turn: there, but not competing with the captions. */
-.bookmark-marker {
-  max-width: 760px;
-  margin: 6px auto -4px;
-  padding: 0 24px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.bookmark-marker::after {
-  content: '';
-  flex: 1;
-  border-top: 1px dashed color-mix(in srgb, var(--accent) 45%, transparent);
-}
-
-.bookmark-marker-label {
-  font-weight: 400;
-  color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.notes-bar {
-  flex: none;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin: 10px 16px 0;
-  padding: 8px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-raised);
-}
-
-.notes-bar > span {
-  flex: 1 1 220px;
-  min-width: 0;
 }
 
 .meeting-tabs {
@@ -2047,3 +1822,379 @@ mark {
   font-size: 12px;
 }
 /* ---- end "After the meeting" ---- */
+
+/* ------------------------------------------------------------------------
+ * M3 layout (test pass M3-D-02 to D-10). One rule: nothing is inserted into
+ * the caption flow and nothing is drawn over the line being spoken.
+ *
+ * Wide window (800 px and up):   captions | side region (a column whose width
+ *   is reserved whether it is open or not, so opening it re-wraps nothing).
+ *   Captions are at most 760 px wide anyway, so the column mostly uses room
+ *   that was empty.
+ * Narrow window:                 captions, then the side region as a strip of
+ *   tabs that opens upward into a sheet of limited height. The caption list
+ *   ends above it and stays at its newest line.
+ * ------------------------------------------------------------------------ */
+
+.live {
+  position: relative;
+}
+
+.side-region {
+  flex: none;
+  width: clamp(288px, calc(100% - 760px), 360px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+}
+
+.side-region[data-open='true'] {
+  background: var(--bg-raised);
+}
+
+.side-region-head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-height: 38px;
+  padding: 4px 8px;
+}
+
+.side-tabs {
+  flex: 1 1 0;
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+}
+
+.side-tab {
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.side-tab:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.side-tab[aria-selected='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.side-close {
+  flex: none;
+  margin-left: auto;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.side-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.side-region-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 12px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.side-region-body[hidden] {
+  display: none;
+}
+
+/* The way to the notes once the meeting has ended: under the tabs, in the column. */
+.side-region-notice {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.notes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 4px;
+  font-size: 13px;
+}
+
+.notes-bar > span {
+  flex: 1 1 160px;
+  min-width: 0;
+  color: var(--text-muted);
+}
+
+.key-points {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.catch-up-tab {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding-top: 6px;
+}
+
+/* The tab already says what this is. */
+.catch-up-tab .catch-up-head strong {
+  display: none;
+}
+
+.catch-up-tab .catch-up-head .muted::first-letter {
+  text-transform: uppercase;
+}
+
+.notes-short {
+  display: none;
+}
+
+.catch-up-tab > .muted {
+  margin: 4px 0;
+  font-size: 14px;
+}
+
+.catch-up-card {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* Ask: the questions scroll, the box to ask the next one stays at the bottom of the region. */
+.side-region-body:has(> .ask) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 10px;
+}
+
+.side-region-body[hidden]:has(> .ask) {
+  display: none;
+}
+
+.ask {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ask-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ask-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.ask-empty {
+  margin: 8px 0;
+  font-size: 14px;
+}
+
+.ask-form {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+.ask-input {
+  flex: 1;
+  min-width: 60px;
+}
+
+@media (max-width: 799px) {
+  .live {
+    flex-direction: column;
+  }
+
+  .side-region {
+    width: auto;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    background: var(--bg-raised);
+  }
+
+  /* A fixed height while open: switching tabs, or an answer growing, moves nothing above it. */
+  .side-region[data-open='true'] {
+    height: clamp(120px, 46%, 300px);
+  }
+
+  .side-tabs {
+    flex: none;
+  }
+
+  /* One row of fixed height, open or closed, with or without the notes line: nothing above it moves. */
+  .side-region-head {
+    flex-wrap: nowrap;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 8px;
+    overflow: hidden;
+  }
+
+  .side-region-notice {
+    flex: 1 1 0;
+    order: 1;
+    min-width: 0;
+  }
+
+  .side-close {
+    order: 2;
+    margin-left: 4px;
+  }
+
+  .side-region-head:not(:has(.side-region-notice)) .side-close {
+    margin-left: auto;
+  }
+
+  .notes-bar {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    padding: 0;
+  }
+
+  .notes-bar > span {
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* The short wording: the strip is one row. */
+  .notes-long {
+    display: none;
+  }
+
+  .notes-short {
+    display: inline;
+  }
+
+  .notes-bar .button {
+    padding: 2px 10px;
+  }
+}
+
+/* A bookmark: a star in the left margin of the turn it falls in. Out of the flow, so it moves nothing. */
+.bookmark-gutter {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  max-width: 760px;
+  height: 0;
+  margin: 0 auto;
+  pointer-events: none;
+}
+
+.bookmark-marker {
+  position: absolute;
+  top: 14px;
+  left: 6px;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 16px;
+  pointer-events: auto;
+  cursor: default;
+}
+
+.bookmark-marker:nth-child(2) {
+  top: 30px;
+}
+
+.bookmark-marker:nth-child(n + 3) {
+  display: none;
+}
+
+/* The bottom bar: one row at every width. */
+.session-bar {
+  position: relative;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+  height: 47px;
+  padding: 0 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.session-controls {
+  flex: none;
+}
+
+.session-bar-slot {
+  flex: none;
+  display: flex;
+  gap: 8px;
+}
+
+.title-input {
+  width: 220px;
+  min-width: 80px;
+  flex-shrink: 1;
+}
+
+.session-bar .indicator-group {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.session-bar .indicator {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media (max-width: 799px) {
+  /* "Catch me up" and "Ask" are the tabs of the strip right above the bar. */
+  .session-bar-slot {
+    display: none;
+  }
+
+  .title-input {
+    display: none;
+  }
+}
+
+@media (max-width: 559px) {
+  .bookmark-text {
+    display: none;
+  }
+
+  .session-bar .indicator-time {
+    display: none;
+  }
+}

@@ -239,7 +239,10 @@ export type CommandMap = {
    * with the key-points panel closed. A new request replaces one still running.
    */
   'catchup.request': { req: CatchUpRequest; res: CatchUpStarted };
-  /** Cancels the meeting's catch-up if one is running (`catchup.failed` with `aborted`). */
+  /**
+   * The reader closed the catch-up card: stops the summary if it is still being written and
+   * closes the card in every window (`catchup.failed` with `aborted` for its request).
+   */
   'catchup.cancel': { req: MeetingId; res: void };
   /**
    * From the overlay page: the height of the card it wants to show above the
