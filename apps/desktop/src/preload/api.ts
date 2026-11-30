@@ -3,12 +3,15 @@ import {
   commandChannel,
   IPC_EVENT_CHANNEL,
   IPC_MENU_CHANNEL,
+  IPC_UI_CHANNEL,
+  UI_EVENT_TYPES,
   isMenuAction,
   type CommandName,
   type CommandReq,
   type CommandRes,
   type MenuAction,
   type NoteTakerApi,
+  type UiEvent,
 } from '@shared/commands';
 import type { AppEvent } from '@shared/events';
 
@@ -87,5 +90,28 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
         };
       },
     },
+    /* ---- M2 workstream G ---- */
+    overlay: {
+      getState: () => call('overlay.getState'),
+      setVisible: (visible) => call('overlay.setVisible', visible),
+      expand: () => call('overlay.expand'),
+      setInteractive: (interactive) => call('overlay.setInteractive', interactive),
+    },
+    hotkeys: {
+      getStatus: () => call('hotkeys.getStatus'),
+      setSuspended: (suspended) => call('hotkeys.setSuspended', suspended),
+    },
+    ui: {
+      subscribe: (listener) => {
+        const wrapped = (_event: IpcRendererEvent, payload: UiEvent): void => {
+          if ((UI_EVENT_TYPES as readonly unknown[]).includes(payload?.type)) listener(payload);
+        };
+        ipc.on(IPC_UI_CHANNEL, wrapped);
+        return () => {
+          ipc.removeListener(IPC_UI_CHANNEL, wrapped);
+        };
+      },
+    },
+    /* ---- end workstream G ---- */
   };
 }

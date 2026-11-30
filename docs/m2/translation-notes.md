@@ -128,6 +128,11 @@ variables in the environment cannot redirect it or change who pays.
   allowed to finish, so a turn the user is reading in translation is not left half-translated.
   (The brief said "cancel in-flight work when the session stops"; this is a deliberate, narrow
   deviation. Quitting the app, deleting the meeting and switching a turn back do cancel.)
+- **Hotkey.** "Translate the latest turn" toggles the newest turn that shows text in the meeting on
+  screen (the running session, or the last one after Stop). A turn that so far has only an
+  in-progress line counts: it switches to translated view and its sentences arrive translated as
+  they finalize. If that turn is already in the preferred language nothing happens (it does not
+  fall back to an older turn).
 - **Requests are bounded:** 3 at once over everything; clicks before followed sentences before
   "Translate all"; "Translate all" uses at most 2 and packs up to 24 sentences or 3,000 characters
   per request across turns of one source language.

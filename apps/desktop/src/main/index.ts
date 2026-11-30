@@ -3,9 +3,8 @@
  * the window. All network access and all storage live in this process.
  */
 import { join } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { app, dialog, ipcMain } from 'electron';
 import { replayFromCommandLine } from './cli';
-import { guardClose } from './closeGuard';
 import { installMenu } from './devMenu';
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
@@ -16,9 +15,10 @@ import { getPlatform } from './platform';
 import { startReplay } from './replay';
 import { SessionController } from './session/sessionController';
 import { SettingsStore } from './settings/settingsStore';
+import { createShell, type Shell } from './shell';
 import { Store } from './store';
 import { LATENCY_FILE_NAME, LatencyLog, TranslationService } from './translation';
-import { broadcast, confirmStopAndClose, createMainWindow, getWindows, isTrustedSender } from './windows';
+import { broadcast, isTrustedSender } from './windows';
 
 const log = createLogger('main');
 
@@ -58,36 +58,39 @@ async function main(): Promise<void> {
     latency: new LatencyLog(join(platform.paths.userData(), LATENCY_FILE_NAME)),
     getPreferredLang: () => settings.get().preferredLang,
   });
+  let shell: Shell | null = null;
+  let quitting = false;
   const controller = new SessionController({
     store,
     getSettings: () => settings.get(),
     broadcast: (event) => {
       broadcast(event);
       translation.onEvent(event);
+      // The menu-bar item follows the session state.
+      if (event.type === 'session.state') shell?.sessionChanged(event.session);
     },
     pipeline: createPipelineFactory({ platform, settings, store }),
     meetingAudioDir: platform.paths.meetingAudioDir,
   });
 
-  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm }), isTrustedSender);
-  installMenu(controller);
+  // Windows, overlay, menu-bar item and global hotkeys (see shell.ts).
+  const ui = (shell = createShell({ controller, settings, platform, isQuitting: () => quitting, quit: () => app.quit() }));
+  // For automated checks only: lets a test read window, tray and hotkey state from the main process.
+  if (process.env.NOTE_TAKER_TEST_HOOKS === '1') (globalThis as { __noteTakerTest?: Shell }).__noteTakerTest = ui;
 
-  let quitting = false;
-  /** Opens the main window; closing the last window during a session asks first (see closeGuard). */
-  const openMainWindow = (): BrowserWindow => {
-    const opened = createMainWindow();
-    guardClose(opened, {
-      sessionStatus: () => controller.getState().status,
-      isQuitting: () => quitting,
-      isLastWindow: (w) => getWindows().every((other) => other === w),
-      confirm: confirmStopAndClose,
-      stop: () => controller.stop(),
-      onError: (err) => log.error('closing the window during a session failed', err),
-    });
-    return opened;
-  };
+  // The global "translate the latest turn" hotkey (registered by the shell) toggles through the same path as the button.
+  ui.hotkeys.setHandler('translateLatest', () => {
+    try {
+      translation.toggleLatest(settings.get().preferredLang);
+    } catch (err) {
+      log.warn('the translate hotkey could not switch the latest turn', err);
+    }
+  });
 
-  const win = openMainWindow();
+  registerCommandHandlers(ipcMain, createCommandHandlers({ controller, store, settings, translation, llm, shell: ui }), isTrustedSender);
+  installMenu(controller, ui);
+
+  const win = ui.openMainWindow();
   log.info(`ready (schema v${store.schemaVersion()}, data in ${platform.paths.userData()})`);
 
   const replay = replayFromCommandLine();
@@ -98,15 +101,10 @@ async function main(): Promise<void> {
     });
   }
 
-  app.on('second-instance', () => {
-    const existing = getWindows()[0];
-    if (existing) {
-      if (existing.isMinimized()) existing.restore();
-      existing.focus();
-    }
-  });
+  app.on('second-instance', () => void ui.showMainWindow());
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) openMainWindow();
+    // Dock icon clicked: bring back the full window unless the overlay is what the user is using.
+    if (!ui.overlay.getState().visible) ui.showMainWindow();
   });
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
@@ -123,6 +121,7 @@ async function main(): Promise<void> {
       .stop()
       .catch((err: unknown) => log.error('stop on quit failed', err))
       .finally(() => {
+        ui.dispose();
         store.close();
         // Deferred: a quit requested while the first one is still being cancelled is ignored.
         setImmediate(() => app.quit());

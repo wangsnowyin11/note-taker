@@ -2,13 +2,15 @@ import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import {
   APP_EVENT_TYPES,
   COMMAND_NAMES,
-  DEFAULT_SETTINGS,
   LLM_BACKEND_IDS,
   LLM_BACKENDS,
   LLM_ERROR_CODES,
   commandChannel,
   IPC_EVENT_CHANNEL,
   IPC_MENU_CHANNEL,
+  IPC_UI_CHANNEL,
+  UI_EVENT_TYPES,
+  DEFAULT_SETTINGS,
   MENU_ACTIONS,
   STT_PROVIDER_IDS,
   STT_PROVIDERS,
@@ -27,6 +29,7 @@ import {
   type SessionSnapshot,
   type SettingsView,
   type TranscriptEvent,
+  type UiEvent,
   type Turn,
 } from '@shared/index';
 import type { SttProvider, SttSegment } from '@shared/stt';
@@ -100,7 +103,7 @@ assertType<Equal<NoteTakerApi['settings']['set'], Method<'settings.set'>>>();
 assertType<Equal<NoteTakerApi['session']['start'], (req?: CommandReq<'session.start'>) => Promise<SessionSnapshot>>>();
 
 // No generic passthrough: the API has these groups and nothing else.
-assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm'>>();
+assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui'>>();
 assertType<Equal<NoteTakerApi['translation']['request'], Method<'translation.request'>>>();
 assertType<Equal<NoteTakerApi['translation']['setDisplayLang'], Method<'turn.setDisplayLang'>>>();
 assertType<Equal<NoteTakerApi['translation']['translateAll'], Method<'translation.translateAll'>>>();
@@ -114,6 +117,11 @@ assertType<Equal<AppEventOf<'translation.failed'>['lang'], LangCode>>();
 // The Claude connection is a closed choice, and the status never carries a credential.
 assertType<Equal<SettingsView['settings']['llmBackend'], 'claude-subscription' | 'anthropic-api'>>();
 assertType<Equal<keyof CommandRes<'llm.getStatus'>, 'backend' | 'state' | 'error' | 'model'>>();
+// Workstream G.
+assertType<Equal<NoteTakerApi['overlay']['setVisible'], Method<'overlay.setVisible'>>>();
+assertType<Equal<NoteTakerApi['overlay']['expand'], Method<'overlay.expand'>>>();
+assertType<Equal<NoteTakerApi['hotkeys']['getStatus'], Method<'hotkeys.getStatus'>>>();
+assertType<Equal<(typeof UI_EVENT_TYPES)[number], UiEvent['type']>>();
 assertType<Equal<NoteTakerApi['system']['openPrivacySettings'], Method<'system.openPrivacySettings'>>>();
 assertType<Equal<MenuAction, (typeof MENU_ACTIONS)[number]>>();
 
@@ -201,6 +209,12 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.translation.cancelAll('m');
   void api.llm.getStatus();
   void api.llm.test();
+  void api.overlay.getState();
+  void api.overlay.setVisible(true);
+  void api.overlay.expand();
+  void api.overlay.setInteractive(true);
+  void api.hotkeys.getStatus();
+  void api.hotkeys.setSuspended(true);
 }
 
 describe('preload bridge', () => {
@@ -216,6 +230,13 @@ describe('preload bridge', () => {
       [
         'events.subscribe',
         'menu.subscribe',
+        'ui.subscribe',
+        'overlay.getState',
+        'overlay.setVisible',
+        'overlay.expand',
+        'overlay.setInteractive',
+        'hotkeys.getStatus',
+        'hotkeys.setSuspended',
         'system.openPrivacySettings',
         'meetings.delete',
         'meetings.rename',
@@ -235,7 +256,7 @@ describe('preload bridge', () => {
         'llm.test',
       ].sort(),
     );
-    expect(paths).toHaveLength(COMMAND_NAMES.length + 2);
+    expect(paths).toHaveLength(COMMAND_NAMES.length + 3);
   });
 
   it('reaches every contract channel and no other', () => {
@@ -311,6 +332,33 @@ describe('additions after M1', () => {
     expect(validate({ meetingId: 'm', title: '周会 – Q4 计划' }).title).toBe('周会 – Q4 计划');
     expect(() => validate({ meetingId: 'm', title: 'x'.repeat(121) })).toThrow('Invalid request');
     expect(() => validate({ meetingId: '', title: 'ok' })).toThrow('Invalid request');
+  });
+
+  it('delivers app-level changes on the ui channel, and only known ones (workstream G)', () => {
+    const ipc = fakeIpcRenderer();
+    const api = createApi(ipc as never);
+    const listener = vi.fn();
+    const unsubscribe = api.ui.subscribe(listener);
+    const shown: UiEvent = { type: 'overlay.state', state: { visible: true } };
+    const changed: UiEvent = { type: 'settings.changed', view: { settings: DEFAULT_SETTINGS, providerKeys: {}, secureStorageAvailable: true } };
+    ipc.send(IPC_UI_CHANNEL, shown);
+    ipc.send(IPC_UI_CHANNEL, changed);
+    ipc.send(IPC_UI_CHANNEL, { type: 'window.destroy' });
+    ipc.send(IPC_UI_CHANNEL, null);
+    ipc.send(IPC_EVENT_CHANNEL, shown);
+    expect(listener.mock.calls.map((call) => call[0])).toEqual([shown, changed]);
+    unsubscribe();
+    expect(ipc.listenerCount(IPC_UI_CHANNEL)).toBe(0);
+  });
+
+  it('takes only true or false for the overlay and hotkey switches (workstream G)', () => {
+    for (const name of ['overlay.setVisible', 'overlay.setInteractive', 'hotkeys.setSuspended'] as const) {
+      expect(validators[name](true)).toBe(true);
+      expect(validators[name](false)).toBe(false);
+      expect(() => validators[name]('true')).toThrow('Invalid request');
+      expect(() => validators[name](undefined)).toThrow('Invalid request');
+    }
+    expect(() => validators['overlay.expand']({ everything: true })).toThrow('Invalid request');
   });
 
   it('accepts only the known privacy panes', () => {

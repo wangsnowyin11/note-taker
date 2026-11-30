@@ -26,6 +26,8 @@ const KNOWN_REASONS: readonly [RegExp, string][] = [
 /** A reason worth showing, or null when the raw message would mean nothing to a user. */
 export function plainReason(err: unknown): string | null {
   const raw = stripTransport(err instanceof Error ? err.message : String(err));
+  // Hotkey validation already speaks to the user ("Shortcut ⌃⌥S is already used for …").
+  if (/^Shortcut /.test(raw)) return raw;
   return KNOWN_REASONS.find(([pattern]) => pattern.test(raw))?.[1] ?? null;
 }
 

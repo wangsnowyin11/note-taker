@@ -1,4 +1,6 @@
-import type { PrivacyPaneId } from '@shared/commands';
+import type { OverlayState, PrivacyPaneId } from '@shared/commands';
+import type { HotkeyStatus } from '@shared/hotkeys';
+import type { SettingsView } from '@shared/settings';
 import type { AppEvent } from '@shared/events';
 import type { LlmService } from '../llm';
 import { getPlatform, type Platform, type PrivacyPane } from '../platform';
@@ -12,6 +14,20 @@ import { renameMeeting } from './renameMeeting';
 
 const PRIVACY_PANES: Record<PrivacyPaneId, PrivacyPane> = { microphone: 'microphone', 'system-audio': 'systemAudio' };
 
+/* ---- M2 workstream G ---- */
+/** What the overlay and hotkey commands need from the shell (`src/main/shell.ts`). */
+export type ShellCommands = {
+  overlay: {
+    getState(): OverlayState;
+    setVisible(visible: boolean): OverlayState;
+    expand(): OverlayState;
+    setInteractive(interactive: boolean): void;
+  };
+  hotkeys: { getStatus(): HotkeyStatus[]; setSuspended(suspended: boolean): HotkeyStatus[] };
+  settingsChanged(view: SettingsView): void;
+};
+/* ---- end workstream G ---- */
+
 /** Binds each contract command to the service that implements it. */
 export function createCommandHandlers(deps: {
   controller: SessionController;
@@ -23,8 +39,10 @@ export function createCommandHandlers(deps: {
   platform?: Pick<Platform, 'openPrivacySettings'>;
   /** Defaults to every registered window; injectable for tests. */
   broadcast?: (event: AppEvent) => void;
+  /** Workstream G: overlay, hotkeys, and telling every window about a settings change. */
+  shell: ShellCommands;
 }): CommandHandlers {
-  const { controller, store, settings, translation, llm } = deps;
+  const { controller, store, settings, translation, llm, shell } = deps;
   return {
     'session.start': (req) => controller.startLive(req),
     'session.stop': () => controller.stop(),
@@ -38,8 +56,20 @@ export function createCommandHandlers(deps: {
       return controller.deleteMeeting(id);
     },
     'settings.get': () => settings.view(),
-    'settings.set': (patch) => settings.apply(patch),
+    'settings.set': (patch) => {
+      const view = settings.apply(patch);
+      shell.settingsChanged(view); // workstream G: other windows, the overlay window and the hotkeys follow
+      return view;
+    },
     'meetings.rename': (req) => renameMeeting({ store, broadcast: deps.broadcast ?? broadcastToWindows }, req),
+    /* ---- M2 workstream G ---- */
+    'overlay.getState': () => shell.overlay.getState(),
+    'overlay.setVisible': (visible) => shell.overlay.setVisible(visible),
+    'overlay.expand': () => shell.overlay.expand(),
+    'overlay.setInteractive': (interactive) => shell.overlay.setInteractive(interactive),
+    'hotkeys.getStatus': () => shell.hotkeys.getStatus(),
+    'hotkeys.setSuspended': (suspended) => shell.hotkeys.setSuspended(suspended),
+    /* ---- end workstream G ---- */
     'system.openPrivacySettings': (pane) => (deps.platform ?? getPlatform()).openPrivacySettings(PRIVACY_PANES[pane]),
     'translation.request': (req) => translation.request(req),
     'turn.setDisplayLang': (req) => translation.setDisplayLang(req),

@@ -95,8 +95,12 @@ export class TranslationService {
   /** Turns of the running session shown in translation: their new sentences are translated as they finalize. */
   private readonly following = new Map<TurnId, LangCode>();
   private readonly batches = new Map<MeetingId, Batch>();
+  /** Turns of the running session that have an in-progress line right now. */
+  private readonly speaking = new Set<TurnId>();
   private readonly semaphore: PrioritySemaphore;
   private activeMeetingId: MeetingId | null = null;
+  /** The meeting of the last session: its transcript stays on screen after Stop. */
+  private lastMeetingId: MeetingId | null = null;
   private disposed = false;
   private readonly model: string;
   private readonly now: () => number;
@@ -139,6 +143,25 @@ export class TranslationService {
     }
   }
 
+  /**
+   * The "translate the latest turn" hotkey: switches the most recent turn that
+   * shows text, in the meeting on screen (the running session, or the last one
+   * after it stopped), to `targetLang` or back. A turn that so far has only an
+   * in-progress line counts: it is the newest line on screen, and switching it
+   * makes its sentences arrive translated as they finalize. Every window
+   * follows through `turn.displayLang`. Quietly does nothing when there is no
+   * such turn or when it is already in that language.
+   */
+  toggleLatest(targetLang: LangCode): 'translated' | 'original' | 'nothing' {
+    const meetingId = this.activeMeetingId ?? this.lastMeetingId;
+    if (!meetingId) return 'nothing';
+    const turn = this.deps.store.getLatestTurnWithText(meetingId, meetingId === this.activeMeetingId ? [...this.speaking] : []);
+    if (!turn || sameLang(turn.sourceLang, targetLang)) return 'nothing';
+    const displayLang = turn.displayLang === 'preferred' ? 'source' : 'preferred';
+    this.setDisplayLang({ meetingId, turnIds: [turn.id], displayLang, targetLang });
+    return displayLang === 'preferred' ? 'translated' : 'original';
+  }
+
   /** `translation.translateAll`. Resolves once the run is set up; it then continues by itself. */
   translateAll(req: TranslateAllRequest): TranslateAllStarted {
     const { meetingId, targetLang: lang } = req;
@@ -168,6 +191,7 @@ export class TranslationService {
   /** Stops everything that concerns one meeting (it is about to be deleted). */
   cancelMeeting(meetingId: MeetingId): void {
     this.cancelAll(meetingId);
+    if (this.lastMeetingId === meetingId) this.lastMeetingId = null;
     for (const runner of [...this.runners.values()]) if (runner.turn.meetingId === meetingId) runner.abort.abort();
     for (const [turnId] of this.following) if (this.deps.store.getTurn(turnId)?.meetingId === meetingId) this.following.delete(turnId);
   }
@@ -196,9 +220,11 @@ export class TranslationService {
         const { status, meetingId, sourceLang } = event.session;
         const running = status === 'starting' || status === 'listening' || status === 'reconnecting' || status === 'stopping';
         const active = running ? meetingId : null;
+        if (meetingId) this.lastMeetingId = meetingId;
         if (active !== this.activeMeetingId) {
           this.activeMeetingId = active;
           this.following.clear();
+          this.speaking.clear();
           if (active && sourceLang && sourceLang !== 'auto') this.prepare(sourceLang);
         }
         return;
@@ -207,7 +233,13 @@ export class TranslationService {
         // People are talking: keep a helper ready for this turn's language pair.
         if (event.meetingId === this.activeMeetingId) this.prepare(event.turn.sourceLang);
         return;
+      case 'utterance.partial':
+        if (event.meetingId !== this.activeMeetingId) return;
+        if (event.text === '') this.speaking.delete(event.turnId);
+        else this.speaking.add(event.turnId);
+        return;
       case 'utterance.final': {
+        this.speaking.delete(event.turnId); // a final clears the in-progress line
         const lang = this.following.get(event.turnId);
         if (!lang) return;
         const turn = this.deps.store.getTurn(event.turnId);
@@ -267,17 +299,15 @@ export class TranslationService {
     };
     if (this.pending(turn, lang).length === 0) {
       // Everything is stored (or another request is already producing it): the switch is instant.
-      const busy = this.turnHasInflight(turn, lang);
-      if (!busy && (reason === 'click' || reason === 'retry')) this.record(measure, 'ok', true);
+      // Nothing to log for a turn that has no finalized sentence yet (it will be followed).
+      const sentences = this.deps.store.listTurnUtterances(turn.id);
+      const busy = sentences.some((u) => this.inflight.has(pairKey(u.id, lang)));
+      if (sentences.length > 0 && !busy && (reason === 'click' || reason === 'retry')) this.record(measure, 'ok', true);
       return;
     }
     const runner: Runner = { key, turn, lang, abort: new AbortController(), priority: reason === 'follow' ? PRIORITY.follow : PRIORITY.click, measure };
     this.runners.set(key, runner);
     void this.runTurn(runner);
-  }
-
-  private turnHasInflight(turn: Turn, lang: LangCode): boolean {
-    return this.deps.store.listTurnUtterances(turn.id).some((u) => this.inflight.has(pairKey(u.id, lang)));
   }
 
   private async runTurn(runner: Runner): Promise<void> {

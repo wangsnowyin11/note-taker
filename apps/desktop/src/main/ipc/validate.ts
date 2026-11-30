@@ -146,6 +146,12 @@ function translateAll(value: unknown): TranslateAllRequest {
   const obj = asObject(value, 'request');
   return { meetingId: asId(obj.meetingId, 'meetingId'), targetLang: asLang(obj.targetLang, 'targetLang') };
 }
+/* ---- M2 workstream G ---- */
+function flag(value: unknown): boolean {
+  if (typeof value !== 'boolean') fail('expected true or false');
+  return value;
+}
+/* ---- end workstream G ---- */
 
 export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> } = {
   'session.start': startSession,
@@ -165,4 +171,12 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'translation.cancelAll': (raw) => asId(raw, 'meeting id'),
   'llm.getStatus': none,
   'llm.test': none,
+  /* ---- M2 workstream G ---- */
+  'overlay.getState': none,
+  'overlay.setVisible': flag,
+  'overlay.expand': none,
+  'overlay.setInteractive': flag,
+  'hotkeys.getStatus': none,
+  'hotkeys.setSuspended': flag,
+  /* ---- end workstream G ---- */
 };

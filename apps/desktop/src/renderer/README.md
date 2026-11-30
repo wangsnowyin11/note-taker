@@ -12,6 +12,7 @@ src/
     transcript.ts       pure reducer: AppEvent + hydration -> one meeting's turns, their translations and
                         "Translate all" progress                                 (test/rendererState.test.ts)
     app.ts              session snapshot + the live meeting's transcript
+    useLiveSession.ts   the hooks both windows share: session + transcript, settings, overlay visibility
   components/
     CaptionList.tsx     virtualized list, follow / pause / jump to live
     TurnRow.tsx         one turn: label, time, translate button, sentences (source or translation), in-progress line
@@ -23,6 +24,10 @@ src/
     MeetingsView.tsx    past meetings, delete with confirmation
     MeetingTranscript.tsx  a saved meeting, read-only, in the same CaptionList; "Translate all" bar
     KeyPointsPanel.tsx  empty shell of the M3 side panel
+    OverlaySettings.tsx Settings > Overlay and Settings > Shortcuts (records a global hotkey)
+  overlay/
+    OverlayApp.tsx      the compact overlay window: the same page on `#overlay` (see main.tsx)
+    overlay.css         its styles; dark in both appearances
   lib/                  text, time, speaker colours, language lists, error copy, provider key ids,
                         turnDisplay (what a turn shows: source or translation, per sentence),
                         captionZoom (View > Zoom), failures (plain messages for rejected commands)
@@ -50,13 +55,25 @@ src/
 - **Confirmations open with the focus on Cancel**, and Escape answers the question it is in
   (a rename, a confirmation, the privacy note) before it leaves a page.
 
+## The compact overlay
+
+One page, two views. The main process opens a second, frameless always-on-top window on
+`index.html#overlay`; `main.tsx` renders `OverlayApp` there instead of `App`. Both use
+`useLiveSession`, so they read the same event stream through the same reducer and catch up the
+same way, and both render turns with the same `TurnRow`: whatever a turn row shows (the M2
+translate button) appears in the overlay too. The overlay keeps the last three turns, anchored to
+the bottom, under a slim bar with the listening indicator and its controls. "Pause" freezes the
+lines on screen for reading; it never stops listening. Opacity, click-through and capture
+exclusion are window properties applied by the main process (`src/main/overlay`); text size is a
+CSS variable set here from the settings.
+
 ## Where later phases go
 
 | Feature | Place | Today |
 |---|---|---|
 | M2 translate button | `.turn-slot` at the right of each turn header (`TurnRow.tsx`) | **built (M2-F)**, see "Translation" below |
 | M3 key points | `KeyPointsPanel` to the right of the captions (`App.tsx`) | not rendered; `FEATURES.keyPointsPanel` shows the collapsible shell |
-| M3 Catch me up / Ask | `.session-bar-slot` in the bottom bar (`SessionBar.tsx`) | empty |
+| M3 Catch me up / Ask | `.session-bar-slot` in the bottom bar (`SessionBar.tsx`); in the overlay, `.overlay-slot` in its bar (`OverlayApp.tsx`) | empty |
 | M3 explain a sentence | each sentence is a `span.sentence[data-utterance-id]` | no handler |
 
 Opening the key-points panel narrows the caption column, which re-wraps caption text once. If that
@@ -83,6 +100,11 @@ is not acceptable in M3, give the caption column a fixed width instead of `flex:
   the message and "Try again".
 - **Translation events are idempotent.** Deltas carry an `offset`; a repeat changes nothing, a gap
   waits for the final delta, which carries the whole text.
+- **In the overlay** the same row and button are used. The strip has a fixed window size and is
+  anchored to the bottom, so streaming text cannot resize it or move the newest line; a long turn
+  loses its top (and with it its button) first, which is what the hotkey is for. While captions are
+  paused the frozen lines keep their text but take each turn's language and translations from the
+  live state (`OverlayApp.tsx`), so the button and the hotkey still work during a pause.
 - **Scroll.** A toggled turn is in view with its header visible, so the virtualizer does not adjust
   the scroll position: turns above stay put, turns below move by the turn's change in height.
   While following a live session the list stays pinned to the newest line, as for any new text.

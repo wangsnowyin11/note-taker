@@ -4,6 +4,7 @@
  * only see whether a key is set, and can only write or clear one.
  */
 import type { Scenario } from './domain';
+import { DEFAULT_HOTKEYS, type HotkeySettings } from './hotkeys';
 import {
   DEFAULT_MEETING_SOURCE_LANG,
   DEFAULT_PREFERRED_LANG,
@@ -31,6 +32,19 @@ export type Settings = {
    * or a Claude API key (provider key `anthropic`). Added in M2-F.
    */
   llmBackend: LlmBackendId;
+
+  /* ---- M2 workstream G: compact overlay and global hotkeys ---- */
+  /** Opacity of the overlay window, 0.3 (faint) to 1 (solid). */
+  overlayOpacity: number;
+  /** Caption text size in the overlay, relative to the full window's normal size (0.8 to 2). */
+  overlayTextScale: number;
+  /** Mouse clicks pass through the overlay to the window behind it, except on its controls. */
+  overlayClickThrough: boolean;
+  /** Keep the overlay out of screen sharing, recordings and screenshots (OS content protection). */
+  overlayHideFromCapture: boolean;
+  /** Global shortcuts; see `hotkeys.ts`. Always a complete table. */
+  hotkeys: HotkeySettings;
+  /* ---- end workstream G ---- */
 };
 
 /** Claude access backends behind the one `LlmClient` interface (TECH_DESIGN, "Claude access"). Added in M2-F. */
@@ -53,6 +67,14 @@ export const LLM_BACKENDS: Record<LlmBackendId, LlmBackendInfo> = {
     needsKey: true,
   },
 };
+
+/* ---- M2 workstream G ---- */
+export const OVERLAY_OPACITY_RANGE = { min: 0.3, max: 1, step: 0.05 } as const;
+export const OVERLAY_TEXT_SCALE_RANGE = { min: 0.8, max: 2, step: 0.1 } as const;
+export function isInRange(value: unknown, range: { min: number; max: number }): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= range.min && value <= range.max;
+}
+/* ---- end workstream G ---- */
 
 /**
  * Providers this build can use. The final choice is still open (M0 bake-off),
@@ -102,6 +124,13 @@ export const DEFAULT_SETTINGS: Settings = {
   defaultScenario: 'online',
   sttProvider: DEFAULT_STT_PROVIDER,
   llmBackend: DEFAULT_LLM_BACKEND,
+  /* ---- M2 workstream G ---- */
+  overlayOpacity: 0.9,
+  overlayTextScale: 1,
+  overlayClickThrough: false,
+  overlayHideFromCapture: true,
+  hotkeys: DEFAULT_HOTKEYS,
+  /* ---- end workstream G ---- */
 };
 
 /**

@@ -23,5 +23,18 @@ export function createDarwinPlatform(): Platform {
     paths,
     secureStore: new SafeStorageStore(paths.secretsFile),
     openPrivacySettings: (pane) => shell.openExternal(PRIVACY_URLS[pane]),
+    overlay: {
+      // An NSPanel: it can sit above another app's full-screen space, and clicking it
+      // does not take the keyboard focus away from the meeting app.
+      windowOptions: () => ({ type: 'panel', hiddenInMissionControl: true }),
+      raise: (win) => {
+        win.setAlwaysOnTop(true, 'screen-saver');
+        // skipTransformProcessType: without it Electron briefly turns the app into a
+        // Dock-less accessory app, which hides the Dock icon and the app menu.
+        win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      },
+      // NSWindow.sharingType = .none
+      setCaptureExcluded: (win, excluded) => win.setContentProtection(excluded),
+    },
   };
 }

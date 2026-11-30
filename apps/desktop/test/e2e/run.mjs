@@ -45,58 +45,91 @@ function writeToneWav(file, seconds = 6) {
 const tone = join(work, 'tone.wav');
 writeToneWav(tone);
 
-const app = spawn(electronBin, [root, `--remote-debugging-port=${port}`], {
-  env: {
-    ...process.env,
-    NOTE_TAKER_USER_DATA: userData,
-    NOTE_TAKER_REPLAY: join(root, 'fixtures/replay/mixed-language.jsonl'),
-    NOTE_TAKER_REPLAY_SPEED: '20',
-    NOTE_TAKER_AUDIO_FILE: tone,
-    NOTE_TAKER_STT_PROVIDER: '', // the setting decides, so the missing-key path can be checked
-    // Translation: a deterministic stand-in for Claude (no account, no network). It answers
-    // "⟦lang⟧ <original>" per sentence after 120 ms, and fails once for the turn named here.
-    NOTE_TAKER_LLM_BACKEND: 'fake',
-    NOTE_TAKER_FAKE_LLM_DELAY_MS: '120',
-    NOTE_TAKER_FAKE_LLM_FAIL_ONCE: 'Good point',
-  },
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
+const mainPort = port + 500;
 let appLog = '';
-app.stdout.on('data', (d) => (appLog += d));
-app.stderr.on('data', (d) => (appLog += d));
+/** Starts the app on the throwaway data directory. `--inspect` lets the checks read window state from the main process. */
+function launchApp(extraEnv = {}) {
+  const child = spawn(electronBin, [`--inspect=${mainPort}`, root, `--remote-debugging-port=${port}`], {
+    env: {
+      ...process.env,
+      NOTE_TAKER_USER_DATA: userData,
+      NOTE_TAKER_AUDIO_FILE: tone,
+      NOTE_TAKER_STT_PROVIDER: '', // the setting decides, so the missing-key path can be checked
+      NOTE_TAKER_TEST_HOOKS: '1', // exposes the shell (windows, tray, hotkeys) to the main-process inspector
+      // Translation: a deterministic stand-in for Claude (no account, no network). It answers
+      // "⟦lang⟧ <original>" per sentence after 120 ms, and fails once for the turn named here.
+      NOTE_TAKER_LLM_BACKEND: 'fake',
+      NOTE_TAKER_FAKE_LLM_DELAY_MS: '120',
+      NOTE_TAKER_FAKE_LLM_FAIL_ONCE: 'Good point',
+      ...extraEnv,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (d) => (appLog += d));
+  child.stderr.on('data', (d) => (appLog += d));
+  return child;
+}
+let app = launchApp({ NOTE_TAKER_REPLAY: join(root, 'fixtures/replay/mixed-language.jsonl'), NOTE_TAKER_REPLAY_SPEED: '20' });
 
 /* ------------------------------------------------------------ DevTools client */
-async function connect() {
-  for (let i = 0; i < 60; i++) {
+const isOverlayUrl = (url) => url.endsWith('#overlay');
+/** Connects to a DevTools target and returns `send`, `page` (evaluate an async body) and `until`. */
+async function client(listUrl, pick, what, prefix = '') {
+  let ws = null;
+  for (let i = 0; i < 60 && !ws; i++) {
     try {
-      const targets = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
-      const page = targets.find((t) => t.type === 'page');
-      if (page) {
-        const ws = new WebSocket(page.webSocketDebuggerUrl);
+      const target = (await (await fetch(listUrl)).json()).find(pick);
+      if (target) {
+        ws = new WebSocket(target.webSocketDebuggerUrl);
         await new Promise((ok, fail) => { ws.onopen = ok; ws.onerror = fail; });
-        return ws;
       }
-    } catch { /* not up yet */ }
-    await sleep(250);
+    } catch { ws = null; }
+    if (!ws) await sleep(250);
   }
-  throw new Error('The app did not open a window.');
+  if (!ws) throw new Error(`Could not connect to ${what}.`);
+  let nextId = 0;
+  const waiting = new Map();
+  ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); waiting.delete(d.id); };
+  const send = (method, params = {}) => new Promise((r) => { const id = ++nextId; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
+  const page = async (body) => {
+    const r = await send('Runtime.evaluate', { expression: `(async () => { ${prefix} ${body} })()`, awaitPromise: true, returnByValue: true });
+    if (r.error) throw new Error(r.error.message);
+    if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? 'page error');
+    return r.result.result.value;
+  };
+  const until = async (body, label, timeoutMs = 15000) => {
+    const end = Date.now() + timeoutMs;
+    while (Date.now() < end) { if (await page(body)) return; await sleep(150); }
+    throw new Error(`Timed out waiting for: ${label}`);
+  };
+  return { send, page, until, close: () => ws.close() };
 }
-const ws = await connect();
-let nextId = 0;
-const waiting = new Map();
-ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); waiting.delete(d.id); };
-const send = (method, params = {}) => new Promise((r) => { const id = ++nextId; waiting.set(id, r); ws.send(JSON.stringify({ id, method, params })); });
-/** Evaluates an async function body in the page and returns its value. */
-async function page(body) {
-  const r = await send('Runtime.evaluate', { expression: `(async () => { ${body} })()`, awaitPromise: true, returnByValue: true });
-  if (r.result.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description ?? 'page error');
-  return r.result.result.value;
+const fullWindow = () => client(`http://127.0.0.1:${port}/json`, (t) => t.type === 'page' && !isOverlayUrl(t.url), 'the full window');
+const overlayWindow = () => client(`http://127.0.0.1:${port}/json`, (t) => t.type === 'page' && isOverlayUrl(t.url), 'the overlay window');
+/** Evaluates in the main process: `E` is Electron, `T` the shell (see NOTE_TAKER_TEST_HOOKS). */
+const mainProcess = () => client(`http://127.0.0.1:${mainPort}/json`, () => true, 'the main process',
+  `const E = process.mainModule.require('electron'); const T = globalThis.__noteTakerTest;
+   const overlayWin = () => E.BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('#overlay'));
+   const fullWin = () => E.BrowserWindow.getAllWindows().find((w) => !w.webContents.getURL().endsWith('#overlay'));`);
+/** Quits through the app's own quit path (sessions stop, state is saved) and waits for the process to end. */
+async function quitApp() {
+  let gone = false;
+  const exited = new Promise((r) => app.once('exit', () => { gone = true; r(); }));
+  try {
+    const inspector = await mainProcess();
+    // Not awaited: the answer may never come once the app is quitting. The connection is then
+    // closed, because a Node process started with --inspect waits at exit for its debugger to leave.
+    void inspector.send('Runtime.evaluate', { expression: `setTimeout(() => process.mainModule.require('electron').app.quit(), 50)` });
+    await sleep(400);
+    inspector.close();
+  } catch { app.kill('SIGTERM'); }
+  await Promise.race([exited, sleep(10000)]);
+  if (!gone) { app.kill('SIGKILL'); await exited; throw new Error('The app did not quit by itself within 10 s.'); }
 }
-async function until(body, what, timeoutMs = 15000) {
-  const end = Date.now() + timeoutMs;
-  while (Date.now() < end) { if (await page(body)) return; await sleep(150); }
-  throw new Error(`Timed out waiting for: ${what}`);
-}
+
+let full = await fullWindow();
+let { send, page, until } = full;
+let main = await mainProcess();
 
 /* --------------------------------------------------------------------- checks */
 const results = [];
@@ -232,6 +265,33 @@ try {
     assert(log[0].outcome === 'overloaded' && log[1].reason === 'retry' && log[1].outcome === 'ok', JSON.stringify(log));
   });
 
+  await check('hotkey "translate the latest turn": switches the newest turn with text and back; does nothing when that turn is already in my language', async () => {
+    // The OS cannot be made to deliver a global key press here, so the shell's own hotkey entry point is used
+    // (the same function the registered shortcut calls).
+    const press = () => main.page(`T.simulate({ hotkey: 'translateLatest' }); return true;`);
+    const views = () => P(`return [...document.querySelectorAll('[data-testid=turn]')].map((t) => t.dataset.display);`);
+    const piece = 'Sounds good';
+    const before = await views();
+    assert((await page(`return (await ${api}.hotkeys.getStatus()).find((h) => h.action === 'translateLatest').state;`)) !== 'reserved', 'the hotkey is still marked as not available');
+    await press();
+    await until(pageLib + `return turnOf(${JSON.stringify(piece)}).dataset.display === 'preferred' && settled(${JSON.stringify(piece)}) && textOf(${JSON.stringify(piece)}).startsWith('⟦zh-Hans⟧');`, 'the latest turn translated');
+    const after = await views();
+    assert(after.length === before.length && after.slice(0, -1).join() === before.slice(0, -1).join() && after.at(-1) === 'preferred', `only the last turn may change: ${before} -> ${after}`);
+    await press();
+    await until(pageLib + `return turnOf(${JSON.stringify(piece)}).dataset.display === 'source' && textOf(${JSON.stringify(piece)}).startsWith('Sounds good');`, 'the original again');
+    // With English as "my language" the newest turn needs no translation: the hotkey must do nothing.
+    await page(`await ${api}.settings.set({ preferredLang: 'en' });`);
+    const entries = latency().length;
+    try {
+      await press();
+      await sleep(400);
+      const d = await page(`return await ${api}.meetings.get(${JSON.stringify(replayId)});`);
+      assert(d.turns.at(-1).displayLang === 'source' && latency().length === entries, 'the hotkey acted on a turn that is already in my language');
+    } finally {
+      await page(`await ${api}.settings.set({ preferredLang: 'zh-Hans' });`);
+    }
+  });
+
   await check('saved transcript: "Translate all" runs with progress, translates every other-language turn and leaves the rest; "Show original" goes back', async () => {
     await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
     await until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Sample: mixed'));`, 'the meetings list');
@@ -247,7 +307,7 @@ try {
       const end = Date.now() + 10000;
       while (bar.dataset.state !== 'done' && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
       mo.disconnect(); return seen;`);
-    assert(seen.some((s) => /^running:Translating to Simplified Chinese… \d of 2 sentences/.test(s)), `no progress seen: ${JSON.stringify(seen.slice(0, 6))}`);
+    assert(seen.some((s) => /^running:Translating to Simplified Chinese… \d of \d sentences/.test(s)), `no progress seen: ${JSON.stringify(seen.slice(0, 6))}`);
     await until(pageLib + `return [...document.querySelectorAll('[data-testid=turn]')].every((t) => !t.querySelector('[data-testid=translate-button]') || t.dataset.display === 'preferred');`, 'every turn translated');
     const ui = await P(`return [...document.querySelectorAll('[data-testid=turn]')].map((t) => ({ lang: t.querySelector('.turn-text').lang, text: t.querySelector('.turn-text').textContent }));`);
     for (const t of ui) assert(t.lang.startsWith('zh') ? !t.text.includes('⟦') : t.text.startsWith('⟦zh-Hans⟧ '), JSON.stringify(t));
@@ -298,7 +358,7 @@ try {
     const click = log.find((e) => e.reason === 'click' && !e.cached && e.outcome === 'ok');
     assert(click && click.backend === 'fake' && click.model === 'claude-haiku-5-5' && click.sentences === 1 && click.chars > 50, JSON.stringify(click));
     assert(click.firstTextMs >= 100 && click.firstTextMs < 1000 && click.completeMs >= click.firstTextMs, JSON.stringify(click));
-    assert(log.some((e) => e.reason === 'batch' && e.sentences === 2), 'no "Translate all" entry');
+    assert(log.some((e) => e.reason === 'batch' && e.sentences >= 1 && e.outcome === 'ok'), 'no "Translate all" entry');
     assert(!/vendor|contract|⟦|销售/.test(raw), 'the latency log contains transcript text');
     assert(/translation-latency: click fake claude-haiku-5-5 en->zh-Hans 1 sentences/.test(appLog), 'the app log has no latency line');
     assert(!/vendor contract|⟦zh-Hans⟧/.test(appLog), 'the app log contains transcript or translated text');
@@ -409,8 +469,153 @@ try {
     assert(file.sttProvider === 'mock' && file.keepRawAudio === false, JSON.stringify(file));
     assert(!('providerKeys' in file) && !existsSync(join(userData, 'secrets.json')), 'unexpected key storage');
   });
+
+  /* ---------------------------------------------- compact overlay (workstream G) */
+  const caption = `return document.querySelectorAll('.sentence, .partial').length > 0;`;
+  const lastLine = `const t = [...document.querySelectorAll('.turn-text')].at(-1); return t ? t.textContent : null;`;
+  const menuItem = (menu, label) => main.page(`E.Menu.getApplicationMenu().items.find((i) => i.label === ${JSON.stringify(menu)}).submenu.items.find((i) => i.label.startsWith(${JSON.stringify(label)})).click(); return true;`);
+  let overlay = null;
+
+  await check('overlay: a frameless always-on-top strip that shows live captions from a replay, with the listening state', async () => {
+    await page(`await ${api}.settings.set({ sttProvider: 'mock', keepRawAudio: false });`);
+    const shown = await page(`return await ${api}.overlay.setVisible(true);`);
+    assert(shown.visible === true, JSON.stringify(shown));
+    overlay = await overlayWindow();
+    await overlay.until(`return !!document.querySelector('[data-testid=overlay]');`, 'the overlay page');
+    const win = await main.page(`const w = overlayWin(); const b = w.getBounds(); const area = E.screen.getDisplayMatching(b).workArea;
+      return { onTop: w.isAlwaysOnTop(), allSpaces: w.isVisibleOnAllWorkspaces(), focused: w.isFocused(), resizable: w.isResizable(), visible: w.isVisible(),
+        inside: b.x >= area.x && b.y >= area.y && b.x + b.width <= area.x + area.width && b.y + b.height <= area.y + area.height };`);
+    assert(win.onTop && win.visible && win.resizable && win.inside && !win.focused, JSON.stringify(win));
+    assert(process.platform !== 'darwin' || win.allSpaces, 'not on all spaces');
+    assert((await overlay.page(`return document.querySelector('[data-testid=session-status]').textContent;`)) === 'Not listening', 'idle state not shown');
+    await menuItem('Developer', 'Replay: Mixed languages (1x)');
+    await overlay.until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening';`, 'the overlay listening indicator');
+    await overlay.until(caption, 'a caption in the overlay');
+    const ui = await overlay.page(`return { status: document.querySelector('[data-testid=session-status]').textContent, labels: document.querySelectorAll('.speaker-label').length,
+      turns: document.querySelectorAll('[data-testid=turn]').length, slots: document.querySelectorAll('[data-slot=translate]').length };`);
+    assert(/Replay/.test(ui.status) && /Listening/.test(ui.status), `indicator says "${ui.status}"`);
+    assert(ui.labels >= 1 && ui.turns >= 1 && ui.turns <= 3 && ui.slots === ui.turns, JSON.stringify(ui));
+    await stop();
+  });
+
+  await check('overlay: live mock session shows the same latest line as the full window; hide and show keep it', async () => {
+    assert(overlay, 'the overlay did not open');
+    await startLive({ scenario: 'room', title: 'e2e overlay' });
+    await overlay.until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening';`, 'the overlay listening indicator');
+    await overlay.until(caption, 'a caption in the overlay', 20000);
+    await until(caption, 'a caption in the full window');
+    // The mock keeps talking, so compare until both windows show the same newest line.
+    let same = false;
+    for (let i = 0; i < 40 && !same; i++) {
+      const [a, b] = [await overlay.page(lastLine), await page(lastLine)];
+      same = a !== null && a === b;
+      if (!same) await sleep(100);
+    }
+    assert(same, 'the overlay and the full window never showed the same latest line');
+    const hidden = await page(`return await ${api}.overlay.setVisible(false);`);
+    assert(hidden.visible === false && (await main.page(`return overlayWin().isVisible();`)) === false, 'the overlay did not hide');
+    await until(`return document.querySelector('.top-bar [aria-pressed]').getAttribute('aria-pressed') === 'false';`, 'the Overlay button to follow');
+    await page(`document.querySelector('.top-bar [aria-pressed]').click();`); // the full window's own switch
+    await until(`return (await ${api}.overlay.getState()).visible;`, 'the overlay to come back');
+    await overlay.until(caption, 'captions after showing the overlay again');
+    assert((await main.page(`return T.describe().tray.state;`)) === 'listening', 'the menu-bar item does not say listening');
+  });
+
+  await check('overlay + translation: the button and the hotkey translate in the overlay and the full window alike; the overlay window keeps its size and its newest line', async () => {
+    assert(overlay, 'the overlay did not open');
+    // Still in the live mock session of the check above. Pick the newest turn in the overlay that has a finished sentence.
+    const pick = `const turns = [...document.querySelectorAll('[data-testid=turn]')].filter((t) => t.querySelector('[data-testid=translate-button]') && t.querySelector('.sentence'));`;
+    await overlay.until(`${pick} return turns.length > 0;`, 'a turn with a finished sentence in the overlay', 20000);
+    const geometry = () => main.page(`return overlayWin().getBounds();`);
+    const layout = () => overlay.page(`const box = document.querySelector('.overlay-captions').getBoundingClientRect(); const last = [...document.querySelectorAll('[data-testid=turn]')].at(-1).getBoundingClientRect();
+      return { scrolls: document.documentElement.scrollHeight > innerHeight || document.documentElement.scrollWidth > innerWidth, lastBottom: Math.round(last.bottom), boxBottom: Math.round(box.bottom), inner: [innerWidth, innerHeight] };`);
+    const boundsBefore = await geometry();
+    const id = await overlay.page(`${pick} const t = turns.at(-1); t.querySelector('[data-testid=translate-button]').click(); return t.dataset.turnId;`);
+    const translated = `const t = document.querySelector('[data-turn-id="${id}"]'); return !t || (t.dataset.display === 'preferred' && [...t.querySelectorAll('.sentence')].some((s) => s.dataset.state === 'translated' && s.textContent.includes('⟦zh-Hans⟧')));`;
+    await overlay.until(translated, 'the translation in the overlay');
+    // The full window shows the same turn translated: one state, two windows.
+    await until(`const t = document.querySelector('[data-turn-id="${id}"]'); return !!t && t.dataset.display === 'preferred' && t.querySelector('.sentence').textContent.includes('⟦zh-Hans⟧');`, 'the same turn translated in the full window');
+    const during = await layout();
+    assert(!during.scrolls && during.lastBottom <= during.boxBottom + 1, `the overlay scrolls or lost its newest line: ${JSON.stringify(during)}`);
+    // The hotkey acts on the newest turn with text, whichever that is by now; the overlay follows.
+    const latestBefore = await page(`const m = (await ${api}.session.getState()).meetingId; const d = await ${api}.meetings.get(m); const t = d.turns.filter((x) => x.utterances.length).at(-1); return { id: t.id, display: t.displayLang };`);
+    await main.page(`T.simulate({ hotkey: 'translateLatest' }); return true;`);
+    await until(`const m = (await ${api}.session.getState()).meetingId; const d = await ${api}.meetings.get(m); return d.turns.some((t) => t.displayLang !== (t.id === ${JSON.stringify(latestBefore.id)} ? ${JSON.stringify(latestBefore.display)} : t.displayLang));`, 'the hotkey to switch a turn');
+    await sleep(600);
+    const boundsAfter = await geometry();
+    const end = await layout();
+    assert(JSON.stringify(boundsAfter) === JSON.stringify(boundsBefore), `the overlay window changed size or place: ${JSON.stringify([boundsBefore, boundsAfter])}`);
+    assert(!end.scrolls && end.lastBottom <= end.boxBottom + 1 && end.inner.join() === during.inner.join(), JSON.stringify(end));
+    assert((await overlay.page(`return document.querySelectorAll('[data-testid=turn]').length;`)) <= 3, 'the overlay shows more than three turns');
+  });
+
+  await check('overlay: closing the full window during a session keeps it visible in the overlay; hiding the overlay brings the window back', async () => {
+    assert(overlay, 'the overlay did not open');
+    // With the overlay on screen the close guard has nothing to ask.
+    await main.page(`fullWin().close(); return true;`);
+    await main.until(`return !fullWin();`, 'the full window to close without a question');
+    const after = await main.page(`return { session: T.describe().tray.state, overlay: overlayWin().isVisible(), mainOpen: T.describe().mainOpen };`);
+    assert(after.session === 'listening' && after.overlay && !after.mainOpen, JSON.stringify(after));
+    await overlay.until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening';`, 'the overlay to keep showing the session');
+    // Hiding the last window of a running session is not allowed to leave nothing on screen.
+    await overlay.page(`[...document.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Hide the overlay').click();`);
+    await main.until(`return !!fullWin() && !overlayWin().isVisible();`, 'the full window to reopen as the overlay hides');
+    full.close();
+    full = await fullWindow();
+    ({ send, page, until } = full);
+    await until(`return !!window.noteTaker && document.querySelector('[data-testid=session-status]')?.dataset.status === 'listening';`, 'the reopened window to show the session');
+    await until(caption, 'the reopened window to catch up');
+    await stop();
+    await until(`return (await ${api}.session.getState()).status === 'idle';`, 'the session to stop');
+  });
+
+  await check('hotkeys: defaults are registered; a conflict is refused in plain words; the table persists', async () => {
+    const status = await page(`return await ${api}.hotkeys.getStatus();`);
+    const registered = status.filter((s) => s.state === 'registered').map((s) => s.action);
+    // Another running app may already hold a default; that is reported, not an error.
+    assert(status.length === 4 && status.at(-1).state === 'reserved', JSON.stringify(status));
+    assert(status.slice(0, 3).every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
+    assert((await main.page(`return ${JSON.stringify(registered)}.length === [${"'Control+Alt+S','Control+Alt+O','Control+Alt+T'"}].filter((a) => E.globalShortcut.isRegistered(a)).length;`)), 'globalShortcut disagrees with the reported status');
+    const conflict = await page(`const h = (await ${api}.settings.get()).settings.hotkeys;
+      try { await ${api}.settings.set({ hotkeys: { ...h, toggleOverlay: h.toggleSession } }); return 'accepted'; } catch (e) { return e.message; }`);
+    assert(/^Shortcut .+ is already used for "Start or stop listening"\.$/.test(conflict), conflict);
+    await page(`const h = (await ${api}.settings.get()).settings.hotkeys; await ${api}.settings.set({ hotkeys: { ...h, translateLatest: 'Control+Alt+Shift+Y' } });`);
+    assert((await main.page(`return E.globalShortcut.isRegistered('Control+Alt+T');`)) === false, 'the old shortcut is still registered');
+  });
+
+  await check('overlay: position, size and settings persist across a restart', async () => {
+    assert(overlay, 'the overlay did not open');
+    await page(`await ${api}.overlay.setVisible(true); await ${api}.settings.set({ overlayOpacity: 0.6, overlayTextScale: 1.3 });`);
+    const moved = await main.page(`const w = overlayWin(); const area = E.screen.getDisplayMatching(w.getBounds()).workArea;
+      w.setBounds({ x: area.x + 40, y: area.y + 60, width: 520, height: 180 }); return w.getBounds();`);
+    await sleep(900); // the position is saved shortly after the last move
+    overlay.close();
+    full.close();
+    main.close();
+    await quitApp();
+    const saved = JSON.parse(readFileSync(join(userData, 'overlay-window.json'), 'utf8'));
+    assert(Object.values(saved.byDisplay).some((r) => r.x === moved.x && r.y === moved.y && r.width === 520 && r.height === 180), JSON.stringify(saved));
+
+    app = launchApp();
+    full = await fullWindow();
+    ({ send, page, until } = full);
+    main = await mainProcess();
+    await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the renderer after the restart');
+    assert((await page(`return (await ${api}.overlay.getState()).visible;`)) === false, 'the overlay opened by itself after a restart');
+    await page(`await ${api}.overlay.setVisible(true);`);
+    overlay = await overlayWindow();
+    await overlay.until(`return !!document.querySelector('[data-testid=overlay]');`, 'the overlay page after the restart');
+    const again = await main.page(`const w = overlayWin(); return { bounds: w.getBounds(), opacity: Math.round(w.getOpacity() * 100) / 100 };`);
+    assert(JSON.stringify(again.bounds) === JSON.stringify(moved), `was ${JSON.stringify(moved)}, now ${JSON.stringify(again.bounds)}`);
+    assert(again.opacity === 0.6, `opacity ${again.opacity}`);
+    await overlay.until(`return document.querySelector('[data-testid=overlay]').style.getPropertyValue('--caption-size') === '22.1px';`, 'the saved text size');
+    const hotkeys = await page(`return (await ${api}.settings.get()).settings.hotkeys;`);
+    assert(hotkeys.translateLatest === 'Control+Alt+Shift+Y', JSON.stringify(hotkeys));
+    overlay.close();
+  });
 } finally {
-  ws.close();
+  full.close();
+  main.close();
   app.kill('SIGTERM');
   await new Promise((r) => { app.once('exit', r); setTimeout(r, 5000); });
   rmSync(work, { recursive: true, force: true });

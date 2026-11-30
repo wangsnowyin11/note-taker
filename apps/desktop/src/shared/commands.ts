@@ -10,6 +10,7 @@
  */
 import type { DisplayLang, Meeting, MeetingDetail, MeetingId, Scenario, SessionSnapshot, SpeakerKey, TurnId } from './domain';
 import type { AppEvent } from './events';
+import type { HotkeyStatus } from './hotkeys';
 import type { LangCode, SourceLangSetting } from './lang';
 import type { LlmStatus, LlmTestResult } from './llm';
 import type { SettingsPatch, SettingsView } from './settings';
@@ -74,6 +75,22 @@ export type TranslateAllStarted = {
   /** Sentences that will be translated; 0 when everything is translated already. */
   total: number;
 };
+/* ---- M2 workstream G: compact overlay, hotkeys ---- */
+/** The compact overlay window, as the other windows need to know it. */
+export type OverlayState = { visible: boolean };
+
+/**
+ * App-level changes a window must follow that are not part of a meeting's
+ * event stream: main -> every window, on their own channel.
+ */
+export const IPC_UI_CHANNEL = 'nt:ui';
+export type UiEvent =
+  /** Settings were changed (in any window, or by main). Complete new view. */
+  | { type: 'settings.changed'; view: SettingsView }
+  /** The overlay was shown or hidden. */
+  | { type: 'overlay.state'; state: OverlayState };
+export const UI_EVENT_TYPES = ['settings.changed', 'overlay.state'] as const satisfies readonly UiEvent['type'][];
+/* ---- end workstream G ---- */
 
 export type CommandMap = {
   /** Starts a live session. Resolves once the session is `starting`; progress arrives as `session.state`. */
@@ -99,6 +116,27 @@ export type CommandMap = {
    * Added after M1.
    */
   'meetings.rename': { req: RenameMeetingRequest; res: Meeting };
+
+  /* ---- M2 workstream G ---- */
+  'overlay.getState': { req: void; res: OverlayState };
+  /**
+   * Shows or hides the compact overlay. Hiding it while it is the only window
+   * showing a running session opens the full window first, so the listening
+   * indicator never disappears.
+   */
+  'overlay.setVisible': { req: boolean; res: OverlayState };
+  /** The overlay's "expand" control: shows the full window and hides the overlay. */
+  'overlay.expand': { req: void; res: OverlayState };
+  /**
+   * From the overlay page, while click-through is on: true when the pointer is
+   * over one of its controls (the window then takes clicks), false when it left.
+   */
+  'overlay.setInteractive': { req: boolean; res: void };
+  /** Each hotkey and whether the operating system accepted it. */
+  'hotkeys.getStatus': { req: void; res: HotkeyStatus[] };
+  /** Switches all global hotkeys off (true) while Settings records a new one, and back on (false). */
+  'hotkeys.setSuspended': { req: boolean; res: HotkeyStatus[] };
+  /* ---- end workstream G ---- */
   /** Opens the OS settings page where the user grants the given permission. Added after M1. */
   'system.openPrivacySettings': { req: PrivacyPaneId; res: void };
   /**
@@ -152,6 +190,14 @@ export const COMMAND_NAMES = [
   'translation.cancelAll',
   'llm.getStatus',
   'llm.test',
+  /* ---- M2 workstream G ---- */
+  'overlay.getState',
+  'overlay.setVisible',
+  'overlay.expand',
+  'overlay.setInteractive',
+  'hotkeys.getStatus',
+  'hotkeys.setSuspended',
+  /* ---- end workstream G ---- */
 ] as const satisfies readonly CommandName[];
 
 /** IPC channel names. Internal to preload and main; the renderer never sees them. */
@@ -219,4 +265,20 @@ export type NoteTakerApi = {
     getStatus(): Promise<LlmStatus>;
     test(): Promise<LlmTestResult>;
   };
+  /* ---- M2 workstream G ---- */
+  overlay: {
+    getState(): Promise<OverlayState>;
+    setVisible(visible: boolean): Promise<OverlayState>;
+    expand(): Promise<OverlayState>;
+    setInteractive(interactive: boolean): Promise<void>;
+  };
+  hotkeys: {
+    getStatus(): Promise<HotkeyStatus[]>;
+    setSuspended(suspended: boolean): Promise<HotkeyStatus[]>;
+  };
+  ui: {
+    /** Subscribes to app-level changes (settings, overlay shown or hidden). */
+    subscribe(listener: (event: UiEvent) => void): Unsubscribe;
+  };
+  /* ---- end workstream G ---- */
 };

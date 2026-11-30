@@ -65,6 +65,7 @@ function platform(helper: string | null = null): Platform {
     },
     secureStore: secrets,
     openPrivacySettings: async () => {},
+    overlay: { windowOptions: () => ({}), raise: () => {}, setCaptureExcluded: () => {} },
   };
 }
 

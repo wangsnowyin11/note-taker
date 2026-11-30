@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   DEFAULT_PREFERRED_LANG,
   DEFAULT_SETTINGS,
@@ -8,7 +8,6 @@ import {
   type Scenario,
   type SessionError,
   type SettingsPatch,
-  type SettingsView as SettingsData,
   type SpeakerKey,
 } from '@shared/index';
 import { useApi } from './api';
@@ -23,8 +22,9 @@ import { SettingsView } from './components/SettingsView';
 import { FEATURES } from './features';
 import { applyZoomAction } from './lib/captionZoom';
 import { failureMessage } from './lib/failures';
-import { appReducer, INITIAL_APP_STATE, isSessionActive } from './state/app';
+import { isSessionActive } from './state/app';
 import { visibleTurns } from './state/transcript';
+import { useLiveSession, useOverlayVisible, useSettings } from './state/useLiveSession';
 
 type View = { name: 'live' } | { name: 'meetings' } | { name: 'meeting'; id: MeetingId } | { name: 'settings' };
 type StartOptions = { scenario: Scenario; title: string };
@@ -41,8 +41,9 @@ function isTypingTarget(target: EventTarget | null): boolean {
  */
 export function App(): React.JSX.Element {
   const api = useApi();
-  const [state, dispatch] = useReducer(appReducer, INITIAL_APP_STATE);
-  const [settings, setSettings] = useState<SettingsData | null>(null);
+  const { state, dispatch } = useLiveSession(api);
+  const [settings, setSettings] = useSettings(api);
+  const overlayVisible = useOverlayVisible(api);
   const [view, setView] = useState<View>({ name: 'live' });
   const previousView = useRef<View>({ name: 'live' });
   const [busy, setBusy] = useState(false);
@@ -54,28 +55,7 @@ export function App(): React.JSX.Element {
 
   const { session, live } = state;
 
-  // Events first, then the current state: nothing that happens in between is lost,
-  // because hydration (below) re-reads everything that was saved.
-  useEffect(() => {
-    const unsubscribe = api.events.subscribe((event) => dispatch({ kind: 'event', event }));
-    void api.session.getState().then((snapshot) => dispatch({ kind: 'event', event: { type: 'session.state', session: snapshot } }));
-    void api.settings.get().then(setSettings);
-    return unsubscribe;
-  }, [api]);
-
-  // Catch up whenever a meeting comes into session: on mount or reload mid-session,
-  // and at session start (which also brings the meeting's title).
   const liveMeetingId = live.meetingId;
-  useEffect(() => {
-    if (!liveMeetingId) return;
-    let cancelled = false;
-    void api.meetings.get(liveMeetingId).then((detail) => {
-      if (detail && !cancelled) dispatch({ kind: 'hydrate', detail });
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, liveMeetingId]);
 
   const go = useCallback((next: View) => {
     setView((current) => {
@@ -225,6 +205,16 @@ export function App(): React.JSX.Element {
             />
           )}
         </p>
+        {/* Workstream G: the compact always-on-top caption strip. */}
+        <button
+          type="button"
+          className="tab"
+          aria-pressed={overlayVisible}
+          title={overlayVisible ? 'Hide the compact overlay' : 'Show the compact overlay: a small always-on-top caption strip'}
+          onClick={() => void api.overlay.setVisible(!overlayVisible)}
+        >
+          Overlay
+        </button>
         <button
           type="button"
           className="tab"

@@ -177,6 +177,11 @@ click. Design: [TECH_DESIGN 3.4](../../docs/TECH_DESIGN.md); findings and measur
   spoken stays in translation: its new sentences are translated as they finalize. Switching back
   aborts the request. At most three requests run at once; "Translate all" packs sentences across
   turns and yields to clicks.
+- **Hotkey and overlay**: the global "Translate the latest turn" shortcut (Settings > Shortcuts,
+  default Ctrl+Alt+T) calls `TranslationService.toggleLatest`: the newest turn that shows text in
+  the meeting on screen switches to the preferred language or back, in every window; a turn with
+  only an in-progress line counts and is then followed; nothing happens when that turn is already
+  in the preferred language. The overlay renders the same turn row, so its button works there too.
 - **Latency log**: every click writes one line (backend, model, turn length, first text, complete,
   warm / cold / stored) to the app log and to `translation-latency.jsonl` in the data directory.
   No transcript text.

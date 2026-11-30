@@ -151,6 +151,11 @@ function settingsView(patch: Partial<SettingsData> = {}): SettingsData {
   return { settings: { ...DEFAULT_SETTINGS }, providerKeys: {}, secureStorageAvailable: true, ...patch };
 }
 
+/** SettingsView's shortcut section reads the hotkey status through the API. */
+function renderSettings(ui: React.ReactElement): void {
+  render(<ApiProvider value={fakeApi().api}>{ui}</ApiProvider>);
+}
+
 describe('SettingsView', () => {
   it('renders key fields from the contract and the stored ids, and never a key value', async () => {
     const onChange = vi.fn().mockResolvedValue(undefined);
@@ -158,7 +163,7 @@ describe('SettingsView', () => {
       settings: { ...DEFAULT_SETTINGS, sttProvider: 'deepgram' } as SettingsData['settings'],
       providerKeys: { 'stt.acme': { isSet: true } },
     });
-    render(<SettingsView view={view} onChange={onChange} onClose={() => {}} />);
+    renderSettings(<SettingsView view={view} onChange={onChange} onClose={() => {}} />);
 
     expect(screen.getByTestId('provider-key-stt.deepgram').textContent).toContain('No key');
     expect(screen.getByTestId('provider-key-anthropic').textContent).toContain('No key');
@@ -195,7 +200,7 @@ describe('SettingsView', () => {
       settings: { ...DEFAULT_SETTINGS, sttProvider: 'mock' },
       providerKeys: { 'stt.mock': { isSet: false }, 'stt.deepgram': { isSet: false } },
     });
-    render(<SettingsView view={view} onChange={onChange} onClose={() => {}} />);
+    renderSettings(<SettingsView view={view} onChange={onChange} onClose={() => {}} />);
     const select = screen.getByLabelText('Speech service') as HTMLSelectElement;
     expect([...select.options].map((o) => o.value)).toEqual([...STT_PROVIDER_IDS]);
     expect(select.value).toBe('mock');
@@ -207,7 +212,7 @@ describe('SettingsView', () => {
   });
 
   it('marks the key of the selected service and says when it is missing', () => {
-    render(<SettingsView view={settingsView()} onChange={vi.fn().mockResolvedValue(undefined)} onClose={() => {}} />);
+    renderSettings(<SettingsView view={settingsView()} onChange={vi.fn().mockResolvedValue(undefined)} onClose={() => {}} />);
     expect(screen.getByTestId('provider-key-stt.deepgram').textContent).toContain('In use');
     expect(screen.getByTestId('provider-help').textContent).toContain('No key is saved');
   });
@@ -215,7 +220,7 @@ describe('SettingsView', () => {
   it('shows a plain message, never the transport text, when a change is rejected (D-12)', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const onChange = vi.fn().mockRejectedValue(new Error("Error invoking remote method 'nt:cmd:settings.set': Error: Invalid value for setting \"preferredLang\"."));
-    render(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} />);
+    renderSettings(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} />);
     await act(async () => {
       fireEvent.change(screen.getByLabelText('My language'), { target: { value: 'ja' } });
     });
@@ -226,7 +231,7 @@ describe('SettingsView', () => {
 
   it('offers the default preferred language first and keeps an unlisted stored value selectable', () => {
     const view = settingsView({ settings: { ...DEFAULT_SETTINGS, preferredLang: 'vi', meetingSourceLang: 'auto' } });
-    render(<SettingsView view={view} onChange={vi.fn().mockResolvedValue(undefined)} onClose={() => {}} />);
+    renderSettings(<SettingsView view={view} onChange={vi.fn().mockResolvedValue(undefined)} onClose={() => {}} />);
     const preferred = screen.getByLabelText('My language') as HTMLSelectElement;
     expect(preferred.options[0]!.value).toBe('zh-Hans');
     expect(preferred.value).toBe('vi');
@@ -236,7 +241,7 @@ describe('SettingsView', () => {
 
   it('saves the raw-audio toggle and a language change', () => {
     const onChange = vi.fn().mockResolvedValue(undefined);
-    render(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} />);
+    renderSettings(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} />);
     fireEvent.click(screen.getByLabelText('Keep raw audio for debugging'));
     expect(onChange).toHaveBeenCalledWith({ keepRawAudio: true });
     fireEvent.change(screen.getByLabelText('My language'), { target: { value: 'ja' } });
@@ -296,6 +301,14 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       getStatus: vi.fn(async (): Promise<LlmStatus> => options.llmStatus ?? { backend: 'claude-subscription', state: 'unknown', error: null, model: 'claude-haiku-5-5' }),
       test: vi.fn(async (): Promise<LlmTestResult> => options.llmTest ?? { ok: true, backend: 'claude-subscription', model: 'claude-haiku-5-5', firstTextMs: 640, totalMs: 900 }),
     },
+    overlay: {
+      getState: vi.fn(async () => ({ visible: false })),
+      setVisible: vi.fn(async (visible: boolean) => ({ visible })),
+      expand: vi.fn(async () => ({ visible: false })),
+      setInteractive: vi.fn(async () => undefined),
+    },
+    hotkeys: { getStatus: vi.fn(async () => []), setSuspended: vi.fn(async () => []) },
+    ui: { subscribe: () => () => undefined },
     menu: {
       subscribe: (listener: (action: MenuAction) => void) => {
         menuListeners.add(listener);
@@ -900,13 +913,15 @@ describe('translate button and in-place translation', () => {
 });
 
 describe('SettingsView: Claude connection', () => {
+  // Settings also holds the overlay and shortcut sections, which read the API from context.
+  const withApi = (ui: React.ReactElement): React.ReactElement => <ApiProvider value={fakeApi().api}>{ui}</ApiProvider>;
   const llmApi = (status: LlmStatus, test: LlmTestResult) => ({ getStatus: vi.fn(async () => status), test: vi.fn(async () => test) });
   const unknown: LlmStatus = { backend: 'claude-subscription', state: 'unknown', error: null, model: 'claude-haiku-5-5' };
 
   it('offers the subscription (default) and the API key, and saves the choice', async () => {
     const onChange = vi.fn().mockResolvedValue(undefined);
     await act(async () => {
-      render(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} llm={llmApi(unknown, { ok: false, backend: 'claude-subscription', error: { code: 'failed', message: 'x' } })} />);
+      render(withApi(<SettingsView view={settingsView()} onChange={onChange} onClose={() => {}} llm={llmApi(unknown, { ok: false, backend: 'claude-subscription', error: { code: 'failed', message: 'x' } })} />));
     });
     const select = screen.getByLabelText('Claude connection') as HTMLSelectElement;
     expect(select.value).toBe('claude-subscription');
@@ -920,7 +935,7 @@ describe('SettingsView: Claude connection', () => {
   it('Test connection makes one request and shows that it works, with the time to the first text', async () => {
     const llm = llmApi(unknown, { ok: true, backend: 'claude-subscription', model: 'claude-haiku-5-5', firstTextMs: 640, totalMs: 900 });
     await act(async () => {
-      render(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llm} />);
+      render(withApi(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llm} />));
     });
     llm.getStatus.mockResolvedValue({ ...unknown, state: 'ready' });
     await act(async () => {
@@ -936,7 +951,7 @@ describe('SettingsView: Claude connection', () => {
   it('says how to sign in when the subscription is not signed in, and tells a usage limit apart from it', async () => {
     const notLoggedIn: LlmStatus = { ...unknown, state: 'error', error: { code: 'not-logged-in', message: 'Claude is not signed in on this Mac.' } };
     const { unmount } = await act(async () =>
-      render(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llmApi(notLoggedIn, { ok: false, backend: 'claude-subscription', error: notLoggedIn.error! })} />),
+      render(withApi(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llmApi(notLoggedIn, { ok: false, backend: 'claude-subscription', error: notLoggedIn.error! })} />)),
     );
     expect(screen.getByTestId('llm-status').textContent).toBe('Claude Code is not signed in on this Mac.');
     expect(screen.getByTestId('llm-status').className).toContain('badge-warn');
@@ -945,7 +960,7 @@ describe('SettingsView: Claude connection', () => {
 
     const limit: LlmStatus = { ...unknown, state: 'error', error: { code: 'usage-limit', message: 'Your Claude plan has reached its usage limit. It resets at 17:00.' } };
     await act(async () => {
-      render(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llmApi(limit, { ok: false, backend: 'claude-subscription', error: limit.error! })} />);
+      render(withApi(<SettingsView view={settingsView()} onChange={vi.fn()} onClose={() => {}} llm={llmApi(limit, { ok: false, backend: 'claude-subscription', error: limit.error! })} />));
     });
     expect(screen.getByTestId('llm-status').textContent).toContain('usage limit');
     expect(screen.getByTestId('llm-connection').textContent).not.toContain('claude auth login');
@@ -954,13 +969,13 @@ describe('SettingsView: Claude connection', () => {
   it('the API key only matters for the API-key choice: it is marked in use then, and its absence is pointed out', async () => {
     const api: SettingsData['settings'] = { ...DEFAULT_SETTINGS, llmBackend: 'anthropic-api' };
     const noKey: LlmStatus = { backend: 'anthropic-api', state: 'error', error: { code: 'no-api-key', message: 'No Claude API key is saved.' }, model: 'claude-haiku-5-5' };
-    const { unmount } = await act(async () => render(<SettingsView view={settingsView({ settings: api })} onChange={vi.fn()} onClose={() => {}} llm={llmApi(noKey, { ok: false, backend: 'anthropic-api', error: noKey.error! })} />));
+    const { unmount } = await act(async () => render(withApi(<SettingsView view={settingsView({ settings: api })} onChange={vi.fn()} onClose={() => {}} llm={llmApi(noKey, { ok: false, backend: 'anthropic-api', error: noKey.error! })} />)));
     expect(screen.getByTestId('llm-connection').textContent).toContain('No key is saved yet: add one under API keys below.');
     expect(screen.getByTestId('llm-status').textContent).toBe('No Claude API key is saved.');
     expect(screen.getByTestId('provider-key-anthropic').textContent).toContain('In use');
     unmount();
 
-    render(<SettingsView view={settingsView({ providerKeys: { anthropic: { isSet: true } } })} onChange={vi.fn()} onClose={() => {}} />);
+    render(withApi(<SettingsView view={settingsView({ providerKeys: { anthropic: { isSet: true } } })} onChange={vi.fn()} onClose={() => {}} />));
     // Subscription selected: the stored key is there but not in use; without `llm` there is no status line.
     expect(screen.getByTestId('provider-key-anthropic').textContent).not.toContain('In use');
     expect(screen.getByTestId('provider-key-anthropic').textContent).toContain('Only used when the Claude connection above is set to "Claude API key"');

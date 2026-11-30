@@ -421,6 +421,23 @@ export class Store {
       .map((row) => ({ ...toUtterance(row), speakerKey: row.speaker_key as string }));
   }
 
+  /**
+   * The most recent turn of a meeting that shows text: one with a finalized
+   * sentence, or one of `speakingTurnIds` (turns that so far only have an
+   * in-progress line, which the store does not keep). Null when there is none.
+   * (M2-F, "translate latest turn")
+   */
+  getLatestTurnWithText(meetingId: MeetingId, speakingTurnIds: readonly TurnId[] = []): Turn | null {
+    const row = this.one(
+      `SELECT t.* FROM turns t WHERE t.meeting_id = ?
+         AND (EXISTS (SELECT 1 FROM utterances u WHERE u.turn_id = t.id)${speakingTurnIds.length ? ` OR t.id IN (${speakingTurnIds.map(() => '?').join(', ')})` : ''})
+       ORDER BY t.start_ms DESC, t.rowid DESC LIMIT 1`,
+      meetingId,
+      ...speakingTurnIds,
+    );
+    return row ? toTurn(row) : null;
+  }
+
   /** Turns of a meeting not spoken in `lang` whose every sentence has a translation in `lang`. (M2-F) */
   listFullyTranslatedTurns(meetingId: MeetingId, lang: LangCode): TurnId[] {
     return this.all(

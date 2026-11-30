@@ -700,3 +700,98 @@ describe('latency log', () => {
     }
   });
 });
+
+describe('TranslationService: the "translate latest turn" hotkey', () => {
+  const idle: AppEvent = { type: 'session.state', session: IDLE_SESSION };
+
+  it('toggles the most recent turn that has text, in the running session and after it stopped', async () => {
+    const t = setup([...TURNS, { id: 'empty', say: [] }]);
+    // No meeting has been on screen yet: nothing to act on.
+    expect(t.service.toggleLatest(ZH)).toBe('nothing');
+
+    t.service.onEvent(listening(M));
+    expect(t.service.toggleLatest(ZH)).toBe('translated');
+    await t.service.idle();
+    // The newest turn with text is t3; the newer turn without any text is skipped.
+    expect(t.of('turn.displayLang')).toEqual([{ type: 'turn.displayLang', meetingId: M, turnIds: ['t3'], displayLang: 'preferred' }]);
+    expect(t.stored('t3-1')).toBe(fakeTranslate('Sure, go ahead.', ZH));
+    expect(t.service.isFollowing('t3')).toBe(true);
+    expect(t.latency[0]).toMatchObject({ reason: 'click', sentences: 1 });
+
+    expect(t.service.toggleLatest(ZH)).toBe('original');
+    expect(t.store.getTurn('t3')!.displayLang).toBe('source');
+
+    // After Stop the transcript is still on screen, so the hotkey still works (from the stored translation).
+    t.service.onEvent(idle);
+    expect(t.service.toggleLatest(ZH)).toBe('translated');
+    await t.service.idle();
+    expect(t.llm.requests).toHaveLength(1);
+    expect(t.latency.at(-1)).toMatchObject({ cached: true });
+  });
+
+  it('quietly does nothing when the latest turn is already in my language', async () => {
+    const t = setup([{ id: 'en', say: ['Hello.'] }, { id: 'zh', lang: 'zh-Hans', say: ['我同意。'] }]);
+    t.service.onEvent(listening(M));
+    expect(t.service.toggleLatest(ZH)).toBe('nothing');
+    expect(t.service.toggleLatest('ZH-hans')).toBe('nothing');
+    await t.service.idle();
+    expect(t.events.filter((e) => e.type !== 'session.state')).toEqual([]);
+    expect(t.llm.requests).toHaveLength(0);
+    // With another language as "mine", that same turn is the one to translate.
+    expect(t.service.toggleLatest('en')).toBe('translated');
+    await t.service.idle();
+    expect(t.stored('zh-1', 'en')).toBe(fakeTranslate('我同意。', 'en'));
+  });
+
+  it('does nothing for a meeting with no text, an unsaved meeting, or a deleted one', () => {
+    const t = setup([{ id: 'empty', say: [] }]);
+    t.service.onEvent(listening(M));
+    expect(t.service.toggleLatest(ZH)).toBe('nothing');
+    t.service.onEvent(listening('not-in-the-store'));
+    expect(t.service.toggleLatest(ZH)).toBe('nothing');
+    const again = setup(TURNS);
+    again.service.onEvent(listening(M));
+    again.service.onEvent(idle);
+    again.service.cancelMeeting(M);
+    expect(again.service.toggleLatest(ZH)).toBe('nothing');
+  });
+});
+
+describe('TranslationService: the hotkey and a turn that is only being spoken so far', () => {
+  it('switches the turn with the in-progress line, which then arrives translated sentence by sentence', async () => {
+    const t = setup(TURNS);
+    t.service.onEvent(listening(M));
+    // A new speaker starts: the turn exists, with an in-progress line and no finalized sentence.
+    const turn = { id: 'new', meetingId: M, speakerKey: 'ch1:1', sourceLang: 'en', startMs: 90_000, endMs: null, displayLang: 'source' as const };
+    t.store.insertTurn(turn);
+    t.service.onEvent({ type: 'turn.started', meetingId: M, turn, speaker: { speakerKey: 'ch1:1', displayName: null, isSelf: false, ordinal: 2 } });
+    t.service.onEvent({ type: 'utterance.partial', meetingId: M, turnId: 'new', text: 'I like that, but', startMs: 90_000, endMs: 91_000 });
+
+    expect(t.service.toggleLatest(ZH)).toBe('translated');
+    expect(t.of('turn.displayLang').at(-1)).toMatchObject({ turnIds: ['new'], displayLang: 'preferred' });
+    expect(t.service.isFollowing('new')).toBe(true);
+    expect(t.llm.requests).toHaveLength(0); // nothing final to translate yet
+    expect(t.latency).toEqual([]);
+
+    const utterance = { id: 'new-1', turnId: 'new', startMs: 90_000, endMs: 92_000, text: 'I like that, but we should ask sales first.' };
+    t.store.insertUtterance(utterance);
+    t.service.onEvent({ type: 'utterance.final', meetingId: M, turnId: 'new', utterance });
+    await t.service.idle();
+    expect(t.stored('new-1')).toBe(fakeTranslate(utterance.text, ZH));
+  });
+
+  it('an in-progress line that was cleared, or belongs to a finished session, does not count', () => {
+    const t = setup(TURNS);
+    t.service.onEvent(listening(M));
+    const turn = { id: 'new', meetingId: M, speakerKey: 'ch1:1', sourceLang: 'en', startMs: 90_000, endMs: null, displayLang: 'source' as const };
+    t.store.insertTurn(turn);
+    t.service.onEvent({ type: 'utterance.partial', meetingId: M, turnId: 'new', text: 'Uh', startMs: 90_000, endMs: 90_500 });
+    t.service.onEvent({ type: 'utterance.partial', meetingId: M, turnId: 'new', text: '', startMs: 90_000, endMs: 90_500 });
+    expect(t.service.toggleLatest(ZH)).toBe('translated');
+    expect(t.of('turn.displayLang').at(-1)!.turnIds).toEqual(['t3']);
+    t.service.onEvent({ type: 'utterance.partial', meetingId: M, turnId: 'new', text: 'Uh, so', startMs: 90_000, endMs: 90_900 });
+    t.service.onEvent({ type: 'session.state', session: IDLE_SESSION }); // the session ends: in-progress lines are dropped
+    expect(t.service.toggleLatest(ZH)).toBe('original');
+    expect(t.of('turn.displayLang').at(-1)!.turnIds).toEqual(['t3']);
+  });
+});
