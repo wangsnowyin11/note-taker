@@ -220,3 +220,53 @@ describe('wording already used in this meeting (M4)', () => {
     expect(usedWordingFor({ listKeyPoints: () => { throw new Error('x'); } } as never, { meetingId: 'm1', lang: ZH, focus: ['invoicing'] })).toBe('');
   });
 });
+
+describe('the wording block in the three prompts (M4)', () => {
+  it('goes into the user message of Explain, Ask and Catch me up when there is one, and nowhere when there is none', async () => {
+    const { askUserMessage, explainUserMessage } = await import('../src/main/assistant/prompts');
+    const { buildCatchUpPrompt } = await import('../src/main/insights/catchUp');
+    const block = usedWordingBlock([{ source: 'Only invoicing is blocked.', rendering: '只卡开票', from: 'key-point' }]);
+
+    const explain = explainUserMessage({ context: [{ speaker: 'Sarah', text: 'Only invoicing is blocked.', target: true }], glossary: [], sentence: 'Only invoicing is blocked.', selection: 'invoicing', wording: block });
+    expect(explain.indexOf('<wording_used>')).toBeGreaterThan(explain.indexOf('</context>'));
+    expect(explain.indexOf('<wording_used>')).toBeLessThan(explain.indexOf('<explain kind="phrase">'));
+    expect(explainUserMessage({ context: [], glossary: [], sentence: 'x', selection: '' })).not.toContain('wording_used');
+    expect(explainUserMessage({ context: [], glossary: [], sentence: 'x', selection: '', wording: '' })).not.toContain('wording_used');
+
+    const ask = askUserMessage({ question: 'What about invoicing?', lines: [{ n: 1, speaker: 'Sarah', text: 'Only invoicing is blocked.' }], omitted: 0, keyPoints: null, wording: block });
+    expect(ask.indexOf('<wording_used>')).toBeGreaterThan(ask.indexOf('</transcript>'));
+    expect(ask.endsWith('<question>What about invoicing?</question>')).toBe(true);
+    expect(askUserMessage({ question: 'q', lines: [], omitted: 0, keyPoints: null })).not.toContain('wording_used');
+
+    const catchUp = buildCatchUpPrompt({ lines: [], partials: [], speakers: [], keyPoints: null, lang: ZH, minutes: 2, wording: block });
+    expect(catchUp.user.indexOf('<wording_used>')).toBeLessThan(catchUp.user.indexOf('<recent_transcript'));
+  });
+
+  it('Explain, Ask and Catch me up ask for the wording of what they are about, and send what they get', async () => {
+    const { AssistantService } = await import('../src/main/assistant/assistantService');
+    const { InsightsService } = await import('../src/main/insights/insightsService');
+    const { FakeLlmClient } = await import('../src/main/llm/fakeClient');
+    const { DEFAULT_SETTINGS } = await import('@shared/index');
+    const asked: { lang: string; focus: readonly string[] }[] = [];
+    const usedWording = (options: { meetingId: string; lang: string; focus: readonly string[] }): string => {
+      asked.push({ lang: options.lang, focus: options.focus });
+      return '<wording_used>\nONLY-INVOICING => 只卡开票\n</wording_used>';
+    };
+    const llm = new FakeLlmClient(() => ({ chunks: ['FOUND\n- 好的 [1]'] }));
+    const assistant = new AssistantService({ store, llm, broadcast: () => {}, latencyFile: null, usedWording });
+    assistant.explain({ requestId: 'r1', meetingId: 'm1', utteranceId: 'u2', selection: 'invoicing', targetLang: ZH });
+    assistant.ask({ requestId: 'r2', meetingId: 'm1', question: 'What about invoicing?', targetLang: ZH });
+    const insights = new InsightsService({ store, llm, broadcast: () => {}, getSettings: () => DEFAULT_SETTINGS, usedWording });
+    insights.requestCatchUp({ meetingId: 'm1' });
+    await new Promise((r) => setTimeout(r, 30));
+    insights.dispose();
+
+    expect(asked).toEqual([
+      { lang: ZH, focus: ['Only invoicing is blocked by the contract.', 'invoicing'] },
+      { lang: ZH, focus: ['What about invoicing?'] },
+      { lang: ZH, focus: expect.arrayContaining(['Only invoicing is blocked by the contract.']) },
+    ]);
+    expect(llm.requests).toHaveLength(3);
+    for (const request of llm.requests) expect(request.messages[0]!.content).toContain('ONLY-INVOICING => 只卡开票');
+  });
+});
