@@ -56,8 +56,23 @@ src/
   been seen yet (reload mid-session) is held until the turn arrives.
 
 - **The window never grows with its content.** `.app` has one `minmax(0, 1fr)` column; a long
-  title is cut with an ellipsis, the bottom bar wraps, and the listening indicator and Settings
+  title is cut with an ellipsis, the bottom bar stays one row, and the listening indicator and Settings
   stay on screen down to the 480 px minimum (checked by `npm run test:e2e`).
+- **Nothing is inserted into the caption flow, and nothing is drawn over the line being spoken**
+  (M3 layout pass, M3-D-02 to D-10). The caption column holds the captions and nothing else. Key
+  points, the catch-up summary and Ask are the tabs of one side region (`SideRegion.tsx`), one at a
+  time; the "meeting has ended" line with its Notes button sits in that region's strip; a bookmark
+  is a star in the turn's left margin (absolutely positioned, zero height). On a window of 800 px
+  or wider the region is a column whose width is reserved whether it is open or not
+  (`clamp(288px, 100% - 760px, 360px)`; captions are at most 760 px wide anyway), so opening it
+  re-wraps nothing. Narrower, it is a 36 px strip of tabs under the captions that opens upward
+  into a sheet of fixed height (`clamp(120px, 46%, 300px)`); the caption list ends above it and
+  stays at its newest line. The e2e check "layout: … move no finished sentence" watches every
+  sentence while all of this is opened during a running replay.
+- **The bottom bar** (`SessionBar.tsx`): idle, only what starts a meeting (the title field from
+  800 px); in session Stop, Bookmark, Catch me up, Ask, status (below 800 px the last two are the
+  tabs of the strip right above the bar; below 560 px the bookmark is its star and the elapsed
+  time is dropped); on a saved meeting's page no session controls at all.
 - **No transport text.** A rejected command is shown through `failureMessage()`: the action that
   failed plus a reason the user can act on, never "Error invoking remote method …".
 - **Confirmations open with the focus on Cancel**, and Escape answers the question it is in
@@ -128,10 +143,9 @@ text once. Below 860 px the panel is a sheet over the captions and nothing re-wr
   or reworded item fades in where it stands (`data-fresh`, paint only). A new item in an upper
   section does push the sections below it down by its height: that is inherent in grouping by
   speaker, and the panel's own scroll position is not touched.
-- **Layout.** At 860 px and wider the open panel is a column (`clamp(240px, 32%, 340px)`), which
-  leaves the captions at least 520 px. Narrower, the rail and the open panel sit over a 36 px strip
-  reserved at the right edge; the open panel is a sheet over the captions, whose width does not
-  change (checked by `npm run test:e2e`).
+- **Layout.** The panel is the "Key points" tab of the side region (see "Nothing is inserted into
+  the caption flow" above). The summarizer is wanted only while that tab shows, not while the
+  region is open on Catch me up or Ask.
 - **Showing a source sentence.** `CaptionList` takes `focus={{ utteranceId, nonce }}`: it scrolls to
   that sentence, stops following the live edge (as a scroll up by hand does), and adds the class
   `sentence-focus` to the `span.sentence` for about two seconds. `TurnRow` is not involved. Key
@@ -198,9 +212,10 @@ text once. Below 860 px the panel is a sheet over the captions and nothing re-wr
 - A click explains after `CLICK_SETTLE_MS` unless a double-click or a selection follows; a
   selection inside one sentence shows the "Explain" chip. The popover is `position: fixed`, so
   caption text never moves; Escape and a click elsewhere close it.
-- `components/AskPanel.tsx` is the Ask box in the bottom bar's assist slot and its panel. A
-  citation calls `onCite`, which uses the same "showing a source sentence" mechanism as key points
-  (`focus` on `CaptionList`; in a saved meeting `MeetingTranscript`'s `showSentence` prop).
+- `components/AskPanel.tsx` is the "Ask" tab of the side region: the meeting's questions and
+  answers with the question box under them (the bar's "Ask" button opens the tab and focuses the
+  box). It stays mounted while another tab shows. A citation calls `onCite`, which uses the same
+  "showing a source sentence" mechanism as key points (`focus` on `CaptionList`).
 - `state/assistant.ts` has both pure reducers (`explainReducer`, `askReducer`); `lib/askText.ts`
   splits an answer into text and citations.
 

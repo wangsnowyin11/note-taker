@@ -117,8 +117,9 @@ describe('insights reducer: the catch-up card', () => {
 
   it('opens on start, grows with each snapshot, and is done at the end', () => {
     let s = run([ev(started('c1'))]);
-    expect(s.catchUp).toEqual({ requestId: 'c1', lang: ZH, minutes: 2, bullets: [], status: 'streaming', error: null });
+    expect(s.catchUp).toEqual({ requestId: 'c1', lang: ZH, minutes: 2, bullets: [], status: 'streaming', error: null, startedAt: 5 });
     s = run([ev(delta('c1', ['第一']))], s);
+    expect(s.catchUp!.startedAt).toBe(5); // kept through the snapshots: the card's age is counted from it
     s = run([ev(delta('c1', ['第一点', '第二']))], s);
     expect(s.catchUp).toMatchObject({ status: 'streaming', bullets: [{ text: '第一点', sourceUtteranceIds: ['u1'] }, { text: '第二', sourceUtteranceIds: ['u2'] }] });
     s = run([ev(delta('c1', ['第一点', '第二点'], true))], s);

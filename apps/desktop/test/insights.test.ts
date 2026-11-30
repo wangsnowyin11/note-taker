@@ -809,6 +809,19 @@ describe('InsightsService: catch me up', () => {
     expect(t.of('catchup.delta')).toEqual([]);
   });
 
+  it('M3-D-07: closing a finished card withdraws it for every window, once', async () => {
+    const t = live(TURNS, (req) => ({ chunks: [fakeCatchUpAnswer(req.messages[0]!.content)] }));
+    t.service.requestCatchUp({ meetingId: M });
+    await sleep(80);
+    expect(t.of('catchup.delta').at(-1)).toMatchObject({ requestId: 'c1', done: true });
+    expect(t.of('catchup.failed')).toEqual([]);
+    t.service.cancelCatchUp(M);
+    expect(t.of('catchup.failed')).toEqual([{ type: 'catchup.failed', meetingId: M, requestId: 'c1', error: { code: 'aborted', message: 'Dismissed.' } }]);
+    // Nothing left to withdraw.
+    t.service.cancelCatchUp(M);
+    expect(t.of('catchup.failed')).toHaveLength(1);
+  });
+
   it('says that nothing was said without asking the model', async () => {
     const t = live([]);
     expect(t.service.requestCatchUp({ meetingId: M })).toEqual({ requestId: 'c1' });

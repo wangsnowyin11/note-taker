@@ -17,18 +17,26 @@ type Props = {
   busy: boolean;
   onStart: (options: { scenario: Scenario; title: string }) => void;
   onStop: () => void;
-  /** M3: what goes in the assist area between the session controls and the indicator ("Catch me up", "Ask…"). */
+  /** M3: what goes next to the session controls while the live meeting is on screen ("Catch me up", "Ask"). */
   assist?: React.ReactNode;
+  /**
+   * False on a saved meeting's page: nothing there starts a meeting, so the bar
+   * shows no session controls unless a session is running (then Stop stays).
+   */
+  showStart?: boolean;
   /** M3: something to show next to Stop while a session runs (the bookmark button). */
   whileRunning?: React.ReactNode;
 };
 
 /**
- * The bottom bar (PRD 6.3 sketch): session controls on the left, a reserved
- * area for the M3 "Catch me up" and "Ask" buttons, and the persistent
- * listening indicator on the right.
+ * The bottom bar (PRD 6.3 sketch), always one row (M3-D-10):
+ *  - no session: only what starts a meeting (Start, the meeting type, and on a
+ *    wide window the optional title), nothing on a saved meeting's page;
+ *  - in session: Stop, Bookmark, then "Catch me up" and "Ask" (on a narrow
+ *    window those two are the tabs of the strip right above the bar instead);
+ *  - always, on the right: the listening indicator and the privacy note.
  */
-export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist, whileRunning }: Props): React.JSX.Element {
+export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist, whileRunning, showStart = true }: Props): React.JSX.Element {
   const [scenario, setScenario] = useState<Scenario | null>(null);
   const [title, setTitle] = useState('');
   const active = isSessionActive(session);
@@ -46,7 +54,7 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
   }, [active, busy]);
 
   return (
-    <footer className="session-bar">
+    <footer className="session-bar" data-active={active}>
       {active ? (
         <div className="session-controls">
           <button
@@ -63,7 +71,7 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
           </button>
           {whileRunning}
         </div>
-      ) : (
+      ) : !showStart ? null : (
         <form
           className="session-controls"
           aria-label="Start a meeting"
@@ -102,10 +110,11 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
         </form>
       )}
 
-      {/* M3: "Catch me up" and "Ask…" go here. */}
-      <div className="session-bar-slot" data-slot="assist">
-        {assist}
-      </div>
+      {assist && (
+        <div className="session-bar-slot" data-slot="assist">
+          {assist}
+        </div>
+      )}
 
       <div className="indicator-group">
         <ListeningIndicator session={session} />

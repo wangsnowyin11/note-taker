@@ -11,6 +11,7 @@ import { visibleTurns, type TurnView } from '../state/transcript';
 import { useInsights } from '../state/useInsights';
 import { useLiveSession, useSettings } from '../state/useLiveSession';
 import { NO_FIT, planOverlayFit, type OverlayFit } from './overlayFit';
+import { CATCH_UP_STALE_MS, type CatchUpView } from '../state/insights';
 import { BookmarkButton } from '../components/Bookmarks';
 import { useBookmarks } from '../state/afterMeeting';
 import './overlay.css';
@@ -55,6 +56,31 @@ function useOverlayCardRoom(api: NoteTakerApi, wanted: boolean): boolean {
   }, [api, wanted]);
   return wanted && ready;
 }
+
+/**
+ * The card the overlay shows: none once the summary is older than CATCH_UP_STALE_MS.
+ * "The last 2 minutes" from a while ago is not what the strip is for, and an overlay
+ * opened later must not come up enlarged for it (M3-D-07). The age counts from when the
+ * summary was asked for, which is the same in every window.
+ */
+function useFreshCard(card: CatchUpView | null): CatchUpView | null {
+  const [now, setNow] = useState(() => Date.now());
+  const startedAt = card?.startedAt;
+  useEffect(() => {
+    if (startedAt === undefined) return;
+    setNow(Date.now());
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, startedAt + CATCH_UP_STALE_MS - Date.now()) + 50);
+    const onShow = (): void => setNow(Date.now());
+    document.addEventListener('visibilitychange', onShow);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onShow);
+    };
+  }, [startedAt]);
+  if (!card) return null;
+  if (card.status !== 'streaming' && startedAt !== undefined && now - startedAt > CATCH_UP_STALE_MS) return null;
+  return card;
+}
 /* ---- end M3-H ---- */
 
 /** How many of the latest turns the strip keeps; older text is clipped off the top. */
@@ -80,7 +106,7 @@ export function OverlayApp(): React.JSX.Element {
   const latest = useMemo(() => visibleTurns(live.turns).slice(-OVERLAY_TURNS), [live.turns]);
   // M3-H: the catch-up card; no key-points subscription from here.
   const insights = useInsights(api, live.meetingId, false);
-  const catchUpCard = insights.state.catchUp;
+  const catchUpCard = useFreshCard(insights.state.catchUp);
   const cardRoom = useOverlayCardRoom(api, catchUpCard !== null);
   // Pause freezes the lines on screen so they can be read to the end; it does not stop listening.
   const [frozen, setFrozen] = useState<TurnView[] | null>(null);
@@ -118,7 +144,7 @@ export function OverlayApp(): React.JSX.Element {
   const [dismissed, setDismissed] = useState<SessionError | null>(null);
   const error = session.status === 'error' && session.error !== dismissed ? session.error : null;
 
-  // Whole turns only: the oldest one is left out when it does not fit (M2-D-11).
+  // Whole lines of the newest turns, from the bottom up (overlayFit.ts).
   const captionsRef = useRef<HTMLDivElement>(null);
   const [fit, setFit] = useState<OverlayFit>(NO_FIT);
   const measure = useCallback(() => {
@@ -129,13 +155,21 @@ export function OverlayApp(): React.JSX.Element {
     if (rows.length > 0) {
       const style = getComputedStyle(area);
       const available = area.clientHeight - parseFloat(style.paddingTop || '0') - parseFloat(style.paddingBottom || '0');
-      const texts = rows.at(-1)!.querySelectorAll<HTMLElement>('.turn-text');
-      const text = texts[texts.length - 1];
-      const areaBottom = area.getBoundingClientRect().bottom - parseFloat(style.paddingBottom || '0');
-      next = planOverlayFit(rows.map((row) => row.offsetHeight), available, {
-        lineHeight: text ? parseFloat(getComputedStyle(text).lineHeight) : 0,
-        belowText: text ? Math.max(0, areaBottom - text.getBoundingClientRect().bottom) : 0,
-      });
+      next = planOverlayFit(
+        rows.map((row) => {
+          const texts = row.querySelectorAll<HTMLElement>('.turn-text');
+          const text = texts[texts.length - 1];
+          const box = row.getBoundingClientRect();
+          const textBox = text?.getBoundingClientRect();
+          return {
+            height: box.height,
+            lineHeight: text ? parseFloat(getComputedStyle(text).lineHeight) || 0 : 0,
+            textHeight: textBox?.height ?? 0,
+            belowText: textBox ? Math.max(0, box.bottom - textBox.bottom) : 0,
+          };
+        }),
+        available,
+      );
     }
     setFit((current) => (current.hidden === next.hidden && current.topInset === next.topInset ? current : next));
   }, []);
@@ -255,7 +289,7 @@ export function OverlayApp(): React.JSX.Element {
           <p className="overlay-empty">{active ? 'Listening. Captions appear here as soon as someone speaks.' : error ? '' : 'Not listening.'}</p>
         ) : (
           turns.map((view, index) => (
-            // A turn that does not fit whole stays in the layout (so it can be measured) but is not shown.
+            // A turn above the cut stays in the layout (so it can be measured) but is not shown.
             <div key={view.turn.id} className="overlay-turn" data-fits={index >= fit.hidden} style={index < fit.hidden ? { visibility: 'hidden' } : undefined}>
               <TurnRow
                 view={view}

@@ -310,8 +310,9 @@ describe('saved meeting: transcript, notes and bookmarks', () => {
     expect(markers).toHaveLength(1);
     expect(markers[0]!.textContent).toContain('0:41');
     expect(markers[0]!.textContent).toContain('contract');
-    // It sits in the row of the second turn (which starts at 0:40), above its text.
-    expect(markers[0]!.parentElement!.textContent).toContain('The vendor contract is not signed.');
+    // It sits in the row of the second turn (which starts at 0:40), in the margin: not a row of its own (M3-D-05).
+    expect(markers[0]!.closest('.captions-row')!.textContent).toContain('The vendor contract is not signed.');
+    expect(markers[0]!.parentElement!.className).toBe('bookmark-gutter');
     expect(screen.getByTestId('meeting-tab-bookmarks').textContent).toBe('Bookmarks (1)');
     emitUi({ type: 'bookmarks.changed', meetingId: 'm1', bookmarks: [] });
     expect(screen.queryByTestId('bookmark-marker')).toBeNull();

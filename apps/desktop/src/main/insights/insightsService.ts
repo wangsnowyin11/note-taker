@@ -94,6 +94,8 @@ export class InsightsService {
   /** Meetings whose last update failed in a way only the user can fix. */
   private readonly blocked = new Set<MeetingId>();
   private readonly catchUps = new Map<MeetingId, CatchUpRun>();
+  /** The newest catch-up of each meeting, running or finished: the card the windows may still be showing. */
+  private readonly shownCatchUps = new Map<MeetingId, string>();
 
   private activeMeetingId: MeetingId | null = null;
   /** The meeting of the last session: its transcript stays on screen after Stop. */
@@ -251,6 +253,7 @@ export class InsightsService {
     this.queued.delete(meetingId);
     this.updates.get(meetingId)?.abort.abort();
     this.catchUps.get(meetingId)?.abort.abort();
+    this.shownCatchUps.delete(meetingId);
     this.viewers.delete(meetingId);
     this.blocked.delete(meetingId);
     if (this.lastMeetingId === meetingId) this.lastMeetingId = null;
@@ -416,6 +419,7 @@ export class InsightsService {
     const requestId = this.newId();
     const run: CatchUpRun = { requestId, abort: new AbortController() };
     this.catchUps.set(meetingId, run);
+    this.shownCatchUps.set(meetingId, requestId);
 
     // "The last N minutes" counts back from the newest text, finished or still being spoken.
     const speaking = meetingId === this.activeMeetingId ? [...this.turns.values()].filter((t) => t.partial.trim() !== '') : [];
@@ -435,9 +439,20 @@ export class InsightsService {
     return { requestId };
   }
 
-  /** `catchup.cancel`. */
+  /**
+   * `catchup.cancel`: the reader closed the card. A summary still being written is
+   * stopped; one that is finished is withdrawn the same way (`catchup.failed` with
+   * `aborted`), so the card closes in every window and not only in the one where it
+   * was dismissed (M3-D-07).
+   */
   cancelCatchUp(meetingId: MeetingId): void {
-    this.catchUps.get(meetingId)?.abort.abort();
+    const running = this.catchUps.get(meetingId);
+    const shown = this.shownCatchUps.get(meetingId);
+    this.shownCatchUps.delete(meetingId);
+    if (running) running.abort.abort();
+    else if (shown !== undefined) {
+      this.deps.broadcast({ type: 'catchup.failed', meetingId, requestId: shown, error: { code: 'aborted', message: 'Dismissed.' } });
+    }
   }
 
   private async streamCatchUp(job: {

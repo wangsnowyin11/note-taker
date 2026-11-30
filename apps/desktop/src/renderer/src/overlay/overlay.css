@@ -177,6 +177,22 @@
   padding: 0 14px;
 }
 
+/* The bookmark button with its count: as wide as its content, clear of the pause button (M3-D-08). */
+.overlay-button.bookmark-button {
+  width: auto;
+  min-width: 26px;
+  padding: 0 6px;
+  gap: 4px;
+  margin-right: 4px;
+}
+
+.overlay-button.bookmark-button .bookmark-count {
+  min-width: 16px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 16px;
+}
+
 /* ---- M3-H: "Catch me up" in the overlay ---- */
 .overlay-slot {
   display: flex;
@@ -213,6 +229,9 @@
   max-height: none;
   margin: 0;
   padding: 5px 6px 6px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
   background: var(--bg-raised);
   font-size: 13.5px;
   line-height: 1.45;
