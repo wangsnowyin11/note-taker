@@ -16,6 +16,7 @@ import { dirname } from 'node:path';
 import type { AskEntry, AskRequest, ExplainRequest, ExplainStarted } from '@shared/assistant';
 import { speakerLabel, type KeyPointsState, type MeetingId } from '@shared/domain';
 import type { AppEvent } from '@shared/events';
+import { readKeyPoints } from '../insights/keyPointsState';
 import { LlmFailure, toLlmFailure, type LlmClient } from '../llm/types';
 import { createLogger } from '../log';
 import type { Store } from '../store';
@@ -250,14 +251,11 @@ export class AssistantService {
     return (key) => labels.get(key) ?? 'Speaker';
   }
 
-  /** The stored key-points state (written by the summariser, when there is one) as plain lines. */
+  /** The stored key-points state (written by the summariser, when there is one) as plain lines, read with the summariser's own reader. */
   private keyPointsText(meetingId: MeetingId, lang: string, label: (speakerKey: string) => string): string | null {
-    let state: KeyPointsState | null = null;
-    try {
-      state = this.deps.store.getKeyPoints(meetingId, lang)?.state ?? null;
-    } catch {
-      state = null; // a state this version cannot read is simply not used
-    }
+    // The summariser's state (workstream H), in the answer's language when there is one, else whichever exists.
+    const record = this.deps.store.getKeyPoints(meetingId, lang) ?? this.deps.store.listKeyPoints(meetingId)[0] ?? null;
+    const state: KeyPointsState | null = record ? readKeyPoints(record.state) : null;
     if (!state) return null;
     const lines: string[] = [];
     for (const [speakerKey, value] of Object.entries(state.speakers ?? {})) for (const point of value.points ?? []) lines.push(`${label(speakerKey)}: ${point.text}`);

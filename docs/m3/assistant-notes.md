@@ -69,11 +69,22 @@ which caption text cannot). Ask is fully usable from the keyboard.
   Needed because `claude-sonnet-5-5` cannot have its thinking switched off; Ask asks for low
   effort so the first text comes quickly. The dev-only fake backend also learned to answer Explain
   and Ask requests recognisably (for `test:e2e`).
-- `CaptionList.tsx`: one block; a cited sentence's turn is scrolled into view and following is
-  paused so it stays there. `TurnRow.tsx`: the click handler and the cited-sentence mark, both
-  only when the assistant layer is present.
-- Key points for Ask are read from the stored `keypoints` row through the store; nothing depends
-  on workstream H's code. When no row exists the transcript alone is used.
+- Citation jump (after the merge with workstream H): there is one "show this sentence" mechanism,
+  H's. An Ask citation sets the same `focus={{ utteranceId, nonce }}` that key points and the
+  catch-up card set (`showSource` in `App.tsx`), so `CaptionList` scrolls, stops following and
+  marks the sentence with `sentence-focus`. My own CaptionList block, the `focus` in the assistant
+  context and the `sentence-cited` style are gone. `TurnRow.tsx` keeps only the click handler.
+  In a saved meeting the scroll lives inside `MeetingTranscript` (H's `showSource`), so that
+  component gained one optional prop, `showSentence`, which calls it; this is the only change to
+  H's component.
+- Key points for Ask are read through H's code: the stored row for the answer language
+  (`store.getKeyPoints`), else the first stored one, validated with `readKeyPoints` from
+  `src/main/insights/keyPointsState`. When no row exists the transcript alone is used.
+- Bottom bar: Catch me up and the Ask box share the `assist` slot. At the minimum window width
+  (480 px) the slot wraps to a second row and the Ask input stays at least 120 px wide; at the
+  default width the bar is one row. The Ask panel is positioned against the bar, not the Ask box,
+  so it stays inside the window at any width. `test:e2e` asserts both.
+- `insights.test.tsx` (H's): its fake API was given the `assistant` group, nothing else.
 
 ## 4. Ask: budget
 
@@ -154,7 +165,15 @@ translation review (fillers, names, jargon).
 - Style: brief, answer first, lists only where several things were asked. Terms are sometimes
   kept in English with a Chinese gloss ("冲刺目标（stretch goal）"), which reads fine here.
 - Not tried: a question in Chinese, a question whose answer is spread over a long meeting, a
-  meeting with key points (none exist until workstream H lands), a transcript over the budget.
+  meeting with key points, a transcript over the budget.
+
+After the merge with workstream H (2026-11-29), in the running app with real input events and the
+subscription backend, 3 calls: a click on a sentence (popover shown 235 ms after the click, which
+is the 220 ms settle; first text 1.08 s, complete 1.65 s; no caption moved), the "Explain" chip on
+a selected phrase (first text 0.74 s, complete 1.2 s; selection kept), one Ask (first text
+0.77 s, complete 2.2 s; 4 citations, all supporting; the first one scrolled to and marked its
+sentence). One flaw seen: the sentence explanation used half-width commas inside Chinese text;
+Explain and Ask do not run the punctuation normaliser that translation has.
 
 ## 7. Verified, and how
 
@@ -185,4 +204,5 @@ translation review (fillers, names, jargon).
 5. A plain click on text now does something. The 220 ms wait and the selection rules were
    chosen to keep copy and selection untouched, but whether it gets triggered by accident in real
    use needs the user's judgement; a setting to require the chip only would be a small change.
-6. Migration number 3 may collide with a sibling workstream (section 3).
+6. Migration number 3 did not collide: workstream H added no migration.
+7. Explain and Ask text is not passed through the full-width punctuation normaliser (section 6).

@@ -3,18 +3,20 @@ import {
   DEFAULT_PREFERRED_LANG,
   DEFAULT_SETTINGS,
   defaultMeetingTitle,
+  formatAccelerator,
   type MeetingId,
   type PrivacyPaneId,
   type Scenario,
   type SessionError,
   type SettingsPatch,
   type SpeakerKey,
+  type UtteranceId,
 } from '@shared/index';
 import { useApi } from './api';
-import type { SentenceFocus } from './lib/assistantContext'; // M3 assistant
 import { AskPanel } from './components/AskPanel'; // M3 assistant
 import { AssistantLayer } from './components/Assistant'; // M3 assistant
 import { CaptionList } from './components/CaptionList';
+import { CatchUpButton, CatchUpCard } from './components/CatchUp';
 import { EditableTitle } from './components/EditableTitle';
 import { ErrorBanner } from './components/ErrorBanner';
 import { KeyPointsPanel } from './components/KeyPointsPanel';
@@ -27,10 +29,13 @@ import { applyZoomAction } from './lib/captionZoom';
 import { failureMessage } from './lib/failures';
 import { isSessionActive } from './state/app';
 import { visibleTurns } from './state/transcript';
+import { useInsights } from './state/useInsights';
 import { useLiveSession, useOverlayVisible, useSettings } from './state/useLiveSession';
 
 type View = { name: 'live' } | { name: 'meetings' } | { name: 'meeting'; id: MeetingId } | { name: 'settings' };
 type StartOptions = { scenario: Scenario; title: string };
+
+const IS_MAC = typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform);
 
 function isTypingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName));
@@ -173,6 +178,24 @@ export function App(): React.JSX.Element {
 
   const turns = useMemo(() => visibleTurns(live.turns), [live.turns]);
   const active = isSessionActive(session);
+
+  /* ---- M3-H: key points and "Catch me up" ---- */
+  // The panel counts as open (and the summarizer as wanted) only while it is on screen.
+  const insights = useInsights(api, liveMeetingId, panelOpen && view.name === 'live', active);
+  const [focus, setFocus] = useState<{ utteranceId: UtteranceId; nonce: number } | null>(null);
+  const showSource = useCallback(
+    (utteranceId: UtteranceId) => {
+      go({ name: 'live' });
+      setFocus((previous) => ({ utteranceId, nonce: (previous?.nonce ?? 0) + 1 }));
+    },
+    [go],
+  );
+  const catchUp = useCallback(() => {
+    go({ name: 'live' });
+    insights.catchUp();
+  }, [go, insights.catchUp]);
+  const catchUpShortcut = settings?.settings.hotkeys.catchUp ?? null;
+  /* ---- end M3-H ---- */
   const preferredLang = settings?.settings.preferredLang ?? DEFAULT_PREFERRED_LANG;
   const defaultScenario = settings?.settings.defaultScenario ?? DEFAULT_SETTINGS.defaultScenario;
   const error = commandError ?? (session.status === 'error' ? session.error : null);
@@ -180,7 +203,8 @@ export function App(): React.JSX.Element {
   const defaultStart = { scenario: defaultScenario, title: '' };
 
   /* ---- M3 assistant ---- */
-  const [focus, setFocus] = useState<SentenceFocus | null>(null);
+  // An Ask citation in a saved meeting: that page shows the sentence with its own (M3-H) scroll-to-source.
+  const [meetingFocus, setMeetingFocus] = useState<{ utteranceId: UtteranceId; nonce: number } | null>(null);
   const askMeetingId = view.name === 'live' ? live.meetingId : view.name === 'meeting' ? view.id : null;
   /* ---- end M3 assistant ---- */
 
@@ -237,7 +261,7 @@ export function App(): React.JSX.Element {
       </header>
 
       {/* M3 assistant: explain popover and cited-sentence marking for everything inside. */}
-      <AssistantLayer preferredLang={preferredLang} focus={focus}>
+      <AssistantLayer preferredLang={preferredLang}>
       <main className="main">
         {view.name === 'live' && (
           <div className="live">
@@ -254,7 +278,12 @@ export function App(): React.JSX.Element {
                   }}
                 />
               )}
+              {/* M3-H: above the captions, never over them; the newest line stays where it is. */}
+              {insights.state.catchUp && (
+                <CatchUpCard catchUp={insights.state.catchUp} onDismiss={insights.dismissCatchUp} onRetry={catchUp} onShowSource={showSource} />
+              )}
               <CaptionList
+                focus={focus}
                 turns={turns}
                 speakers={live.speakers}
                 meetingStartedAt={live.meeting?.startedAt ?? (active ? session.startedAt : null)}
@@ -266,12 +295,23 @@ export function App(): React.JSX.Element {
                 empty={<EmptyLive active={active} />}
               />
             </div>
-            {FEATURES.keyPointsPanel && <KeyPointsPanel open={panelOpen} onToggle={() => setPanelOpen((open) => !open)} />}
+            {FEATURES.keyPointsPanel && (
+              <KeyPointsPanel
+                open={panelOpen}
+                onToggle={() => setPanelOpen((open) => !open)}
+                view={insights.state.keyPoints}
+                speakers={live.speakers}
+                mode={active ? 'live' : liveMeetingId ? 'ended' : 'none'}
+                hasTranscript={turns.some((turn) => turn.utterances.length > 0)}
+                onRefresh={insights.refreshKeyPoints}
+                onShowSource={showSource}
+              />
+            )}
           </div>
         )}
         {view.name === 'meetings' && <MeetingsView activeMeetingId={session.meetingId} activeMode={session.mode} onOpen={openMeeting} />}
         {view.name === 'meeting' && (
-          <MeetingTranscript key={view.id} meetingId={view.id} preferredLang={preferredLang} onBack={() => go({ name: 'meetings' })} />
+          <MeetingTranscript key={view.id} meetingId={view.id} preferredLang={preferredLang} onBack={() => go({ name: 'meetings' })} showSentence={meetingFocus} />
         )}
         {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} />}
       </main>
@@ -284,13 +324,22 @@ export function App(): React.JSX.Element {
         onStart={start}
         onStop={stop}
         assist={
-          /* M3 assistant: Ask, for the meeting on screen. */
-          <AskPanel
-            meetingId={askMeetingId}
-            hasText={view.name === 'meeting' || turns.length > 0}
-            preferredLang={preferredLang}
-            onCite={(citation) => setFocus({ turnId: citation.turnId, utteranceId: citation.utteranceId, nonce: Date.now() + Math.random() })}
-          />
+          <>
+            {/* M3-H */}
+            <CatchUpButton
+              enabled={liveMeetingId !== null && turns.length > 0}
+              minutes={settings?.settings.catchUpMinutes ?? DEFAULT_SETTINGS.catchUpMinutes}
+              shortcut={catchUpShortcut ? formatAccelerator(catchUpShortcut, IS_MAC) : null}
+              onClick={catchUp}
+            />
+            {/* M3 assistant: Ask, for the meeting on screen. A citation shows its sentence the way a key point does. */}
+            <AskPanel
+              meetingId={askMeetingId}
+              hasText={view.name === 'meeting' || turns.length > 0}
+              preferredLang={preferredLang}
+              onCite={(citation) => (view.name === 'meeting' ? setMeetingFocus((previous) => ({ utteranceId: citation.utteranceId, nonce: (previous?.nonce ?? 0) + 1 })) : showSource(citation.utteranceId))}
+            />
+          </>
         }
       />
     </div>

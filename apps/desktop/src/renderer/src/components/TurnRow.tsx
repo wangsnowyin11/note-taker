@@ -44,9 +44,8 @@ export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, 
   // A switch main refused is said whatever the turn shows; a failed translation only matters in translated view.
   const error = failure ?? (display.showing === 'preferred' ? (display.error?.message ?? null) : null);
 
-  /* ---- M3 assistant: explain on click, and the sentence an Ask citation points at ---- */
+  /* ---- M3 assistant: explain on click ---- */
   const assistant = useAssistant();
-  const cited = assistant?.focus?.turnId === turn.id ? assistant.focus.utteranceId : null;
   // A plain click on a finished sentence asks for its explanation. A click that is part of selecting text
   // (a drag, a double-click) is not one: the selection gets its own "Explain" chip instead.
   const onTextClick = (e: React.MouseEvent<HTMLParagraphElement>): void => {
@@ -81,7 +80,7 @@ export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, 
         {shown.map((sentence, i) => (
           <span
             key={sentence.id}
-            className={`sentence${sentence.state === 'waiting' ? ' sentence-waiting' : ''}${cited === sentence.id ? ' sentence-cited' : ''}`}
+            className={sentence.state === 'waiting' ? 'sentence sentence-waiting' : 'sentence'}
             lang={sentence.lang}
             data-utterance-id={sentence.id}
             data-state={sentence.state}

@@ -323,6 +323,14 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
         return () => menuListeners.delete(listener);
       },
     },
+    insights: {
+      openKeyPoints: vi.fn(async (_id: string) => null),
+      closeKeyPoints: vi.fn(async (_id: string) => undefined),
+      refreshKeyPoints: vi.fn(async (_id: string) => undefined),
+      catchUp: vi.fn(async (_req: { meetingId: string; minutes?: number }) => ({ requestId: 'c1' })),
+      cancelCatchUp: vi.fn(async (_id: string) => undefined),
+      setOverlayCardHeight: vi.fn(async (_height: number) => undefined),
+    },
   } satisfies NoteTakerApi;
   const emit = (event: AppEvent): void => act(() => listeners.forEach((listener) => listener(event)));
   const menu = (action: MenuAction): void => act(() => menuListeners.forEach((listener) => listener(action)));

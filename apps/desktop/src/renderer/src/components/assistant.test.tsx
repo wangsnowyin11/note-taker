@@ -47,10 +47,10 @@ async function settle(ms = CLICK_SETTLE_MS + 40): Promise<void> {
   });
 }
 
-function mountTurn(api: NoteTakerApi, focus: { turnId: string; utteranceId: string; nonce: number } | null = null) {
+function mountTurn(api: NoteTakerApi) {
   return render(
     <ApiProvider value={api}>
-      <AssistantLayer preferredLang={ZH} focus={focus}>
+      <AssistantLayer preferredLang={ZH}>
         <TurnRow view={VIEW} speaker={S1} meetingStartedAt={null} preferredLang={ZH} />
       </AssistantLayer>
     </ApiProvider>,
@@ -236,15 +236,6 @@ describe('a window without the assistant layer (the compact overlay)', () => {
     await settle();
     expect(api.assistant.explain).not.toHaveBeenCalled();
     expect(screen.queryByTestId('explain-popover')).toBeNull();
-  });
-});
-
-describe('a cited sentence', () => {
-  it('is marked in its turn, and only there', () => {
-    const { typed } = fakeApi();
-    mountTurn(typed, { turnId: 't1', utteranceId: 'u2', nonce: 1 });
-    expect(sentence('u2').className).toContain('sentence-cited');
-    expect(sentence('u1').className).not.toContain('sentence-cited');
   });
 });
 

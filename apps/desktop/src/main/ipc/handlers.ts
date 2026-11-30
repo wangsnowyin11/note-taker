@@ -4,6 +4,7 @@ import type { SettingsView } from '@shared/settings';
 import type { AppEvent } from '@shared/events';
 import { sameLang } from '@shared/lang';
 import type { AssistantService } from '../assistant'; // M3 assistant
+import type { InsightsService } from '../insights';
 import type { LlmService } from '../llm';
 import { getPlatform, type Platform, type PrivacyPane } from '../platform';
 import type { SessionController } from '../session/sessionController';
@@ -24,6 +25,7 @@ export type ShellCommands = {
     setVisible(visible: boolean): OverlayState;
     expand(): OverlayState;
     setInteractive(interactive: boolean): void;
+    setCardHeight(height: number): void; // M3-H
   };
   /** `owner`: the calling page, so the suspension ends with it. */
   hotkeys: { getStatus(): HotkeyStatus[]; setSuspended(suspended: boolean, owner: number): HotkeyStatus[] };
@@ -41,6 +43,11 @@ export function createCommandHandlers(deps: {
   llm: Pick<LlmService, 'status' | 'test'>;
   /** M3 assistant (Explain and Ask). */
   assistant: Pick<AssistantService, 'explain' | 'ask' | 'cancel'>;
+  /** M3-H: key points and "Catch me up". */
+  insights: Pick<
+    InsightsService,
+    'openKeyPoints' | 'closeKeyPoints' | 'refresh' | 'snapshot' | 'requestCatchUp' | 'cancelCatchUp' | 'cancelMeeting' | 'settingsChanged'
+  >;
   /** Defaults to the running platform; injectable for tests. */
   platform?: Pick<Platform, 'openPrivacySettings'>;
   /** Defaults to every registered window; injectable for tests. */
@@ -48,17 +55,22 @@ export function createCommandHandlers(deps: {
   /** Workstream G: overlay, hotkeys, and telling every window about a settings change. */
   shell: ShellCommands;
 }): CommandHandlers {
-  const { controller, store, settings, translation, llm, shell } = deps;
+  const { controller, store, settings, translation, llm, shell, insights } = deps;
   return {
     'session.start': (req) => controller.startLive(req),
     'session.stop': () => controller.stop(),
     'session.getState': () => controller.getState(),
     'speaker.rename': (req) => controller.renameSpeaker(req),
     'meetings.list': () => store.listMeetings(),
-    'meetings.get': (id) => store.getMeetingDetail(id),
+    'meetings.get': (id) => {
+      const detail = store.getMeetingDetail(id);
+      // M3-H: the stored key points come with the meeting.
+      return detail ? { ...detail, keyPoints: insights.snapshot(id) } : null;
+    },
     'meetings.delete': (id) => {
       // Translation still running for this meeting would write into rows that are about to go.
       translation.cancelMeeting(id);
+      insights.cancelMeeting(id); // M3-H
       return controller.deleteMeeting(id);
     },
     'settings.get': () => settings.view(),
@@ -68,6 +80,7 @@ export function createCommandHandlers(deps: {
       // M2-D-05: a new "my language" puts translated turns back to the original, before any window hears of it.
       if (!sameLang(before, view.settings.preferredLang)) translation.preferredLangChanged();
       shell.settingsChanged(view); // workstream G: other windows, the overlay window and the hotkeys follow
+      insights.settingsChanged(); // M3-H: "keep key points updated in the background" may have been switched on
       return view;
     },
     'meetings.rename': (req) => renameMeeting({ store, broadcast: deps.broadcast ?? broadcastToWindows }, req),
@@ -93,5 +106,17 @@ export function createCommandHandlers(deps: {
     'assistant.cancel': (requestId) => deps.assistant.cancel(requestId),
     'assistant.askHistory': (meetingId) => store.listAsks(meetingId),
     /* ---- end M3 assistant ---- */
+    /* ---- M3-H ---- */
+    'keypoints.open': (id, context) => insights.openKeyPoints(id, context.senderId),
+    'keypoints.close': (id, context) => insights.closeKeyPoints(id, context.senderId),
+    // Resolves once the update is started; its outcome arrives as events.
+    'keypoints.refresh': (id) => {
+      insights.refresh(id).catch(() => undefined);
+      if (!store.getMeeting(id)) throw new Error('This meeting is not saved, so it has no key points.');
+    },
+    'catchup.request': (req) => insights.requestCatchUp(req),
+    'catchup.cancel': (id) => insights.cancelCatchUp(id),
+    'overlay.setCardHeight': (height) => shell.overlay.setCardHeight(height),
+    /* ---- end M3-H ---- */
   };
 }

@@ -870,6 +870,7 @@ describe('TranslationService: changing "My language" (M2-D-05)', () => {
       llm: {} as never,
       assistant: {} as never,
       shell: { settingsChanged: () => order.push('windows told') } as never,
+      insights: { settingsChanged: () => undefined } as never,
     });
     const sender = { senderId: 1 }; // which window asked; this command does not depend on it
     await handlers['settings.set']({ keepRawAudio: true }, sender);

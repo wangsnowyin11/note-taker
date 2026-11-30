@@ -1,6 +1,6 @@
 /**
- * M3 assistant in the full window: "Explain" (a popover anchored to a sentence)
- * and the jump to a sentence that an Ask citation points at.
+ * M3 assistant in the full window: "Explain", a popover anchored to a sentence.
+ * (An Ask citation is shown through the list's own scroll-to-source, see CaptionList.)
  *
  * Interaction, chosen so that nothing existing changes meaning:
  *  - a plain click on a finished sentence explains that sentence. It waits
@@ -20,14 +20,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { EXPLAIN_SELECTION_MAX, type LangCode, type MeetingId, type UtteranceId } from '@shared/index';
 import { useApi } from '../api';
-import { AssistantContext, type AssistantContextValue, type SentenceFocus } from '../lib/assistantContext';
+import { AssistantContext, type AssistantContextValue } from '../lib/assistantContext';
 import { failureMessage } from '../lib/failures';
 import { EXPLAIN_CLOSED, explainReducer } from '../state/assistant';
 
 /** How long a click waits to see whether it is the first half of a double-click. */
 export const CLICK_SETTLE_MS = 220;
-/** How long a cited sentence stays marked. */
-const FOCUS_MARK_MS = 2600;
 const GAP_PX = 8;
 const EDGE_PX = 12;
 
@@ -46,12 +44,10 @@ type Chip = { meetingId: MeetingId; utteranceId: UtteranceId; element: HTMLEleme
 
 type Props = {
   preferredLang: LangCode;
-  /** The sentence an Ask citation was clicked for; owned by the app so the Ask panel can set it. */
-  focus: SentenceFocus | null;
   children: React.ReactNode;
 };
 
-export function AssistantLayer({ preferredLang, focus, children }: Props): React.JSX.Element {
+export function AssistantLayer({ preferredLang, children }: Props): React.JSX.Element {
   const api = useApi();
   const [state, dispatch] = useReducer(explainReducer, EXPLAIN_CLOSED);
   const stateRef = useRef(state);
@@ -204,16 +200,7 @@ export function AssistantLayer({ preferredLang, focus, children }: Props): React
     };
   }, [isOpen, close, reposition]);
 
-  // A cited sentence stays marked for a moment, then the mark goes.
-  const [mark, setMark] = useState<SentenceFocus | null>(null);
-  useEffect(() => {
-    if (!focus) return;
-    setMark(focus);
-    const timer = setTimeout(() => setMark((current) => (current?.nonce === focus.nonce ? null : current)), FOCUS_MARK_MS);
-    return () => clearTimeout(timer);
-  }, [focus]);
-
-  const value = useMemo<AssistantContextValue>(() => ({ sentenceClicked, cancelSentenceClick, focus: mark }), [sentenceClicked, cancelSentenceClick, mark]);
+  const value = useMemo<AssistantContextValue>(() => ({ sentenceClicked, cancelSentenceClick }), [sentenceClicked, cancelSentenceClick]);
   const retry = (): void => {
     if (!state.open || !anchor.current) return;
     open({ element: anchor.current.element, range: anchor.current.range, meetingId: state.meetingId, utteranceId: state.utteranceId, selection: state.selection, label: state.label });

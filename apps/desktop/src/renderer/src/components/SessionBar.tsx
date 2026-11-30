@@ -17,7 +17,7 @@ type Props = {
   busy: boolean;
   onStart: (options: { scenario: Scenario; title: string }) => void;
   onStop: () => void;
-  /** What goes in the assist area of the bar (M3: the Ask box). */
+  /** M3: what goes in the assist area between the session controls and the indicator ("Catch me up", "Ask…"). */
   assist?: React.ReactNode;
 };
 
@@ -99,7 +99,7 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
         </form>
       )}
 
-      {/* Reserved for M3: "Catch me up" and "Ask…" go here. */}
+      {/* M3: "Catch me up" and "Ask…" go here. */}
       <div className="session-bar-slot" data-slot="assist">
         {assist}
       </div>

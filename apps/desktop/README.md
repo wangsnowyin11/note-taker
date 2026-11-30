@@ -198,6 +198,31 @@ Code: [src/main/assistant](src/main/assistant) (prompts, the `AssistantService`)
 renderer `components/Assistant.tsx`, `components/AskPanel.tsx`, `state/assistant.ts`. Design,
 budget, measured latency and reviewed examples: [docs/m3/assistant-notes.md](../../docs/m3/assistant-notes.md).
 Every request writes one line (numbers only) to `assistant-latency.jsonl` in the data directory.
+## Key points and Catch me up (M3)
+
+Design: [TECH_DESIGN 3.5 and 3.6](../../docs/TECH_DESIGN.md); state format, prompts, cost and
+measured latencies: [docs/m3/insights-notes.md](../../docs/m3/insights-notes.md).
+
+- **Summarizer** ([src/main/insights](src/main/insights)): keeps a meeting's key points (per-speaker
+  points, decisions, action items with owner) in the user's language. Each update sends the stored
+  state plus only the sentences finalized since, and the model answers with a small JSON patch that
+  the app validates and applies, so ids of existing items never change and a bad answer cannot damage
+  what is stored (it is asked for once more, then reported). About every 75 s or after about 250 new
+  words, never two at once, skipped when next to nothing was said, once more at Stop.
+- **Cost rule.** A running meeting is summarized only while some window has the key-points panel
+  open, or with Settings > "Keep key points updated in the background" (off by default). Opening the
+  panel mid-meeting catches up from the stored state. A saved meeting shows its stored key points and
+  is summarized only when the user presses "Make key points" / "Update".
+- **Catch me up**: the button in the bottom bar and in the overlay, or the global shortcut
+  (Settings > Shortcuts, default Ctrl+Alt+C). One streamed request over the last 2 minutes (Settings:
+  1 to 5) with the key points as background, 3 to 5 bullets, each linked to its source sentences.
+  Works with the panel closed.
+- Both use `claude-sonnet-5-5` through `LlmClient`, with thinking off. Every update and every
+  catch-up writes one line (times, sizes, token counts; no text) to the app log and to
+  `insights-latency.jsonl` in the data directory.
+- With `NOTE_TAKER_LLM_BACKEND=fake` these two prompts get deterministic answers from
+  [src/main/insights/devFake.ts](src/main/insights/devFake.ts) (`NOTE_TAKER_FAKE_INSIGHTS_FAIL_ONCE`,
+  `NOTE_TAKER_FAKE_INSIGHTS_BAD_ONCE`).
 
 ## The live pipeline
 
@@ -252,6 +277,7 @@ src/main/
   session/       SessionController, seams, LiveSource wiring        C
   llm/           LlmClient and its backends (Claude access)         F
   translation/   Translator, latency log                            F
+  insights/      rolling key points, Catch me up (M3)               H
   replay/        replay log parser and ReplaySource                 C
   store/         SQLite schema, migrations, repository              C
   settings/      settings file + provider keys                      C
@@ -302,8 +328,9 @@ Things to know:
   by testing for English.
 - Provider keys are write-only: `settings.set({ providerKeys: { anthropic: '…' } })` stores one,
   `null` deletes it, and `settings.get()` only reports `{ isSet: true }`.
-- `translation.requested`, `translation.delta` and `keypoints.updated` are declared for M2 / M3;
-  nothing emits them yet.
+- Key points and catch-up arrive as `keypoints.updated` / `keypoints.status` / `keypoints.failed`
+  and `catchup.started` / `catchup.delta` / `catchup.failed` (M3-H); `meetings.get` brings the
+  stored key points as `keyPoints`.
 
 ## Design choices
 

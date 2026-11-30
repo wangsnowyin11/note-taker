@@ -10,8 +10,12 @@ import {
   IPC_MENU_CHANNEL,
   IPC_UI_CHANNEL,
   UI_EVENT_TYPES,
+  DEFAULT_HOTKEYS,
   DEFAULT_SETTINGS,
+  HOTKEY_ACTIONS,
+  HOTKEY_INFO,
   MENU_ACTIONS,
+  validateHotkeys,
   STT_PROVIDER_IDS,
   STT_PROVIDERS,
   type AppEvent,
@@ -21,6 +25,7 @@ import {
   type CommandName,
   type CommandReq,
   type CommandRes,
+  type KeyPointsSnapshot,
   type LangCode,
   type Meeting,
   type MeetingDetail,
@@ -68,6 +73,12 @@ assertType<
     | 'ask.delta'
     | 'assistant.failed'
     | 'keypoints.updated'
+    // M3-H
+    | 'keypoints.status'
+    | 'keypoints.failed'
+    | 'catchup.started'
+    | 'catchup.delta'
+    | 'catchup.failed'
   >
 >();
 
@@ -77,7 +88,20 @@ assertType<
 assertType<
   Equal<
     Exclude<AppEvent, TranscriptEvent>['type'],
-    'session.state' | 'meeting.renamed' | 'translation.failed' | 'turn.displayLang' | 'translation.progress' | 'explain.delta' | 'ask.delta' | 'assistant.failed'
+    | 'session.state'
+    | 'meeting.renamed'
+    | 'translation.failed'
+    | 'turn.displayLang'
+    | 'translation.progress'
+    // M3-H: only the insights service emits these.
+    | 'keypoints.status'
+    | 'keypoints.failed'
+    | 'catchup.started'
+    | 'catchup.delta'
+    | 'catchup.failed'
+    | 'explain.delta'
+    | 'ask.delta'
+    | 'assistant.failed'
   >
 >();
 
@@ -106,7 +130,7 @@ assertType<Equal<NoteTakerApi['settings']['set'], Method<'settings.set'>>>();
 assertType<Equal<NoteTakerApi['session']['start'], (req?: CommandReq<'session.start'>) => Promise<SessionSnapshot>>>();
 
 // No generic passthrough: the API has these groups and nothing else.
-assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui' | 'assistant'>>();
+assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui' | 'insights' | 'assistant'>>();
 assertType<Equal<NoteTakerApi['translation']['request'], Method<'translation.request'>>>();
 assertType<Equal<NoteTakerApi['translation']['setDisplayLang'], Method<'turn.setDisplayLang'>>>();
 assertType<Equal<NoteTakerApi['translation']['translateAll'], Method<'translation.translateAll'>>>();
@@ -127,6 +151,20 @@ assertType<Equal<NoteTakerApi['hotkeys']['getStatus'], Method<'hotkeys.getStatus
 assertType<Equal<(typeof UI_EVENT_TYPES)[number], UiEvent['type']>>();
 assertType<Equal<NoteTakerApi['system']['openPrivacySettings'], Method<'system.openPrivacySettings'>>>();
 assertType<Equal<MenuAction, (typeof MENU_ACTIONS)[number]>>();
+
+// M3-H: key points and "Catch me up".
+assertType<Equal<NoteTakerApi['insights']['openKeyPoints'], Method<'keypoints.open'>>>();
+assertType<Equal<NoteTakerApi['insights']['closeKeyPoints'], Method<'keypoints.close'>>>();
+assertType<Equal<NoteTakerApi['insights']['refreshKeyPoints'], Method<'keypoints.refresh'>>>();
+assertType<Equal<NoteTakerApi['insights']['catchUp'], Method<'catchup.request'>>>();
+assertType<Equal<NoteTakerApi['insights']['cancelCatchUp'], Method<'catchup.cancel'>>>();
+assertType<Equal<NoteTakerApi['insights']['setOverlayCardHeight'], Method<'overlay.setCardHeight'>>>();
+// Summaries say which language they are written in, and every line names its source sentences.
+assertType<Equal<AppEventOf<'keypoints.updated'>['lang'], LangCode>>();
+assertType<Equal<AppEventOf<'catchup.delta'>['lang'], LangCode>>();
+assertType<Equal<AppEventOf<'catchup.delta'>['bullets'][number]['sourceUtteranceIds'], string[]>>();
+assertType<Equal<NonNullable<MeetingDetail['keyPoints']>['lang'], LangCode>>();
+assertType<Equal<CommandRes<'keypoints.open'>, KeyPointsSnapshot | null>>();
 
 // Provider key values can be written but never read back.
 assertType<Equal<SettingsView['providerKeys'][string], { isSet: boolean }>>();
@@ -171,6 +209,16 @@ describe('contract types', () => {
           return event.error.code;
         case 'keypoints.updated':
           return String(event.updatedAt);
+        case 'keypoints.status':
+          return event.state;
+        case 'keypoints.failed':
+          return event.error.code;
+        case 'catchup.started':
+          return event.requestId;
+        case 'catchup.delta':
+          return String(event.bullets.length);
+        case 'catchup.failed':
+          return event.error.code;
         default:
           return event satisfies never;
       }
@@ -228,6 +276,13 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.hotkeys.getStatus();
   void api.hotkeys.setSuspended(true);
   void api.overlay.showMainWindow('settings');
+  // M3-H
+  void api.insights.openKeyPoints('m');
+  void api.insights.closeKeyPoints('m');
+  void api.insights.refreshKeyPoints('m');
+  void api.insights.catchUp({ meetingId: 'm' });
+  void api.insights.cancelCatchUp('m');
+  void api.insights.setOverlayCardHeight(150);
 }
 
 describe('preload bridge', () => {
@@ -272,6 +327,13 @@ describe('preload bridge', () => {
         'assistant.ask',
         'assistant.cancel',
         'assistant.askHistory',
+        // M3-H
+        'insights.openKeyPoints',
+        'insights.closeKeyPoints',
+        'insights.refreshKeyPoints',
+        'insights.catchUp',
+        'insights.cancelCatchUp',
+        'insights.setOverlayCardHeight',
       ].sort(),
     );
     expect(paths).toHaveLength(COMMAND_NAMES.length + 3);
@@ -453,6 +515,41 @@ describe('assistant commands (M3: Explain and Ask)', () => {
     expect(validators['assistant.cancel']('r')).toBe('r');
     expect(validators['assistant.askHistory']('m')).toBe('m');
     expect(() => validators['assistant.askHistory'](undefined)).toThrow('Invalid request');
+  });
+});
+
+describe('key points and catch-up commands (M3-H)', () => {
+  it('validates the meeting id of the key-points commands and of catchup.cancel', () => {
+    for (const name of ['keypoints.open', 'keypoints.close', 'keypoints.refresh', 'catchup.cancel'] as const) {
+      expect(validators[name]('m1')).toBe('m1');
+      expect(() => validators[name]('')).toThrow(/Invalid request/);
+      expect(() => validators[name]({ meetingId: 'm1' })).toThrow(/Invalid request/);
+    }
+  });
+
+  it('validates catchup.request: a meeting, and optionally 1 to 5 whole minutes', () => {
+    const validate = validators['catchup.request'];
+    expect(validate({ meetingId: 'm1' })).toEqual({ meetingId: 'm1' });
+    expect(validate({ meetingId: 'm1', minutes: 5, extra: 'dropped' })).toEqual({ meetingId: 'm1', minutes: 5 });
+    for (const minutes of [0, 6, 2.5, '2', null]) expect(() => validate({ meetingId: 'm1', minutes })).toThrow(/minutes/);
+    expect(() => validate({ minutes: 2 })).toThrow(/meetingId/);
+    expect(() => validate('m1')).toThrow(/Invalid request/);
+  });
+
+  it('validates overlay.setCardHeight: a height in pixels within the limit, rounded', () => {
+    const validate = validators['overlay.setCardHeight'];
+    expect(validate(0)).toBe(0);
+    expect(validate(149.6)).toBe(150);
+    for (const bad of [-1, 401, Number.NaN, '150', undefined]) expect(() => validate(bad)).toThrow(/height/);
+  });
+
+  it('has a hotkey for catch-up with a default that passes validation, and settings with safe defaults', () => {
+    expect(HOTKEY_ACTIONS).toContain('catchUp');
+    expect(HOTKEY_INFO.catchUp.available).toBe(true);
+    expect(validateHotkeys(DEFAULT_HOTKEYS)).toEqual({ ok: true, hotkeys: DEFAULT_HOTKEYS });
+    // Cost rule: summarizing in the background is opt-in.
+    expect(DEFAULT_SETTINGS.keyPointsBackground).toBe(false);
+    expect(DEFAULT_SETTINGS.catchUpMinutes).toBe(2);
   });
 });
 

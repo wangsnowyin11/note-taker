@@ -69,6 +69,9 @@ export type UntranslatedUtterance = Utterance & { speakerKey: SpeakerKey; source
 
 export type KeyPointsRecord = { meetingId: MeetingId; lang: LangCode; state: KeyPointsState; updatedAt: number };
 
+/** A finalized sentence with its speaker, its language and its place in finalization order (M3-H). */
+export type TranscriptLine = Utterance & { position: number; speakerKey: SpeakerKey; sourceLang: LangCode };
+
 const TRIGRAM_MIN_CHARS = 3;
 
 export class Store {
@@ -689,7 +692,61 @@ export class Store {
       startMs: row.start_ms as number,
     }));
   }
+
+  /* ---- M3-H: read-only helpers for key points and "Catch me up" (src/main/insights) ---- */
+
+  /**
+   * Sentences of a meeting in the order they were finalized, after position
+   * `after` (0 = from the start). `position` is what a key-points state records
+   * as "summarized up to here": finalization order, so a sentence on one channel
+   * that finalizes late is never skipped.
+   */
+  listTranscriptSince(meetingId: MeetingId, after: number, limit = 100_000): TranscriptLine[] {
+    return this.all(
+      `SELECT u.*, t.speaker_key, t.source_lang FROM utterances u JOIN turns t ON t.id = u.turn_id
+       WHERE t.meeting_id = ? AND u.pk > ? ORDER BY u.pk LIMIT ?`,
+      meetingId,
+      Math.max(0, Math.floor(after)),
+      Math.max(0, Math.floor(limit)),
+    ).map(toTranscriptLine);
+  }
+
+  /** Sentences of a meeting that ended at or after `fromMs` on the audio timeline, in spoken order. */
+  listTranscriptFrom(meetingId: MeetingId, fromMs: number): TranscriptLine[] {
+    return this.all(
+      `SELECT u.*, t.speaker_key, t.source_lang FROM utterances u JOIN turns t ON t.id = u.turn_id
+       WHERE t.meeting_id = ? AND u.end_ms >= ? ORDER BY u.start_ms, u.pk`,
+      meetingId,
+      Math.floor(fromMs),
+    ).map(toTranscriptLine);
+  }
+
+  /** End of the last finalized sentence on the audio timeline; null for a meeting with no text. */
+  lastUtteranceEndMs(meetingId: MeetingId): number | null {
+    const row = this.one(
+      'SELECT MAX(u.end_ms) AS end_ms FROM utterances u JOIN turns t ON t.id = u.turn_id WHERE t.meeting_id = ?',
+      meetingId,
+    );
+    return typeof row?.end_ms === 'number' ? row.end_ms : null;
+  }
+
+  /** Every stored key-points state of a meeting (one per language), most recently updated first. */
+  listKeyPoints(meetingId: MeetingId): KeyPointsRecord[] {
+    return this.all('SELECT * FROM keypoints WHERE meeting_id = ? ORDER BY updated_at DESC', meetingId).map((row) => ({
+      meetingId: row.meeting_id as string,
+      lang: row.lang as string,
+      state: JSON.parse(row.state_json as string) as KeyPointsState,
+      updatedAt: row.updated_at as number,
+    }));
+  }
+  /* ---- end M3-H ---- */
 }
+
+/* ---- M3-H ---- */
+function toTranscriptLine(row: Row): TranscriptLine {
+  return { ...toUtterance(row), position: row.pk as number, speakerKey: row.speaker_key as string, sourceLang: row.source_lang as string };
+}
+/* ---- end M3-H ---- */
 
 function toMeeting(row: Row): Meeting {
   return {
