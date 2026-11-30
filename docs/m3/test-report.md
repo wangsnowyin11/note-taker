@@ -172,3 +172,14 @@ The mock speaks slowly (about 95 words a minute); real speech would reach the 25
 | Carried over from M2: screen-share exclusion, overlay over a full-screen app, drag and resize by hand, click-through, second display | Unchanged reasons | See `docs/m2/test-report.md` section 6 |
 | Real speech (all four cloud providers), latency in a real meeting | No speech key; no audio may be sent out | |
 | VoiceOver; Windows; the packaged app | Not run | |
+
+## Triage (master session, 2026-11-29)
+
+| Item | Decision | Owner |
+|---|---|---|
+| M3-D-01 language matching (`zh` vs `zh-Hans`, `en-US` vs `en`) | Fix now | translation session |
+| M3-D-02, D-04, D-05: surfaces that push or hide captions | Fix now. Rule: nothing is inserted into the caption flow; cards and markers live in their own layer or region | caption UI session |
+| M3-D-03, D-06: Ask panel and narrow key-points sheet over the live edge | Fix now. Ask docks in the side region with key points (one region, switchable), never over captions; on narrow windows the side region becomes a sheet that leaves the line being spoken visible | caption UI session |
+| M3-D-07, D-08, D-09: overlay | Fix now | caption UI session |
+| M3-D-10 and the crowded bottom bar | Fix now: idle shows only what starts a meeting; in session the bar is compact; saved meetings show no session controls | caption UI session |
+| Key points switch to the meeting's language; Explain from the keyboard; search over notes and key points; unnamed "Speaker 1" inside Chinese sentences | Deferred to M4 | backlog |
