@@ -583,6 +583,55 @@ try {
     assert((await main.page(`return E.globalShortcut.isRegistered('Control+Alt+T');`)) === false, 'the old shortcut is still registered');
   });
 
+  // Reattaches to the full window after a check closed it.
+  const reopenFullWindow = async () => {
+    if (!(await main.page(`return !!fullWin();`))) await main.page(`T.simulate({ tray: 'show-window' }); return true;`);
+    await main.until(`return !!fullWin();`, 'the full window to reopen');
+    full.close();
+    full = await fullWindow();
+    ({ send, page, until } = full);
+    await until(`return !!window.noteTaker && !!document.querySelector('[data-testid=session-status]');`, 'the reopened window');
+  };
+
+  // docs/m2/test-report.md, M2-D-01. Settings switches every global hotkey off while a shortcut is
+  // being recorded; the window going away in that state must switch them back on.
+  await check('hotkeys: closing the window while a shortcut is being recorded does not leave them switched off', async () => {
+    let states = null;
+    try {
+      await page(`await ${api}.hotkeys.setSuspended(true);`); // what the recorder in Settings does
+      await main.page(`fullWin().close(); return true;`);
+      await main.until(`return !fullWin();`, 'the full window to close');
+      await sleep(500);
+      states = await main.page(`return T.describe().hotkeys.filter((h) => h.accelerator).map((h) => h.action + ':' + h.state);`);
+    } finally {
+      await reopenFullWindow();
+      await page(`await ${api}.hotkeys.setSuspended(false);`);
+    }
+    assert(states.length > 0 && states.every((s) => !s.endsWith(':suspended')), `after the window closed: ${states.join(', ')}`);
+  }, 'M2-D-01');
+
+  // docs/m2/test-report.md, M2-D-02. A start from the menu bar or a hotkey with no window open shows
+  // the overlay; when that start fails the overlay is the only place that can say why.
+  await check('overlay: a Start that fails with only the overlay on screen says why', async () => {
+    let text = '';
+    try {
+      await page(`await ${api}.settings.set({ sttProvider: 'deepgram' });`); // no key is stored
+      await main.page(`fullWin().close(); return true;`);
+      await main.until(`return !fullWin();`, 'the full window to close');
+      await main.page(`T.simulate({ tray: 'start' }); return true;`);
+      await main.until(`return T.describe().tray.state === 'error';`, 'the start to fail');
+      await main.until(`return !!overlayWin() && overlayWin().isVisible();`, 'the overlay to show');
+      await sleep(500);
+      const strip = await overlayWindow();
+      text = await strip.page(`return document.body.innerText;`);
+      strip.close();
+    } finally {
+      await reopenFullWindow();
+      await page(`await ${api}.settings.set({ sttProvider: 'mock' }); await ${api}.overlay.setVisible(false);`);
+    }
+    assert(/key|Settings/i.test(text), `the overlay shows only: ${text.replace(/\s+/g, ' ').trim()}`);
+  }, 'M2-D-02');
+
   await check('overlay: position, size and settings persist across a restart', async () => {
     assert(overlay, 'the overlay did not open');
     await page(`await ${api}.overlay.setVisible(true); await ${api}.settings.set({ overlayOpacity: 0.6, overlayTextScale: 1.3 });`);
