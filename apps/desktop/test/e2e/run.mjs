@@ -100,6 +100,9 @@ function launchApp(extraEnv = {}, cwd = undefined) {
       NOTE_TAKER_LLM_BACKEND: 'fake',
       NOTE_TAKER_FAKE_LLM_DELAY_MS: '120',
       NOTE_TAKER_FAKE_LLM_FAIL_ONCE: 'Good point',
+      // M4-A: a fresh data directory would open guided setup over the start screen. The checks that
+      // are about setup switch it back on (`NOTE_TAKER_ONBOARDING: ''`).
+      NOTE_TAKER_ONBOARDING: 'off',
       ...extraEnv,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -1619,6 +1622,164 @@ try {
     const end = await page(`const sc = document.querySelector('.captions-scroll'); const box = sc.getBoundingClientRect();
       return { listBottom: Math.round(box.bottom), contentBelow: Math.round(sc.scrollHeight - sc.clientHeight - sc.scrollTop), jump: !!document.querySelector('.jump-to-live') };`);
     assert(end.contentBelow <= 2, `${end.contentBelow} px of captions are below the visible list after the meeting ended (jump button: ${end.jump})`);
+  });
+
+  /* ---- M4-A: guided setup, setup status, input levels. Each launches the app itself: run alone with
+     --only "onboarding" and --only "input levels". No microphone, no permission, no account: audio is
+     the recording, speech is the mock ("Try without an account"), Claude is the fake backend. ---- */
+  const setupData = join(work, 'first-run-data');
+  const firstRun = { NOTE_TAKER_USER_DATA: setupData, NOTE_TAKER_ONBOARDING: '' };
+  const ob = `const $ = (s, r = document) => r.querySelector(s); const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+    const tid = (id) => $('[data-testid="' + id + '"]'); const stepNow = () => tid('onboarding')?.dataset.step ?? null;
+    const wait = async (fn, what, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } throw new Error('timed out waiting for ' + what); };
+    const next = async (expected) => { tid('onboarding-next').click(); await wait(() => stepNow() === expected, 'step ' + expected); };`;
+  const setupState = () => JSON.parse(readFileSync(join(setupData, 'setup-state.json'), 'utf8'));
+
+  await check('onboarding: a first launch opens guided setup; walking through it with "Try without an account" ends in a first live caption; nothing of the sound check is kept', async () => {
+    const launchedAt = Date.now();
+    await relaunch(firstRun);
+    await until(`return document.querySelector('[data-testid=onboarding]')?.dataset.step === 'welcome';`, 'guided setup on a first launch');
+    const walk = await page(`${ob}
+      const out = { marks: {} };
+      // Never blocking: the tabs and Start are there, and the privacy statement is on the first screen.
+      out.startThere = $$('button').some((b) => b.textContent.trim() === 'Start');
+      out.privacy = tid('privacy-statement').textContent;
+      await next('language');
+      out.myLanguage = $$('select')[0].value;
+      await next('permissions');
+      out.permissionStates = $$('[data-testid^=setup-item-]').map((e) => e.dataset.testid.replace('setup-item-', '') + ':' + e.dataset.state);
+      tid('test-system-audio').click();
+      out.capture = (await wait(() => tid('capture-result-system-audio'), 'the capture test')).textContent;
+      await next('speech');
+      out.speechBefore = tid('setup-item-speech').dataset.state + ' | ' + tid('setup-item-speech').textContent;
+      out.alertsOnSpeech = $$('[role=alert]').length;
+      $('[data-testid=speech-choice-mock] input').click();
+      await wait(() => tid('setup-item-speech').dataset.state === 'demo', 'the mock to be selected');
+      out.speechAfter = tid('setup-item-speech').textContent;
+      await next('claude');
+      out.claude = tid('setup-item-claude').dataset.state;
+      await next('sound-check');
+      out.mockLabel = !!tid('sound-check-mock');
+      tid('sound-check-start').click();
+      await wait(() => Number(tid('sound-check-captions')?.dataset.count) > 0, 'a caption of the sound check', 20000);
+      out.meterDuringCheck = !!$('.setup-meter [data-testid=level-meter]');
+      out.titleDuringCheck = (await window.noteTaker.meetings.list()).map((m) => m.title);
+      await wait(() => tid('sound-check-result'), 'the sound check to finish', 20000);
+      out.checkResult = tid('sound-check-result').textContent;
+      tid('sound-check-translate').click();
+      out.translated = await wait(() => { const t = $('[data-testid=sound-check-captions] .turn'); return t?.dataset.display === 'preferred' && /⟦zh-Hans⟧/.test(t.textContent) ? t.textContent : null; }, 'the translation');
+      await next('done');
+      out.doneTitle = tid('done-title').textContent;
+      out.standIns = tid('done-stand-ins')?.textContent ?? '';
+      out.meetingsAfterCheck = await wait(async () => { const l = await window.noteTaker.meetings.list(); return l.length === 0 ? 'none' : null; }, 'the sound-check meeting to be deleted');
+      tid('onboarding-start').click();
+      await wait(() => $$('.sentence, .partial').length > 0 && !tid('onboarding'), 'a first live caption', 20000);
+      out.firstCaptionAt = Date.now();
+      out.meterInBar = !!$('.session-bar .indicator-group [data-testid=level-meter]');
+      out.status = tid('session-status').dataset.status;
+      return out;`);
+    const seconds = ((walk.firstCaptionAt - launchedAt) / 1000).toFixed(1);
+    console.log(`      first launch to first live caption through all seven steps, driven by the script, mock speech: ${seconds} s`);
+    assert(walk.startThere, 'Start is not available while setup shows');
+    assert(/speech service you choose/.test(walk.privacy) && /sent to Claude/.test(walk.privacy) && /on this Mac only/.test(walk.privacy) && /not kept/.test(walk.privacy) && /tell the other people/.test(walk.privacy), `privacy statement: ${walk.privacy}`);
+    assert(walk.myLanguage === 'zh-Hans', `"My language" starts as ${walk.myLanguage}`);
+    // Audio is a recording in this run: no permission is claimed, each line says so.
+    assert(walk.permissionStates.join() === 'capture:demo,microphone:demo,system-audio:demo', `permission lines: ${walk.permissionStates}`);
+    assert(/was captured/.test(walk.capture), `capture test: ${walk.capture}`);
+    assert(/^not-set-up \| Not set up No key is saved for Deepgram/.test(walk.speechBefore) && walk.alertsOnSpeech === 0, `a provider without a key: ${walk.speechBefore} (alerts: ${walk.alertsOnSpeech})`);
+    assert(/Stand-in/.test(walk.speechAfter) && /not what is actually said/.test(walk.speechAfter), `mock label: ${walk.speechAfter}`);
+    assert(walk.claude === 'demo', `Claude with the fake backend: ${walk.claude}`);
+    assert(walk.mockLabel && walk.meterDuringCheck, `sound check: mock label ${walk.mockLabel}, meter ${walk.meterDuringCheck}`);
+    assert(walk.titleDuringCheck.join() === 'Sound check', `meetings during the check: ${walk.titleDuringCheck}`);
+    assert(/Captions appear/.test(walk.checkResult), `sound check result: ${walk.checkResult}`);
+    assert(walk.doneTitle === 'Ready to start' && /Speech service/.test(walk.standIns), `last step: ${walk.doneTitle} / ${walk.standIns}`);
+    assert(walk.meterInBar && walk.status === 'listening', `after Start: meter ${walk.meterInBar}, status ${walk.status}`);
+    assert(Number(seconds) < 120, `${seconds} s is over the 2-minute target`);
+    await stop();
+    const state = setupState();
+    assert(state.onboarding.finishedAt > 0 && state.soundCheckMeetings.length === 0, `setup-state.json: ${JSON.stringify(state)}`);
+    const titles = await page(`return (await ${api}.meetings.list()).map((m) => m.title);`);
+    assert(titles.length === 1 && !titles.includes('Sound check'), `meetings after the walk: ${titles}`);
+    // No notes were asked for the throwaway sound check (it is a session like any other otherwise).
+    assert(!/notes.*Sound check/i.test(appLog), 'notes were written for the sound check');
+  });
+
+  await check('onboarding: a returning user does not see it; Settings shows the Setup summary, "Set up again" and the app menu reopen it', async () => {
+    await relaunch(firstRun);
+    await sleep(1200);
+    const back = await page(`return { onboarding: !!document.querySelector('[data-testid=onboarding]'), lead: document.querySelector('.empty-lead')?.textContent ?? '', view: await ${api}.setup.getStatus() };`);
+    assert(!back.onboarding && /Press Start/.test(back.lead), `second launch: onboarding ${back.onboarding}, start screen "${back.lead}"`);
+    assert(back.view.autoShow === false && back.view.onboarding.finishedAt > 0, `progress: ${JSON.stringify(back.view.onboarding)}`);
+    await page(`[...document.querySelectorAll('button.tab')].find((b) => b.textContent.trim() === 'Settings').click();`);
+    await until(`return !!document.querySelector('[data-testid=setup-summary]');`, 'the Setup summary');
+    const summary = await page(`const s = document.querySelector('[data-testid=setup-summary]');
+      return { first: document.querySelector('.settings').firstElementChild === s, rows: [...s.querySelectorAll('li')].map((li) => li.querySelector('strong').textContent + ':' + li.dataset.state) };`);
+    assert(summary.first, 'the Setup summary is not at the top of Settings');
+    assert(summary.rows.join() === 'Audio capture:demo,Microphone:demo,System audio:demo,Speech service:demo,Claude:demo', `summary rows: ${summary.rows}`);
+    await page(`document.querySelector('[data-testid=setup-again]').click();`);
+    await until(`return document.querySelector('[data-testid=onboarding]')?.dataset.step === 'welcome';`, '"Set up again" to open setup at the first step');
+    await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Close setup').click();`);
+    await until(`return !document.querySelector('[data-testid=onboarding]');`, 'setup to close');
+    assert(await main.page(`return !!E.Menu.getApplicationMenu().getMenuItemById('onboarding');`), 'the application menu has no "Set Up Note Taker…" item');
+    await main.page(`E.Menu.getApplicationMenu().getMenuItemById('onboarding').click();`);
+    await until(`return !!document.querySelector('[data-testid=onboarding]');`, 'the menu item to open setup');
+    await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Close setup').click();`);
+  });
+
+  await check('onboarding: a Start that fails for a missing key links to the speech step of setup, which says "not set up"', async () => {
+    await relaunch(firstRun);
+    await page(`await ${api}.settings.set({ sttProvider: 'deepgram' });`);
+    await startLive({ scenario: 'room', title: 'e2e setup link' });
+    await until(`return !!document.querySelector('[data-testid=error-open-setup]');`, 'the "Check setup" button of the error banner');
+    await page(`document.querySelector('[data-testid=error-open-setup]').click();`);
+    await until(`return document.querySelector('[data-testid=onboarding]')?.dataset.step === 'speech';`, 'setup at the speech step');
+    const item = await page(`const e = document.querySelector('[data-testid=setup-item-speech]'); return e.dataset.state + ' ' + e.textContent;`);
+    assert(/^not-set-up .*No key is saved for Deepgram/.test(item), `speech step: ${item}`);
+    await page(`await ${api}.settings.set({ sttProvider: 'mock' });`);
+  });
+
+  await check('input levels: a silent input shows a hint beside the captions and in the overlay, and moves no caption; with sound there is a moving meter and no hint', async () => {
+    const silence = join(work, 'silence.wav');
+    const quiet = Buffer.from(readFileSync(tone));
+    quiet.fill(0, 44);
+    writeFileSync(silence, quiet);
+    await relaunch({ NOTE_TAKER_AUDIO_FILE: silence, NOTE_TAKER_SILENCE_HINT_MS: '7000' });
+    await page(`await ${api}.settings.set({ sttProvider: 'mock' });`);
+    await startLive({ scenario: 'room', title: 'e2e silent input' });
+    // The mock captions are paced by the audio that arrives, silent or not: a caption is on screen before the hint.
+    await until(`return document.querySelectorAll('.sentence, .partial').length > 0;`, 'a caption', 20000);
+    const where = `(() => { const t = document.querySelector('article.turn').getBoundingClientRect(); const c = document.querySelector('.live-captions').getBoundingClientRect(); return { turnTop: Math.round(t.top), turnLeft: Math.round(t.left), turnWidth: Math.round(t.width), capWidth: Math.round(c.width), capHeight: Math.round(c.height) }; })()`;
+    const before = await page(`return { hint: !!document.querySelector('[data-testid=audio-hint]'), at: ${where} };`);
+    await until(`return document.querySelector('[data-testid=audio-hint]')?.dataset.hint === 'mic-zeros';`, 'the silent-input hint');
+    const after = await page(`const h = document.querySelector('[data-testid=audio-hint]'); const m = document.querySelector('.session-bar [data-testid=level-meter]');
+      return { at: ${where}, text: h.textContent, inSide: !!h.closest('.side-region'), inCaptions: !!h.closest('.live-captions'), overlap: (() => { const a = h.getBoundingClientRect(); const c = document.querySelector('.live-captions').getBoundingClientRect(); return a.left < c.right && a.right > c.left && a.top < c.bottom && a.bottom > c.top; })(),
+        flat: m?.querySelector('.level-row')?.dataset.flat, blocking: !!document.querySelector('dialog[open], [role=dialog], [role=alertdialog]') };`);
+    assert(!before.hint, 'the hint showed before the silence time had passed');
+    assert(/microphone is delivering only silence/i.test(after.text) && /Sound > Input/.test(after.text), `hint text: ${after.text}`);
+    assert(after.inSide && !after.inCaptions && !after.overlap, `hint placement: in side region ${after.inSide}, in captions ${after.inCaptions}, overlapping captions ${after.overlap}`);
+    assert(JSON.stringify(after.at) === JSON.stringify(before.at), `captions moved when the hint appeared: ${JSON.stringify(before.at)} -> ${JSON.stringify(after.at)}`);
+    assert(after.flat === 'true' && !after.blocking, `meter flat ${after.flat}, blocking dialog ${after.blocking}`);
+    // The overlay says it in its bar.
+    await page(`await ${api}.overlay.setVisible(true);`);
+    const overlay = await overlayWindow();
+    await overlay.until(`return !!document.querySelector('[data-testid=overlay-audio-hint]');`, 'the hint in the overlay');
+    const strip = await overlay.page(`const h = document.querySelector('[data-testid=overlay-audio-hint]'); return { text: h.textContent, inBar: !!h.closest('.overlay-bar'), meter: !!document.querySelector('.overlay-bar [data-testid=level-meter]'), barHeight: Math.round(document.querySelector('.overlay-bar').getBoundingClientRect().height) };`);
+    overlay.close();
+    assert(strip.inBar && strip.meter && strip.barHeight === 26 && /No signal from the microphone/.test(strip.text), `overlay: ${JSON.stringify(strip)}`);
+    await page(`await ${api}.overlay.setVisible(false);`);
+    await stop();
+    await until(`return !document.querySelector('[data-testid=audio-hint]') && !document.querySelector('.session-bar [data-testid=level-meter]');`, 'the hint and the meter to go with the session');
+
+    // The same with sound in the recording: a meter that shows a level, and no hint.
+    await relaunch({ NOTE_TAKER_SILENCE_HINT_MS: '1500' });
+    await page(`await ${api}.settings.set({ sttProvider: 'mock' });`);
+    await startLive({ scenario: 'room', title: 'e2e input with sound' });
+    await until(`return !!document.querySelector('.session-bar [data-testid=level-meter]');`, 'the level meter');
+    await sleep(3000);
+    const loud = await page(`const row = document.querySelector('.session-bar [data-testid=level-meter] .level-row'); return { hint: !!document.querySelector('[data-testid=audio-hint]'), flat: row.dataset.flat, fill: row.querySelector('.level-fill').style.transform, state: await ${api}.audio.getState() };`);
+    assert(!loud.hint && loud.flat === 'false' && /scaleX\(0\.[5-9]/.test(loud.fill), `with sound: ${JSON.stringify(loud)}`);
+    assert(loud.state.hint === null && loud.state.levels?.[0]?.peak > 0.1, `audio.getState: ${JSON.stringify(loud.state)}`);
+    await stop();
   });
 } finally {
   full.close();
