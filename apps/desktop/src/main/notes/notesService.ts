@@ -26,6 +26,7 @@ import {
   SINGLE_REQUEST_TOKENS,
   type NotesContext,
 } from './prompt';
+import { promptTerms, termsBlock } from '../llm/promptContext';
 import { bookmarkLines, chunkTurns, dominantLang, keyPointLines, numberTranscript, speakerNames } from './transcript';
 
 const log = createLogger('notes');
@@ -52,7 +53,7 @@ export type NotesRunStats = {
 };
 
 export type NotesServiceDeps = {
-  store: Pick<Store, 'getMeetingDetail' | 'listKeyPoints' | 'listBookmarks' | 'listNotes' | 'putNotes'>;
+  store: Pick<Store, 'getMeetingDetail' | 'listKeyPoints' | 'listBookmarks' | 'listNotes' | 'putNotes' | 'listGlossary' | 'listMeetingGlossary'>;
   llm: LlmClient;
   broadcast: (event: AfterMeetingUiEvent) => void;
   getSettings: () => Pick<Settings, 'preferredLang' | 'autoNotes' | 'notesAlsoInMeetingLang'>;
@@ -166,7 +167,8 @@ export class NotesService {
 
   private context(detail: MeetingDetail, lang: LangCode, numbered: ReturnType<typeof numberTranscript>): NotesContext {
     const { meeting } = detail;
-    const names = speakerNames(detail.speakers);
+    const names = speakerNames(detail.speakers, lang);
+    const self = detail.speakers.find((s) => s.isSelf);
     const spoken = [...new Set(detail.turns.filter((t) => t.utterances.length > 0).map((t) => names.get(t.speakerKey) ?? t.speakerKey))];
     // The stored key points (M3-H writes them): in the notes' language if there are any, otherwise the most recent.
     const all = this.deps.store.listKeyPoints(meeting.id);
@@ -179,7 +181,9 @@ export class NotesService {
       duration: `${minutes} min`,
       speakers: spoken,
       // Only an unnamed own voice: once the user gave it a name, that name is what the notes should say.
-      reader: detail.speakers.find((s) => s.isSelf && !s.displayName && spoken.includes(names.get(s.speakerKey) ?? '')) ? names.get(detail.speakers.find((s) => s.isSelf)!.speakerKey)! : null,
+      reader: self && !self.displayName && spoken.includes(names.get(self.speakerKey) ?? '') ? names.get(self.speakerKey)! : null,
+      // M4, the one path for terms. No meeting wording: the notes are written from the key points, which are that wording.
+      glossary: termsBlock(promptTerms(this.deps.store, { meetingId: meeting.id })),
       keyPoints: stored ? keyPointLines(stored.state, names) : [],
       bookmarks: bookmarkLines(this.deps.store.listBookmarks(meeting.id), detail, numbered),
     };
@@ -187,7 +191,7 @@ export class NotesService {
 
   private async write(meetingId: MeetingId, lang: LangCode, detail: MeetingDetail, run: Run): Promise<void> {
     const started = this.now();
-    const numbered = numberTranscript(detail);
+    const numbered = numberTranscript(detail, lang);
     const context = this.context(detail, lang, numbered);
     const { llm } = this.deps;
     const signal = run.abort.signal;

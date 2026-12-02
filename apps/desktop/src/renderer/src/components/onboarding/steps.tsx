@@ -609,7 +609,18 @@ export function SoundCheckStep({ status, settings, soundCheck, turns, speakers, 
 
 /* ------------------------------------------------------------------- done */
 
-export function DoneStep({ status, onGoto, onFinish }: { status: SetupStatus | null; onGoto: (step: OnboardingStepId) => void; onFinish: (start: boolean) => void }): React.JSX.Element {
+export function DoneStep({
+  status,
+  onGoto,
+  onFinish,
+  onOpenGlossary,
+}: {
+  status: SetupStatus | null;
+  onGoto: (step: OnboardingStepId) => void;
+  onFinish: (start: boolean) => void;
+  /** Finishes setup and opens Settings, where the glossary is. Without it the glossary is not mentioned. */
+  onOpenGlossary?: () => void;
+}): React.JSX.Element {
   if (!status) return <Loading />;
   const { ready, standIns, notReady } = splitReady(status);
   const group = (title: string, items: SetupItem[], testId: string, fix: string | null): React.JSX.Element | null =>
@@ -650,6 +661,16 @@ export function DoneStep({ status, onGoto, onFinish }: { status: SetupStatus | n
           Finish
         </button>
       </div>
+      {/* Not a step: something for later, once the first meetings have shown which words matter. */}
+      {onOpenGlossary && (
+        <p className="field-help" data-testid="onboarding-glossary">
+          Optional, for later: names and special terms your meetings use can be listed in the glossary, so they are recognised and translated the same way
+          every time.{' '}
+          <button type="button" className="link-button" onClick={onOpenGlossary}>
+            Open the glossary in Settings
+          </button>
+        </p>
+      )}
     </>
   );
 }

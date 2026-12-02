@@ -67,6 +67,7 @@ function fakeApi(overrides: { [G in keyof NoteTakerApi]?: Partial<NoteTakerApi[G
     },
     meetings: { list: vi.fn(async () => []), get: vi.fn(async () => null) },
     assistant: { askHistory: vi.fn(async () => []) },
+    glossary: { get: vi.fn(async () => ({ entries: [], meetingEntries: [], suggestions: [] })) },
     insights: { openKeyPoints: vi.fn(async () => null) },
     notes: { get: vi.fn(async () => ({ meetingId: 'm1', entries: [] }) as never) },
     events: { subscribe: subscribe(listeners.events) },
@@ -514,6 +515,20 @@ describe('Onboarding: done', () => {
     expect(step()).toBe('claude');
   });
 
+  it('mentions the glossary as something optional for later, with a link, not as a step', () => {
+    const onOpenGlossary = vi.fn();
+    renderOnboarding({ initialStep: 'done', onOpenGlossary });
+    expect(within(screen.getByRole('navigation', { name: 'Setup steps' })).getAllByRole('button')).toHaveLength(7);
+    expect(screen.getByRole('navigation', { name: 'Setup steps' }).textContent).not.toMatch(/glossary/i);
+    const note = screen.getByTestId('onboarding-glossary');
+    expect(note.textContent).toMatch(/^Optional, for later/);
+    fireEvent.click(within(note).getByRole('button', { name: 'Open the glossary in Settings' }));
+    expect(onOpenGlossary).toHaveBeenCalledTimes(1);
+    cleanup();
+    renderOnboarding({ initialStep: 'done' });
+    expect(screen.queryByTestId('onboarding-glossary')).toBeNull();
+  });
+
   it('"Everything is ready" only when every item is proven; Start is offered even when something blocks it', () => {
     renderOnboarding({ initialStep: 'done' });
     expect(screen.getByTestId('done-title').textContent).toBe('Everything is ready');
@@ -578,6 +593,14 @@ describe('App: when setup shows', () => {
     fireEvent.click(within(summary).getByTestId('setup-again'));
     await waitFor(() => expect(screen.getByTestId('onboarding').dataset.step).toBe('welcome'));
     expect(api.setup.setProgress).toHaveBeenCalledWith({ restart: true });
+  });
+
+  it('the glossary link on the last step finishes setup and opens Settings', async () => {
+    const { api } = mount({ ...fresh, onboarding: { step: 'done', finishedAt: null, closedAt: null } });
+    fireEvent.click(within(await screen.findByTestId('onboarding-glossary')).getByRole('button'));
+    expect(api.setup.setProgress).toHaveBeenCalledWith({ finished: true });
+    expect(await screen.findByRole('heading', { name: 'Settings' })).toBeTruthy();
+    expect(screen.queryByTestId('onboarding')).toBeNull();
   });
 
   it('finishing with "Start a meeting now" marks setup finished and starts a session', async () => {

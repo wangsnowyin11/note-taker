@@ -18,6 +18,8 @@ export type SessionContext = {
   sourceLang: SourceLangSetting;
   preferredLang: LangCode;
   keyterms: string[];
+  /** M4: pronunciations of some key terms (term -> spellings), from glossary notes. */
+  keytermSoundsLike?: Record<string, string[]>;
   /**
    * Where to write `ch0.wav` / `ch1.wav` when the user turned on
    * `keepRawAudio`; null when raw audio must NOT be kept. The directory does

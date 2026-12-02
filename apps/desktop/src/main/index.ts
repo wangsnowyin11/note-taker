@@ -7,6 +7,7 @@ import { app, clipboard, dialog, ipcMain } from 'electron';
 import { replayFromCommandLine, startLaunchReplay } from './cli';
 import { installMenu } from './devMenu';
 import { createInsightsFake, INSIGHTS_LATENCY_FILE_NAME, InsightsLatencyLog, InsightsService } from './insights';
+import { GlossaryService } from './glossary'; // M4
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
 import { ASSISTANT_LATENCY_FILE, AssistantService } from './assistant'; // M3 assistant
@@ -103,8 +104,10 @@ async function main(): Promise<void> {
   });
   const basePipeline = createPipelineFactory({ platform, settings, store });
   /* ---- end M4-A ---- */
+  const glossary = new GlossaryService(store); // M4
   const controller = new SessionController({
     store,
+    sessionKeyterms: (meetingId, requested) => glossary.startSession(meetingId, requested), // M4
     getSettings: () => settings.get(),
     broadcast: (event) => {
       broadcast(event);
@@ -185,6 +188,9 @@ async function main(): Promise<void> {
     }
   });
 
+  // M4: the optional "explain the latest sentence" hotkey. Explain lives in the full window, so that is where it goes.
+  ui.hotkeys.setHandler('explainLatest', () => ui.explainLatestSentence());
+
   // M3 "After the meeting": the global bookmark hotkey marks "now" in the meeting in session.
   ui.hotkeys.setHandler('bookmark', () => afterMeeting.bookmarkNow());
 
@@ -211,6 +217,7 @@ async function main(): Promise<void> {
         settingsChanged: (patch) => setup.settingsChanged(patch),
         audioState: () => levelMonitor.state(),
       },
+      glossary, // M4
     }),
     isTrustedSender,
   );

@@ -28,6 +28,15 @@ import { CATCH_UP_MINUTES_RANGE, MEETING_TITLE_MAX, SCENARIOS, type Scenario } f
 import { isLangCode } from '@shared/lang';
 import type { SettingsPatch } from '@shared/settings';
 import { isOnboardingStepId, SOUND_CHECK_ACTIONS, type CaptureTestRequest, type OnboardingProgressPatch, type SoundCheckAction } from '@shared/setup'; // M4-A
+import {
+  GLOSSARY_IMPORT_MODES,
+  GLOSSARY_TEXT_MAX,
+  type AddGlossaryRequest,
+  type GetGlossaryRequest,
+  type ImportGlossaryRequest,
+  type SetSelfSpeakerRequest,
+  type UpdateGlossaryRequest,
+} from '@shared/glossary'; // M4
 
 class InvalidRequest extends Error {
   constructor(message: string) {
@@ -272,6 +281,39 @@ function soundCheckAction(value: unknown): SoundCheckAction {
   return value as SoundCheckAction;
 }
 /* ---- end M4-A ---- */
+/* ---- M4 glossary and "this is me" ---- */
+// Lengths are generous here; the glossary service trims and cuts to its own limits.
+function glossaryText(value: unknown, what: string, max = 1000): string {
+  if (typeof value !== 'string' || value.length > max) fail(`${what} must be a text of at most ${max} characters`);
+  return value;
+}
+function getGlossary(value: unknown): GetGlossaryRequest | undefined {
+  if (value === undefined || value === null) return undefined;
+  const obj = asObject(value, 'request');
+  return obj.meetingId === undefined || obj.meetingId === null ? {} : { meetingId: asId(obj.meetingId, 'meetingId') };
+}
+function addGlossary(value: unknown): AddGlossaryRequest {
+  const obj = asObject(value, 'request');
+  const req: AddGlossaryRequest = { term: glossaryText(obj.term, 'term') };
+  if (obj.note !== undefined) req.note = glossaryText(obj.note, 'note');
+  if (obj.meetingId !== undefined && obj.meetingId !== null) req.meetingId = asId(obj.meetingId, 'meetingId');
+  return req;
+}
+function updateGlossary(value: unknown): UpdateGlossaryRequest {
+  const obj = asObject(value, 'request');
+  return { id: asId(obj.id, 'id'), term: glossaryText(obj.term, 'term'), note: glossaryText(obj.note, 'note') };
+}
+function importGlossary(value: unknown): ImportGlossaryRequest {
+  const obj = asObject(value, 'request');
+  if (!GLOSSARY_IMPORT_MODES.includes(obj.mode as ImportGlossaryRequest['mode'])) fail('mode must be "add" or "replace"');
+  return { text: glossaryText(obj.text, 'text', GLOSSARY_TEXT_MAX), mode: obj.mode as ImportGlossaryRequest['mode'] };
+}
+function setSelfSpeaker(value: unknown): SetSelfSpeakerRequest {
+  const obj = asObject(value, 'request');
+  if (typeof obj.isSelf !== 'boolean') fail('isSelf must be true or false');
+  return { meetingId: asId(obj.meetingId, 'meetingId'), speakerKey: asId(obj.speakerKey, 'speakerKey'), isSelf: obj.isSelf };
+}
+/* ---- end M4 glossary ---- */
 
 export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> } = {
   'session.start': startSession,
@@ -313,6 +355,11 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'keypoints.open': (raw) => asId(raw, 'meeting id'),
   'keypoints.close': (raw) => asId(raw, 'meeting id'),
   'keypoints.refresh': (raw) => asId(raw, 'meeting id'),
+  'keypoints.setView': (raw) => {
+    const obj = asObject(raw, 'request');
+    if (obj.view !== 'preferred' && obj.view !== 'meeting') fail('view must be "preferred" or "meeting"');
+    return { meetingId: asId(obj.meetingId, 'meetingId'), view: obj.view };
+  },
   'catchup.request': catchUp,
   'catchup.cancel': (raw) => asId(raw, 'meeting id'),
   'overlay.setCardHeight': cardHeight,
@@ -343,4 +390,12 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'audio.getState': none,
   /* ---- end M4-A ---- */
   /* ---- end "After the meeting" ---- */
+  /* ---- M4 glossary and "this is me" ---- */
+  'glossary.get': getGlossary,
+  'glossary.add': addGlossary,
+  'glossary.update': updateGlossary,
+  'glossary.remove': (raw) => asId(raw, 'id'),
+  'glossary.import': importGlossary,
+  'speaker.setSelf': setSelfSpeaker,
+  /* ---- end M4 glossary ---- */
 };

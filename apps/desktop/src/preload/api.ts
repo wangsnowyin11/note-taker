@@ -45,7 +45,17 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
     },
     speakers: {
       rename: (req) => call('speaker.rename', req),
+      setSelf: (req) => call('speaker.setSelf', req), // M4 "this is me"
     },
+    /* ---- M4 glossary ---- */
+    glossary: {
+      get: (req) => call('glossary.get', req),
+      add: (req) => call('glossary.add', req),
+      update: (req) => call('glossary.update', req),
+      remove: (id) => call('glossary.remove', id),
+      import: (req) => call('glossary.import', req),
+    },
+    /* ---- end M4 glossary ---- */
     meetings: {
       list: () => call('meetings.list'),
       get: (id) => call('meetings.get', id),
@@ -127,6 +137,7 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
       openKeyPoints: (meetingId) => call('keypoints.open', meetingId),
       closeKeyPoints: (meetingId) => call('keypoints.close', meetingId),
       refreshKeyPoints: (meetingId) => call('keypoints.refresh', meetingId),
+      setKeyPointsView: (req) => call('keypoints.setView', req),
       catchUp: (req) => call('catchup.request', req),
       cancelCatchUp: (meetingId) => call('catchup.cancel', meetingId),
       setOverlayCardHeight: (height) => call('overlay.setCardHeight', height),

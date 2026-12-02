@@ -13,3 +13,4 @@ export * from './assistant'; // M3 assistant (Explain and Ask)
 export * from './hotkeys';
 export * from './afterMeeting';
 export * from './setup'; // M4-A
+export * from './glossary'; // M4 glossary and "this is me"

@@ -31,7 +31,7 @@ import type {
 import type { StoredBookmark } from '@shared/afterMeeting';
 import { sameLang, type LangCode, type SourceLangSetting } from '@shared/lang';
 import type { AskEntry } from '@shared/assistant'; // M3 assistant
-import { MIGRATIONS } from './migrations';
+import { MIGRATIONS, SEARCH_DOCS_MIGRATION } from './migrations';
 
 type Row = Record<string, unknown>;
 
@@ -72,9 +72,74 @@ export type SearchHit = {
 /** A sentence found by `searchMeetings`, with who said it. */
 export type MeetingSearchHit = SearchHit & { speakerKey: SpeakerKey };
 export type MeetingSearchResult = {
-  groups: { meeting: Meeting; titleMatch: boolean; hits: MeetingSearchHit[]; totalHits: number; speakers: Map<SpeakerKey, Speaker> }[];
+  groups: {
+    meeting: Meeting;
+    titleMatch: boolean;
+    hits: MeetingSearchHit[];
+    totalHits: number;
+    speakers: Map<SpeakerKey, Speaker>;
+    /** M4: matching lines of the meeting's notes and matching key-point items, with how many there are in all. */
+    notes: { hits: DocSearchHit[]; total: number };
+    keyPoints: { hits: DocSearchHit[]; total: number };
+  }[];
   truncated: boolean;
 };
+
+/** M4: a line of notes or a key-point item found by `searchMeetings`. */
+export type DocSearchHit = {
+  kind: 'notes' | 'keyPoint';
+  lang: LangCode;
+  text: string;
+  /** keyPoint only: 'point' | 'decision' | 'action'. */
+  section: string;
+  /** keyPoint only: whose point it is, or the owner of an action item. */
+  speakerKey: SpeakerKey | null;
+  /** keyPoint only: the first sentence the item came from (null when it has none, or the sentence is gone). */
+  utteranceId: UtteranceId | null;
+};
+
+/**
+ * The lines of notes as they are searched: one per non-empty line that is not
+ * a heading, without Markdown markers and without the citation links (whose
+ * text is a time, not content).
+ */
+export function notesSearchLines(markdown: string): string[] {
+  const lines: string[] = [];
+  for (const raw of markdown.split(/\r?\n/)) {
+    if (/^\s*#{1,6}\s/.test(raw)) continue;
+    const text = raw
+      .replace(/\[[^\]]*\]\(#[^)]*\)/g, '')
+      .replace(/^\s*(?:[-*+>]|\d+[.)])\s+/, '')
+      .replace(/\*\*|__|`/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (text !== '') lines.push(text);
+  }
+  return lines;
+}
+
+type DocRow = { section: string; ref: string; speakerKey: string | null; utteranceId: string | null; text: string };
+
+/** The items of a key-points state as search rows. Reads the JSON defensively: anything malformed is skipped. */
+function keyPointsSearchRows(state: unknown): DocRow[] {
+  const rows: DocRow[] = [];
+  const item = (value: unknown, section: string, speakerKey: string | null): void => {
+    const v = value as { id?: unknown; text?: unknown; sourceUtteranceIds?: unknown; owner?: unknown } | null;
+    if (!v || typeof v.id !== 'string' || typeof v.text !== 'string' || v.text.trim() === '') return;
+    const source = Array.isArray(v.sourceUtteranceIds) && typeof v.sourceUtteranceIds[0] === 'string' ? v.sourceUtteranceIds[0] : null;
+    rows.push({ section, ref: v.id, speakerKey: section === 'action' ? (typeof v.owner === 'string' ? v.owner : null) : speakerKey, utteranceId: source, text: v.text.trim() });
+  };
+  const s = state as { speakers?: unknown; decisions?: unknown; actionItems?: unknown } | null;
+  if (!s || typeof s !== 'object') return rows;
+  if (s.speakers && typeof s.speakers === 'object') {
+    for (const [key, entry] of Object.entries(s.speakers as Record<string, { points?: unknown } | null>)) {
+      if (Array.isArray(entry?.points)) for (const point of entry.points) item(point, 'point', key);
+    }
+  }
+  if (Array.isArray(s.decisions)) for (const decision of s.decisions) item(decision, 'decision', null);
+  if (Array.isArray(s.actionItems)) for (const action of s.actionItems) item(action, 'action', null);
+  return rows;
+}
 
 export type UntranslatedUtterance = Utterance & { speakerKey: SpeakerKey; sourceLang: LangCode };
 
@@ -123,6 +188,8 @@ export class Store {
     for (let i = current; i < MIGRATIONS.length; i++) {
       this.transaction(() => {
         this.db.exec(MIGRATIONS[i]!);
+        // M4: meetings that already have notes or key points become searchable at once.
+        if (i + 1 === SEARCH_DOCS_MIGRATION) this.rebuildSearchDocs();
         this.db.exec(`PRAGMA user_version = ${i + 1}`);
       });
     }
@@ -496,14 +563,17 @@ export class Store {
   /* ---------------------------------------- key points, notes, bookmarks, glossary */
 
   putKeyPoints(record: KeyPointsRecord): void {
-    this.run(
-      `INSERT INTO keypoints (meeting_id, lang, state_json, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (meeting_id, lang) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`,
-      record.meetingId,
-      record.lang,
-      JSON.stringify(record.state),
-      record.updatedAt,
-    );
+    this.transaction(() => {
+      this.run(
+        `INSERT INTO keypoints (meeting_id, lang, state_json, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (meeting_id, lang) DO UPDATE SET state_json = excluded.state_json, updated_at = excluded.updated_at`,
+        record.meetingId,
+        record.lang,
+        JSON.stringify(record.state),
+        record.updatedAt,
+      );
+      this.indexDocs(record.meetingId, 'keyPoint', record.lang, keyPointsSearchRows(record.state)); // M4
+    });
   }
 
   getKeyPoints(meetingId: MeetingId, lang: LangCode): KeyPointsRecord | null {
@@ -518,15 +588,54 @@ export class Store {
   }
 
   putNotes(notes: MeetingNotes, updatedAt: number = Date.now()): void {
-    this.run(
-      `INSERT INTO notes (meeting_id, lang, markdown, updated_at) VALUES (?, ?, ?, ?)
-       ON CONFLICT (meeting_id, lang) DO UPDATE SET markdown = excluded.markdown, updated_at = excluded.updated_at`,
-      notes.meetingId,
-      notes.lang,
-      notes.markdown,
-      updatedAt,
-    );
+    this.transaction(() => {
+      this.run(
+        `INSERT INTO notes (meeting_id, lang, markdown, updated_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT (meeting_id, lang) DO UPDATE SET markdown = excluded.markdown, updated_at = excluded.updated_at`,
+        notes.meetingId,
+        notes.lang,
+        notes.markdown,
+        updatedAt,
+      );
+      this.indexNotes(notes.meetingId, notes.lang, notes.markdown); // M4
+    });
   }
+
+  /* ---- M4: the search rows of notes and key points (derived data, always rewritten whole) ---- */
+
+  private indexDocs(meetingId: MeetingId, kind: 'notes' | 'keyPoint', lang: LangCode, rows: readonly DocRow[]): void {
+    this.run('DELETE FROM search_docs WHERE meeting_id = ? AND kind = ? AND lang = ?', meetingId, kind, lang);
+    const insert = this.db.prepare(
+      'INSERT INTO search_docs (meeting_id, kind, lang, section, ref, speaker_key, utterance_id, text) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    );
+    for (const row of rows) insert.run(meetingId, kind, lang, row.section, row.ref, row.speakerKey, row.utteranceId, row.text);
+  }
+
+  private indexNotes(meetingId: MeetingId, lang: LangCode, markdown: string): void {
+    const rows = notesSearchLines(markdown).map((text, i): DocRow => ({ section: '', ref: String(i + 1), speakerKey: null, utteranceId: null, text }));
+    this.indexDocs(meetingId, 'notes', lang, rows);
+  }
+
+  /** Rewrites every search row from the stored notes and key points. Run once by the migration; safe to run again. */
+  rebuildSearchDocs(): number {
+    return this.transaction(() => {
+      this.run('DELETE FROM search_docs');
+      for (const row of this.all('SELECT meeting_id, lang, markdown FROM notes')) {
+        this.indexNotes(row.meeting_id as string, row.lang as string, row.markdown as string);
+      }
+      for (const row of this.all('SELECT meeting_id, lang, state_json FROM keypoints')) {
+        let state: unknown = null;
+        try {
+          state = JSON.parse(row.state_json as string);
+        } catch {
+          // a damaged row has nothing to search
+        }
+        this.indexDocs(row.meeting_id as string, 'keyPoint', row.lang as string, keyPointsSearchRows(state));
+      }
+      return (this.one('SELECT COUNT(*) AS n FROM search_docs')?.n as number) ?? 0;
+    });
+  }
+  /* ---- end M4 ---- */
 
   getNotes(meetingId: MeetingId, lang: LangCode): MeetingNotes | null {
     const row = this.one('SELECT * FROM notes WHERE meeting_id = ? AND lang = ?', meetingId, lang);
@@ -571,14 +680,16 @@ export class Store {
     }));
   }
 
-  /** Global glossary, reused across meetings. */
-  addGlossaryEntry(entry: { id?: string; term: string; note?: string }): GlossaryEntry {
+  /* ---- M4 glossary ---- */
+  /** Adds a glossary entry: global, or belonging to one meeting when `meetingId` is given. */
+  addGlossaryEntry(entry: { id?: string; term: string; note?: string; meetingId?: MeetingId | null }): GlossaryEntry {
     const row: GlossaryEntry = { id: entry.id ?? randomUUID(), term: entry.term, note: entry.note ?? '' };
-    this.run('INSERT INTO glossary (id, term, note) VALUES (?, ?, ?)', row.id, row.term, row.note);
+    if (entry.meetingId) row.meetingId = entry.meetingId;
+    this.run('INSERT INTO glossary (id, term, note, meeting_id) VALUES (?, ?, ?, ?)', row.id, row.term, row.note, entry.meetingId ?? null);
     return row;
   }
 
-  updateGlossaryEntry(entry: GlossaryEntry): boolean {
+  updateGlossaryEntry(entry: Pick<GlossaryEntry, 'id' | 'term' | 'note'>): boolean {
     return this.run('UPDATE glossary SET term = ?, note = ? WHERE id = ?', entry.term, entry.note, entry.id) > 0;
   }
 
@@ -586,13 +697,51 @@ export class Store {
     return this.run('DELETE FROM glossary WHERE id = ?', id) > 0;
   }
 
-  listGlossary(): GlossaryEntry[] {
-    return this.all('SELECT * FROM glossary ORDER BY term COLLATE NOCASE, id').map((row) => ({
-      id: row.id as string,
-      term: row.term as string,
-      note: row.note as string,
-    }));
+  getGlossaryEntry(id: string): GlossaryEntry | null {
+    const row = this.all('SELECT * FROM glossary WHERE id = ?', id)[0];
+    return row ? toGlossaryEntry(row) : null;
   }
+
+  /** The global glossary in the order the entries were added: earlier entries have priority when a limit cuts the list. */
+  listGlossary(): GlossaryEntry[] {
+    return this.all('SELECT * FROM glossary WHERE meeting_id IS NULL ORDER BY rowid').map(toGlossaryEntry);
+  }
+
+  /** The terms entered for one meeting, in the order they were added. */
+  listMeetingGlossary(meetingId: MeetingId): GlossaryEntry[] {
+    return this.all('SELECT * FROM glossary WHERE meeting_id = ? ORDER BY rowid', meetingId).map(toGlossaryEntry);
+  }
+
+  /** Makes the global glossary exactly `entries`, in that order. Meeting terms are untouched. */
+  replaceGlossary(entries: readonly { term: string; note: string }[]): void {
+    this.transaction(() => {
+      this.run('DELETE FROM glossary WHERE meeting_id IS NULL');
+      for (const entry of entries) this.addGlossaryEntry(entry);
+    });
+  }
+
+  /** Names the user gave speakers in any meeting, most recently used first. */
+  listSpeakerDisplayNames(limit: number): string[] {
+    return this.all(
+      `SELECT display_name AS name FROM speakers WHERE display_name IS NOT NULL AND TRIM(display_name) <> ''
+       GROUP BY display_name ORDER BY MAX(rowid) DESC LIMIT ?`,
+      limit,
+    ).map((row) => row.name as string);
+  }
+
+  /**
+   * Makes `speakerKey` the meeting's only "me" speaker, or nobody when it is null.
+   * @returns false if that speaker does not exist in the meeting (nothing changes then).
+   */
+  setSelfSpeaker(meetingId: MeetingId, speakerKey: SpeakerKey | null): boolean {
+    return this.transaction(() => {
+      if (speakerKey !== null && this.all('SELECT 1 AS x FROM speakers WHERE meeting_id = ? AND speaker_key = ?', meetingId, speakerKey).length === 0) return false;
+      this.run('UPDATE speakers SET is_self = 0 WHERE meeting_id = ? AND is_self <> 0', meetingId);
+      if (speakerKey !== null) this.run('UPDATE speakers SET is_self = 1 WHERE meeting_id = ? AND speaker_key = ?', meetingId, speakerKey);
+      return true;
+    });
+  }
+  /* ---- end M4 glossary ---- */
 
   /* ------------------------------------------------- M3 assistant (Explain and Ask) */
 
@@ -850,7 +999,49 @@ export class Store {
         speakerKey: row.speaker_key as string,
       });
     }
-    const ids = new Set<MeetingId>([...byMeeting.keys(), ...titleIds]);
+    /* ---- M4: the same terms in notes lines and key-point items, per meeting and kind ---- */
+    const docParams: SQLInputValue[] = [];
+    const docMatch = useFts
+      ? (docParams.push(terms.map((term) => `"${term.replaceAll('"', '""')}"`).join(' AND ')), 'search_docs_fts MATCH ?')
+      : terms
+          .map((term) => {
+            docParams.push(`%${term.replace(/[\\%_]/g, '\\$&')}%`);
+            return `d.text LIKE ? ESCAPE '\\'`;
+          })
+          .join(' AND ');
+    docParams.push(hitsPerMeeting);
+    const docRows = this.all(
+      `WITH hits AS (
+         SELECT d.* FROM ${useFts ? 'search_docs_fts f JOIN search_docs d ON d.pk = f.rowid' : 'search_docs d'} WHERE ${docMatch}),
+       ranked AS (
+         SELECT *, ROW_NUMBER() OVER (PARTITION BY meeting_id, kind ORDER BY lang, pk) AS rn,
+                COUNT(*) OVER (PARTITION BY meeting_id, kind) AS total
+         FROM hits)
+       SELECT r.*, (SELECT u.id FROM utterances u WHERE u.id = r.utterance_id) AS live_utterance
+       FROM ranked r WHERE rn <= ? ORDER BY meeting_id, kind, rn`,
+      ...docParams,
+    );
+    type DocEntry = { notes: { hits: DocSearchHit[]; total: number }; keyPoints: { hits: DocSearchHit[]; total: number } };
+    const docsByMeeting = new Map<MeetingId, DocEntry>();
+    for (const row of docRows) {
+      const id = row.meeting_id as string;
+      let entry = docsByMeeting.get(id);
+      if (!entry) docsByMeeting.set(id, (entry = { notes: { hits: [], total: 0 }, keyPoints: { hits: [], total: 0 } }));
+      const kind = row.kind === 'notes' ? 'notes' : 'keyPoint';
+      const list = kind === 'notes' ? entry.notes : entry.keyPoints;
+      list.total = row.total as number;
+      list.hits.push({
+        kind,
+        lang: row.lang as string,
+        text: row.text as string,
+        section: row.section as string,
+        speakerKey: (row.speaker_key as string | null) ?? null,
+        utteranceId: (row.live_utterance as string | null) ?? null,
+      });
+    }
+    /* ---- end M4 ---- */
+
+    const ids = new Set<MeetingId>([...byMeeting.keys(), ...titleIds, ...docsByMeeting.keys()]);
     if (ids.size === 0) return { groups: [], truncated: false };
     // Meetings are few (hundreds); reading them all is cheaper than a statement with hundreds of parameters.
     const meetings = this.listMeetings().filter((m) => ids.has(m.id));
@@ -862,7 +1053,9 @@ export class Store {
         titleMatch: titleIds.has(meeting.id),
         hits: entry?.hits ?? [],
         totalHits: entry?.totalHits ?? 0,
-        speakers: entry ? speakersOf(meeting.id) : new Map<SpeakerKey, Speaker>(),
+        speakers: entry || docsByMeeting.get(meeting.id)?.keyPoints.hits.length ? speakersOf(meeting.id) : new Map<SpeakerKey, Speaker>(),
+        notes: docsByMeeting.get(meeting.id)?.notes ?? { hits: [], total: 0 },
+        keyPoints: docsByMeeting.get(meeting.id)?.keyPoints ?? { hits: [], total: 0 },
       };
     });
     return { groups, truncated: meetings.length > maxMeetings };
@@ -887,6 +1080,12 @@ function toMeeting(row: Row): Meeting {
     audioDir: row.audio_dir as string | null,
     ...(row.mode === 'live' || row.mode === 'replay' ? { mode: row.mode } : {}),
   };
+}
+
+function toGlossaryEntry(row: Row): GlossaryEntry {
+  const entry: GlossaryEntry = { id: row.id as string, term: row.term as string, note: row.note as string };
+  if (row.meeting_id) entry.meetingId = row.meeting_id as string;
+  return entry;
 }
 
 function toSpeaker(row: Row): Speaker {

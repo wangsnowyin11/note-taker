@@ -114,6 +114,21 @@ export type SearchSnippet = {
   ranges: [number, number][];
 };
 
+/** M4: a matching line of a meeting's notes, or a matching key-point item. */
+export type SearchDocSnippet = {
+  kind: 'notes' | 'keyPoint';
+  lang: LangCode;
+  /** The line or item, shortened around the first match. */
+  text: string;
+  ranges: [number, number][];
+  /** keyPoint: which list it is in. */
+  section?: 'point' | 'decision' | 'action';
+  /** keyPoint: the speaker whose point it is, or the owner of an action item, as shown in the transcript. */
+  speaker?: string | null;
+  /** keyPoint: the sentence it came from, to open the transcript at; null when it has none. */
+  utteranceId?: UtteranceId | null;
+};
+
 export type SearchGroup = {
   meeting: Meeting;
   /** The title matches the query; `titleRanges` are the places to highlight in it. */
@@ -123,6 +138,11 @@ export type SearchGroup = {
   snippets: SearchSnippet[];
   /** All matching sentences in this meeting (may exceed `snippets.length`). */
   totalHits: number;
+  /** M4: matches in the meeting's notes and in its key points, with how many there are in all. Absent in results from before M4. */
+  notes?: SearchDocSnippet[];
+  totalNotesHits?: number;
+  keyPoints?: SearchDocSnippet[];
+  totalKeyPointHits?: number;
 };
 
 export type SearchResults = {

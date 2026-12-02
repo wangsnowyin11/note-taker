@@ -348,7 +348,8 @@ describe('key points, notes, bookmarks, glossary', () => {
   it('keeps a global glossary', () => {
     const k8s = store.addGlossaryEntry({ term: 'Kubernetes', note: 'container platform' });
     store.addGlossaryEntry({ term: 'ARR' });
-    expect(store.listGlossary().map((g) => g.term)).toEqual(['ARR', 'Kubernetes']);
+    // In the order added: earlier entries have priority when a provider's limit cuts the list.
+    expect(store.listGlossary().map((g) => g.term)).toEqual(['Kubernetes', 'ARR']);
     expect(store.updateGlossaryEntry({ ...k8s, note: 'k8s' })).toBe(true);
     expect(store.listGlossary().find((g) => g.id === k8s.id)?.note).toBe('k8s');
     expect(store.removeGlossaryEntry(k8s.id)).toBe(true);

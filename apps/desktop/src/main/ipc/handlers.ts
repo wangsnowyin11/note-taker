@@ -5,6 +5,7 @@ import type { AppEvent } from '@shared/events';
 import type { AudioState } from '@shared/setup'; // M4-A
 import { canonicalLang } from '@shared/lang';
 import type { AssistantService } from '../assistant'; // M3 assistant
+import type { GlossaryService } from '../glossary'; // M4
 import type { InsightsService } from '../insights';
 import type { LlmService } from '../llm';
 import { getPlatform, type Platform, type PrivacyPane } from '../platform';
@@ -66,7 +67,7 @@ export function createCommandHandlers(deps: {
   /** M3-H: key points and "Catch me up". */
   insights: Pick<
     InsightsService,
-    'openKeyPoints' | 'closeKeyPoints' | 'refresh' | 'snapshot' | 'requestCatchUp' | 'cancelCatchUp' | 'cancelMeeting' | 'settingsChanged'
+    'openKeyPoints' | 'closeKeyPoints' | 'setKeyPointsView' | 'refresh' | 'snapshot' | 'requestCatchUp' | 'cancelCatchUp' | 'cancelMeeting' | 'settingsChanged'
   >;
   /** Defaults to the running platform; injectable for tests. */
   platform?: Pick<Platform, 'openPrivacySettings'>;
@@ -78,6 +79,8 @@ export function createCommandHandlers(deps: {
   afterMeeting: AfterMeetingCommands;
   /** M4-A: onboarding, setup status, input levels. Optional so that a test of other commands need not build it. */
   setup?: SetupCommands;
+  /** M4 glossary. */
+  glossary: Pick<GlossaryService, 'view' | 'add' | 'update' | 'remove' | 'import'>;
 }): CommandHandlers {
   const { controller, store, settings, translation, llm, shell, insights } = deps;
   /* ---- M4-A ---- */
@@ -141,6 +144,7 @@ export function createCommandHandlers(deps: {
     /* ---- M3-H ---- */
     'keypoints.open': (id, context) => insights.openKeyPoints(id, context.senderId),
     'keypoints.close': (id, context) => insights.closeKeyPoints(id, context.senderId),
+    'keypoints.setView': (req, context) => insights.setKeyPointsView(req.meetingId, context.senderId, req.view), // M4
     // Resolves once the update is started; its outcome arrives as events.
     'keypoints.refresh': (id) => {
       insights.refresh(id).catch(() => undefined);
@@ -170,5 +174,13 @@ export function createCommandHandlers(deps: {
     'setup.copySignInCommand': () => setup().copySignInCommand(),
     'audio.getState': () => deps.setup?.audioState() ?? { levels: null, hint: null },
     /* ---- end M4-A ---- */
+    /* ---- M4 glossary and "this is me" ---- */
+    'glossary.get': (req) => deps.glossary.view(req?.meetingId),
+    'glossary.add': (req) => deps.glossary.add(req),
+    'glossary.update': (req) => deps.glossary.update(req),
+    'glossary.remove': (id) => deps.glossary.remove(id),
+    'glossary.import': (req) => deps.glossary.import(req),
+    'speaker.setSelf': (req) => controller.setSelfSpeaker(req),
+    /* ---- end M4 glossary ---- */
   };
 }

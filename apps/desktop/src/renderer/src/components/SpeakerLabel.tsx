@@ -8,6 +8,11 @@ type Props = {
   fallback: SpeakerKey;
   /** `null` resets to the default label. Omit to make the label read-only. */
   onRename?: (speakerKey: SpeakerKey, displayName: string | null) => void;
+  /**
+   * M4 "this is me": marks or unmarks this speaker as the user for the whole
+   * meeting. Omit where it does not apply (an Online meeting: the microphone is always "Me").
+   */
+  onSetSelf?: (speakerKey: SpeakerKey, isSelf: boolean) => void;
 };
 
 /**
@@ -15,7 +20,7 @@ type Props = {
  * Enter saves, Escape cancels, an empty name resets to the default label.
  * The editor has the same box as the label, so the row does not change height.
  */
-export function SpeakerLabel({ speaker, fallback, onRename }: Props): React.JSX.Element {
+export function SpeakerLabel({ speaker, fallback, onRename, onSetSelf }: Props): React.JSX.Element {
   const [editing, setEditing] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const label = speaker ? speakerLabel(speaker) : fallback;
@@ -66,15 +71,31 @@ export function SpeakerLabel({ speaker, fallback, onRename }: Props): React.JSX.
   }
 
   return (
-    <button
-      ref={buttonRef}
-      type="button"
-      className={`speaker-label speaker-button ${color}`}
-      title="Rename this speaker for the whole meeting"
-      aria-label={`${label}. Rename speaker`}
-      onClick={() => setEditing(true)}
-    >
-      {label}
-    </button>
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`speaker-label speaker-button ${color}`}
+        title="Rename this speaker for the whole meeting"
+        aria-label={`${label}. Rename speaker`}
+        onClick={() => setEditing(true)}
+      >
+        {label}
+      </button>
+      {/* M4 "this is me": shown on hover or keyboard focus of the turn's header; takes no room otherwise. */}
+      {onSetSelf && (
+        <button
+          type="button"
+          className="speaker-me-button"
+          data-testid="speaker-me"
+          aria-pressed={speaker.isSelf}
+          title={speaker.isSelf ? 'This speaker is marked as you in this meeting. Click to unmark.' : 'Mark this speaker as you for the whole meeting'}
+          aria-label={speaker.isSelf ? `${label} is marked as me. Unmark` : `${label}: this is me`}
+          onClick={() => onSetSelf(speaker.speakerKey, !speaker.isSelf)}
+        >
+          {speaker.isSelf ? 'Not me' : 'This is me'}
+        </button>
+      )}
+    </>
   );
 }

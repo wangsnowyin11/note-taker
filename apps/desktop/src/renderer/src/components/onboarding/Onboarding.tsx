@@ -38,6 +38,8 @@ type Props = {
   onClose: () => void;
   /** The user finished; `start`: and wants to start a meeting now. */
   onFinish: (start: boolean) => void;
+  /** The user finished and wants to see the glossary (Settings). Optional: without it the last step does not mention it. */
+  onOpenGlossary?: () => void;
   /** The sound check's throwaway meeting is gone: the live view must not keep showing it. */
   onForgetMeeting: (meetingId: MeetingId) => void;
 };
@@ -228,7 +230,7 @@ export function Onboarding(props: Props): React.JSX.Element {
             onGoto={goto}
           />
         )}
-        {ui.step === 'done' && <DoneStep status={status} onGoto={goto} onFinish={props.onFinish} />}
+        {ui.step === 'done' && <DoneStep status={status} onGoto={goto} onFinish={props.onFinish} onOpenGlossary={props.onOpenGlossary} />}
       </div>
 
       {ui.step !== 'done' && (

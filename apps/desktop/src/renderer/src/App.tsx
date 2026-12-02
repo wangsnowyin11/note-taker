@@ -33,6 +33,7 @@ import { Onboarding } from './components/onboarding/Onboarding'; // M4-A
 import { useAudioLevels, useSetup } from './state/useSetup'; // M4-A
 import { FEATURES } from './features';
 import { applyZoomAction } from './lib/captionZoom';
+import { MeetingTerms } from './components/MeetingTerms';
 import { failureMessage } from './lib/failures';
 import { isSessionActive } from './state/app';
 import { visibleTurns } from './state/transcript';
@@ -48,7 +49,7 @@ type View =
   | { name: 'settings' }
   /** M4-A: guided setup. `step`: open there instead of where the user left off; `nonce` makes each opening a fresh page. */
   | { name: 'onboarding'; step?: OnboardingStepId; nonce: number };
-type StartOptions = { scenario: Scenario; title: string };
+type StartOptions = { scenario: Scenario; title: string; /** M4: terms typed for this meeting. */ keyterms?: string[] };
 /** What the side region of the live view can show; one at a time. */
 type LiveTab = 'keyPoints' | 'catchUp' | 'ask';
 
@@ -125,7 +126,11 @@ export function App(): React.JSX.Element {
         if (action === 'open-settings') go({ name: 'settings' });
         else if (action === 'open-live') go({ name: 'live' });
         else if (action === 'open-onboarding') openSetupRef.current(); // M4-A
-        else applyZoomAction(action);
+        else if (action === 'explain-latest') {
+          // M4: the global hotkey. Explain lives on the live view of this window.
+          go({ name: 'live' });
+          setExplainLatest((n) => n + 1);
+        } else applyZoomAction(action);
       }),
     [api, go],
   );
@@ -157,6 +162,8 @@ export function App(): React.JSX.Element {
   }, [api, go]);
   const forgetMeeting = useCallback((meetingId: MeetingId) => dispatch({ kind: 'forget', meetingId }), [dispatch]);
   /* ---- end M4-A ---- */
+  /** M4: counts presses of the global "explain the latest sentence" hotkey. */
+  const [explainLatest, setExplainLatest] = useState(0);
 
   const start = useCallback(
     (options: StartOptions) => {
@@ -166,7 +173,7 @@ export function App(): React.JSX.Element {
       setDismissed(null);
       go({ name: 'live' });
       api.session
-        .start({ scenario: options.scenario, ...(options.title ? { title: options.title } : {}) })
+        .start({ scenario: options.scenario, ...(options.title ? { title: options.title } : {}), ...(options.keyterms?.length ? { keyterms: options.keyterms } : {}) })
         .then(
           (snapshot) => dispatch({ kind: 'event', event: { type: 'session.state', session: snapshot } }),
           (err: unknown) => setCommandError({ code: 'internal', message: failureMessage('Could not start the session.', err) }),
@@ -193,6 +200,17 @@ export function App(): React.JSX.Element {
       // The new name is applied when `speaker.renamed` comes back, the same way for every window.
       api.speakers.rename({ meetingId: liveMeetingId, speakerKey, displayName }).catch((err: unknown) => {
         setCommandError({ code: 'internal', message: failureMessage('Could not rename the speaker.', err) });
+      });
+    },
+    [api, liveMeetingId],
+  );
+
+  /* M4 "this is me": applied when `speaker.selfChanged` comes back, the same way for every window. */
+  const setSelf = useCallback(
+    (speakerKey: SpeakerKey, isSelf: boolean) => {
+      if (!liveMeetingId) return;
+      api.speakers.setSelf({ meetingId: liveMeetingId, speakerKey, isSelf }).catch((err: unknown) => {
+        setCommandError({ code: 'internal', message: failureMessage('Could not change who is marked as you.', err) });
       });
     },
     [api, liveMeetingId],
@@ -288,9 +306,12 @@ export function App(): React.JSX.Element {
     setAskFocus((n) => n + 1);
   };
 
-  const openMeeting = (id: MeetingId, target?: { utteranceId: string }): void => {
+  const openMeeting = (id: MeetingId, target?: { utteranceId?: string; tab?: 'notes' }): void => {
     // The meeting in session is shown live, not as a saved copy.
-    go(id === session.meetingId && active ? { name: 'live' } : { name: 'meeting', id, ...(target ? { initial: { utteranceId: target.utteranceId } } : {}) });
+    if (id === session.meetingId && active) return go({ name: 'live' });
+    // A search result: a sentence of the transcript, or (M4) the notes.
+    const initial = target?.utteranceId ? { utteranceId: target.utteranceId } : target?.tab ? { tab: target.tab } : undefined;
+    go({ name: 'meeting', id, ...(initial ? { initial } : {}) });
   };
 
   /* ---- M3 "After the meeting": bookmarks while live, and the way to the notes when it ended ---- */
@@ -322,6 +343,8 @@ export function App(): React.JSX.Element {
                 hasTranscript={turns.some((turn) => turn.utterances.length > 0)}
                 onRefresh={insights.refreshKeyPoints}
                 onShowSource={showSource}
+                preferredLang={preferredLang}
+                onSetView={insights.setKeyPointsView}
               />
             ),
           },
@@ -460,6 +483,7 @@ export function App(): React.JSX.Element {
               )}
               <CaptionList
                 focus={focus}
+                explainLatest={explainLatest}
                 bookmarks={liveBookmarks}
                 turns={turns}
                 speakers={live.speakers}
@@ -468,6 +492,7 @@ export function App(): React.JSX.Element {
                 live={active}
                 meetingKey={live.meetingId}
                 onRename={rename}
+                onSetSelf={(live.meeting?.scenario ?? session.scenario) === 'online' ? undefined : setSelf}
                 label="Live captions"
                 empty={<EmptyLive active={active} setupUnfinished={setupView !== null && !setupView.status.canStart} onOpenSetup={() => openSetup()} />}
               />
@@ -486,7 +511,7 @@ export function App(): React.JSX.Element {
           />
         )}
         {view.name === 'settings' && (
-          <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} setup={setupView} onOpenSetup={openSetup} />
+          <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} glossary={api.glossary} setup={setupView} onOpenSetup={openSetup} />
         )}
         {/* M4-A: guided setup is a page like Settings; the bars above and below stay usable. */}
         {view.name === 'onboarding' && (
@@ -502,6 +527,11 @@ export function App(): React.JSX.Element {
             onRefresh={() => void refreshSetup()}
             onClose={closeSetup}
             onFinish={finishSetup}
+            onOpenGlossary={() => {
+              // Setup is finished either way; the glossary is a section of Settings.
+              void api.setup.setProgress({ finished: true }).catch(() => undefined);
+              go({ name: 'settings' });
+            }}
             onForgetMeeting={forgetMeeting}
           />
         )}
@@ -517,7 +547,11 @@ export function App(): React.JSX.Element {
         showStart={view.name !== 'meeting'}
         levels={sessionAudio ? <LevelMeter channels={audio.channels} /> : null}
         whileRunning={
-          <BookmarkButton count={liveBookmarks.length} onAdd={addBookmark} shortcut={bookmarkShortcut ? formatAccelerator(bookmarkShortcut, IS_MAC) : null} />
+          <>
+            <BookmarkButton count={liveBookmarks.length} onAdd={addBookmark} shortcut={bookmarkShortcut ? formatAccelerator(bookmarkShortcut, IS_MAC) : null} />
+            {/* M4 glossary: this meeting's own terms (saved meetings only: a replay that is not saved has none). */}
+            {liveMeetingId && session.mode === 'live' && <MeetingTerms key={liveMeetingId} mode="meeting" meetingId={liveMeetingId} api={api.glossary} />}
+          </>
         }
         assist={
           active && view.name === 'live' ? (

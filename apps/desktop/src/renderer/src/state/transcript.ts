@@ -184,6 +184,20 @@ function applyEvent(state: TranscriptState, event: AppEvent): TranscriptState {
       };
     }
 
+    /* ---- M4 "this is me" ---- */
+    case 'speaker.selfChanged': {
+      // At most one speaker is the user: marking one unmarks whoever was.
+      let changed = false;
+      const speakers: typeof state.speakers = {};
+      for (const [key, speaker] of Object.entries(state.speakers)) {
+        const isSelf = key === event.speakerKey;
+        if (speaker.isSelf !== isSelf) changed = true;
+        speakers[key] = speaker.isSelf === isSelf ? speaker : { ...speaker, isSelf };
+      }
+      return changed ? { ...state, speakers } : state;
+    }
+    /* ---- end "this is me" ---- */
+
     case 'meeting.renamed': {
       if (!state.meeting || state.meeting.title === event.title) return state;
       return { ...state, meeting: { ...state.meeting, title: event.title } };

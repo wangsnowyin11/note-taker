@@ -720,3 +720,32 @@ describe('what the translate button says after a failure (M2-D-06)', () => {
     expect(turnDisplay(viewOf(state, 't9'), ZH)).toMatchObject({ showing: 'preferred', reads: 'preferred', busy: false, sentences: [] });
   });
 });
+
+/* ------------------------------------------------------- M4 "this is me" */
+
+describe('speaker.selfChanged', () => {
+  const S2: Speaker = { speakerKey: 'ch1:1', displayName: null, isSelf: false, ordinal: 2 };
+  const selfChanged = (speakerKey: string | null, meetingId = M): AppEvent => ({ type: 'speaker.selfChanged', meetingId, speakerKey });
+  const two = (): TranscriptState => play([started('t1', S1, 0), started('t2', S2, 1000)]);
+  const selves = (state: TranscriptState): string[] => Object.values(state.speakers).filter((s) => s.isSelf).map((s) => s.speakerKey);
+
+  it('marks one speaker as me and moves the mark; only one speaker ever is', () => {
+    let state = play([selfChanged(S1.speakerKey)], two());
+    expect(selves(state)).toEqual([S1.speakerKey]);
+    state = play([selfChanged(S2.speakerKey)], state);
+    expect(selves(state)).toEqual([S2.speakerKey]);
+    state = play([selfChanged(null)], state);
+    expect(selves(state)).toEqual([]);
+  });
+
+  it('keeps the mark when the speaker talks again, and ignores a repeat or another meeting', () => {
+    const marked = play([selfChanged(S2.speakerKey)], two());
+    // The pipeline still describes the speaker as "not me" in later turns; what the window knows wins.
+    const later = play([started('t3', S2, 2000)], marked);
+    expect(selves(later)).toEqual([S2.speakerKey]);
+    expect(play([selfChanged(S2.speakerKey)], marked)).toBe(marked);
+    expect(play([selfChanged(S1.speakerKey, 'other')], marked)).toBe(marked);
+    // Untouched speakers keep their identity, so their rows are not re-rendered.
+    expect(marked.speakers[S1.speakerKey]).toBe(two().speakers[S1.speakerKey] ?? marked.speakers[S1.speakerKey]);
+  });
+});

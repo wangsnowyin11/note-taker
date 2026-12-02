@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { MEETING_TITLE_MAX, SCENARIOS, type Scenario, type SessionSnapshot } from '@shared/index';
 import { formatElapsed } from '../lib/format';
 import { isSessionActive } from '../state/app';
+import { MeetingTerms } from './MeetingTerms';
 
 export const SCENARIO_LABELS: Record<Scenario, { label: string; hint: string }> = {
   online: { label: 'Online', hint: 'A call on this Mac: captions the other people (system audio) and you (microphone).' },
@@ -15,7 +16,7 @@ type Props = {
   defaultScenario: Scenario;
   /** True between pressing Start or Stop and the main process answering. */
   busy: boolean;
-  onStart: (options: { scenario: Scenario; title: string }) => void;
+  onStart: (options: { scenario: Scenario; title: string; /** M4: terms typed for this meeting, `term` or `term = note`. */ keyterms?: string[] }) => void;
   onStop: () => void;
   /** M3: what goes next to the session controls while the live meeting is on screen ("Catch me up", "Ask"). */
   assist?: React.ReactNode;
@@ -41,6 +42,7 @@ type Props = {
 export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist, whileRunning, levels, showStart = true }: Props): React.JSX.Element {
   const [scenario, setScenario] = useState<Scenario | null>(null);
   const [title, setTitle] = useState('');
+  const [terms, setTerms] = useState<string[]>([]); // M4: this meeting's terms, collected before Start
   const active = isSessionActive(session);
   const chosen = scenario ?? defaultScenario;
 
@@ -79,8 +81,9 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
           aria-label="Start a meeting"
           onSubmit={(e) => {
             e.preventDefault();
-            onStart({ scenario: chosen, title: title.trim() });
+            onStart({ scenario: chosen, title: title.trim(), ...(terms.length > 0 ? { keyterms: terms } : {}) });
             setTitle('');
+            setTerms([]);
           }}
         >
           <button ref={startRef} type="submit" className="button button-primary" disabled={busy}>
@@ -109,6 +112,7 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
             aria-label="Meeting title (optional)"
             maxLength={MEETING_TITLE_MAX}
           />
+          <MeetingTerms mode="draft" terms={terms} onChange={setTerms} />
         </form>
       )}
 

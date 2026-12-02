@@ -121,6 +121,7 @@ describe('HotkeyService', () => {
       { action: 'translateLatest', accelerator: 'Control+Alt+T', state: 'registered' },
       { action: 'bookmark', accelerator: 'Control+Alt+B', state: 'registered' },
       { action: 'catchUp', accelerator: 'Control+Alt+C', state: 'registered' }, // M3-H
+      { action: 'explainLatest', accelerator: null, state: 'disabled' }, // M4: optional, no shortcut until the user sets one
     ]);
     registry.press('Control+Alt+O');
     registry.press('Control+Alt+T');
@@ -216,7 +217,7 @@ describe('HotkeyService', () => {
     service.apply(DEFAULT_HOTKEYS);
     service.dispose();
     expect(registry.callbacks.size).toBe(0);
-    expect(service.status().map((s) => s.state)).toEqual(['disabled', 'disabled', 'disabled', 'disabled', 'disabled']);
-    expect(HOTKEY_ACTIONS).toHaveLength(5);
+    expect(service.status().map((s) => s.state)).toEqual(['disabled', 'disabled', 'disabled', 'disabled', 'disabled', 'disabled']);
+    expect(HOTKEY_ACTIONS).toHaveLength(6);
   });
 });
