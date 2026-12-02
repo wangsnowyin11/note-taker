@@ -241,3 +241,19 @@ plays nothing through the speakers, and records no "system audio works" proof.
    this workstream's section).
 8. English only: all setup text is in English, for a reader whose language is Chinese. Localizing
    the setup screens would matter more here than anywhere else in the app.
+
+## 10. After merging main (workstreams B and C), 2026-12-01
+
+- Merged `main` at `47df229` into this branch, keeping both sides everywhere. This workstream
+  adds no migration, so the migration order on main is untouched.
+- The last step of setup mentions the glossary as something optional for later, with a link that
+  finishes setup and opens Settings. It is not a step.
+- Keyboard: setup has no shortcuts of its own. The caption-list keys of workstream C live in the
+  caption list, which is not mounted while setup shows. The global hotkey that explains the latest
+  sentence goes to the live view, which leaves setup and ends a running sound check cleanly.
+- Settings: the Setup summary is the first section, above Language; Glossary keeps its place.
+- e2e: every launch of the runner goes through `launchApp`, whose common environment sets
+  `NOTE_TAKER_ONBOARDING=off`, so setup never opens by itself in a check that is not about it,
+  whatever data directory that check uses. The setup checks switch it back on and use their own
+  data directory (`first-run-data`), so nothing they do reaches the directory the other checks
+  share, and each of them closes or leaves setup before it ends.
