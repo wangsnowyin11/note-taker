@@ -26,7 +26,7 @@ import {
   SINGLE_REQUEST_TOKENS,
   type NotesContext,
 } from './prompt';
-import { GLOSSARY_PROMPT_CHARS, glossaryBlock, glossaryWithin, meetingGlossary } from '../llm/promptContext';
+import { promptTerms, termsBlock } from '../llm/promptContext';
 import { bookmarkLines, chunkTurns, dominantLang, keyPointLines, numberTranscript, speakerNames } from './transcript';
 
 const log = createLogger('notes');
@@ -182,7 +182,8 @@ export class NotesService {
       speakers: spoken,
       // Only an unnamed own voice: once the user gave it a name, that name is what the notes should say.
       reader: self && !self.displayName && spoken.includes(names.get(self.speakerKey) ?? '') ? names.get(self.speakerKey)! : null,
-      glossary: glossaryBlock(glossaryWithin(meetingGlossary(this.deps.store, meeting.id), GLOSSARY_PROMPT_CHARS)), // M4
+      // M4, the one path for terms. No meeting wording: the notes are written from the key points, which are that wording.
+      glossary: termsBlock(promptTerms(this.deps.store, { meetingId: meeting.id })),
       keyPoints: stored ? keyPointLines(stored.state, names) : [],
       bookmarks: bookmarkLines(this.deps.store.listBookmarks(meeting.id), detail, numbered),
     };

@@ -58,7 +58,7 @@ export function createCommandHandlers(deps: {
   /** M3-H: key points and "Catch me up". */
   insights: Pick<
     InsightsService,
-    'openKeyPoints' | 'closeKeyPoints' | 'refresh' | 'snapshot' | 'requestCatchUp' | 'cancelCatchUp' | 'cancelMeeting' | 'settingsChanged'
+    'openKeyPoints' | 'closeKeyPoints' | 'setKeyPointsView' | 'refresh' | 'snapshot' | 'requestCatchUp' | 'cancelCatchUp' | 'cancelMeeting' | 'settingsChanged'
   >;
   /** Defaults to the running platform; injectable for tests. */
   platform?: Pick<Platform, 'openPrivacySettings'>;
@@ -126,6 +126,7 @@ export function createCommandHandlers(deps: {
     /* ---- M3-H ---- */
     'keypoints.open': (id, context) => insights.openKeyPoints(id, context.senderId),
     'keypoints.close': (id, context) => insights.closeKeyPoints(id, context.senderId),
+    'keypoints.setView': (req, context) => insights.setKeyPointsView(req.meetingId, context.senderId, req.view), // M4
     // Resolves once the update is started; its outcome arrives as events.
     'keypoints.refresh': (id) => {
       insights.refresh(id).catch(() => undefined);

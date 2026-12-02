@@ -15,7 +15,7 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { AskEntry, AskRequest, ExplainRequest, ExplainStarted } from '@shared/assistant';
 import type { KeyPointsState, MeetingId } from '@shared/domain';
-import { GLOSSARY_PROMPT_CHARS, glossaryIn, glossaryWithin, meetingGlossary, promptSpeakers, readerLine, type PromptSpeakers } from '../llm/promptContext';
+import { promptSpeakers, promptTerms, readerLine, type PromptSpeakers } from '../llm/promptContext';
 import type { AppEvent } from '@shared/events';
 import { readKeyPoints } from '../insights/keyPointsState';
 import { LlmFailure, toLlmFailure, type LlmClient } from '../llm/types';
@@ -99,8 +99,14 @@ export class AssistantService {
     const labels = this.speakers(req.meetingId, req.targetLang).name;
     const around = transcript.slice(Math.max(0, at - EXPLAIN_CONTEXT_BEFORE), at + 1 + EXPLAIN_CONTEXT_AFTER);
     const context = around.map((u) => ({ speaker: labels(u.speakerKey), text: u.text, target: u.id === req.utteranceId }));
-    const glossary = glossaryIn(meetingGlossary(store, req.meetingId), [...around.map((u) => u.text), selection], 30);
-    const user = explainUserMessage({ context, glossary, sentence: sentence.text, selection });
+    // One path for terms: the user's glossary where it occurs in these sentences, then how this meeting's key points
+    // and stored translations already worded what is being explained (the glossary wins where both name a term).
+    const terms = promptTerms(store, {
+      meetingId: req.meetingId,
+      about: { texts: [...around.map((u) => u.text), selection], limit: 30 },
+      wording: { lang: req.targetLang, focus: [sentence.text, selection] },
+    });
+    const user = explainUserMessage({ context, terms, sentence: sentence.text, selection });
 
     this.run(req.requestId, req.meetingId, 'explain', req.targetLang, EXPLAIN_MODEL, user.length, async (signal, emit) => {
       const stream = this.deps.llm.stream({
@@ -151,7 +157,8 @@ export class AssistantService {
       omitted: fitted.omitted,
       keyPoints,
       reader: readerLine(speakers),
-      glossary: glossaryWithin(meetingGlossary(store, req.meetingId), GLOSSARY_PROMPT_CHARS),
+      // The glossary, and the meeting's wording for what the question names (it helps when the question uses the meeting's words).
+      terms: promptTerms(store, { meetingId: req.meetingId, wording: { lang: req.targetLang, focus: [req.question] } }),
     });
 
     this.run(

@@ -4,7 +4,7 @@
  */
 import type { GlossaryEntry } from '@shared/domain';
 import type { LangCode } from '@shared/lang';
-import { GLOSSARY_RULE, glossaryBlock } from '../llm/promptContext';
+import { GLOSSARY_RULE, termsBlock, type PromptTerms } from '../llm/promptContext';
 import { describeLang } from '../translation/prompt';
 
 export const EXPLAIN_MODEL = 'claude-haiku-5-5';
@@ -54,12 +54,13 @@ export type ContextLine = { speaker: string; text: string; target?: boolean };
 
 export function explainUserMessage(input: {
   context: readonly ContextLine[];
-  glossary: readonly Pick<GlossaryEntry, 'term' | 'note'>[];
+  /** The user's glossary and the meeting's own wording, from `promptTerms`. */
+  terms?: PromptTerms;
   sentence: string;
   selection: string;
 }): string {
   const parts = ['<context>', ...input.context.map((line) => `${line.target ? '>> ' : ''}${oneLine(line.speaker)}: ${oneLine(line.text)}`), '</context>'];
-  parts.push(...glossaryBlock(input.glossary));
+  parts.push(...termsBlock(input.terms));
   parts.push(input.selection ? `<explain kind="phrase">${oneLine(input.selection)}</explain>` : `<explain kind="sentence">${oneLine(input.sentence)}</explain>`);
   return parts.join('\n');
 }
@@ -113,12 +114,14 @@ export function askUserMessage(input: {
   keyPoints: string | null;
   /** The `<reader>` line, when the meeting has a "me" speaker. */
   reader?: readonly string[];
-  glossary?: readonly Pick<GlossaryEntry, 'term' | 'note'>[];
+  /** The user's glossary and the meeting's own wording, from `promptTerms`. */
+  terms?: PromptTerms;
 }): string {
-  const parts: string[] = [...(input.reader ?? []), ...glossaryBlock(input.glossary ?? [])];
+  const parts: string[] = [...(input.reader ?? []), ...termsBlock(input.terms)];
   if (input.keyPoints) parts.push('<key_points>', input.keyPoints, '</key_points>');
   parts.push('<transcript>');
   if (input.omitted > 0) parts.push(`(The first ${input.omitted} lines of the meeting are not included here; only the key points cover them.)`);
-  parts.push(...input.lines.map((line) => `[${line.n}] ${oneLine(line.speaker)}: ${oneLine(line.text)}`), '</transcript>', `<question>${oneLine(input.question)}</question>`);
+  parts.push(...input.lines.map((line) => `[${line.n}] ${oneLine(line.speaker)}: ${oneLine(line.text)}`), '</transcript>');
+  parts.push(`<question>${oneLine(input.question)}</question>`);
   return parts.join('\n');
 }

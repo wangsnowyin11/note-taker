@@ -118,10 +118,17 @@ export function App(): React.JSX.Element {
       api.menu.subscribe((action) => {
         if (action === 'open-settings') go({ name: 'settings' });
         else if (action === 'open-live') go({ name: 'live' });
-        else applyZoomAction(action);
+        else if (action === 'explain-latest') {
+          // M4: the global hotkey. Explain lives on the live view of this window.
+          go({ name: 'live' });
+          setExplainLatest((n) => n + 1);
+        } else applyZoomAction(action);
       }),
     [api, go],
   );
+
+  /** M4: counts presses of the global "explain the latest sentence" hotkey. */
+  const [explainLatest, setExplainLatest] = useState(0);
 
   const start = useCallback(
     (options: StartOptions) => {
@@ -253,9 +260,12 @@ export function App(): React.JSX.Element {
     setAskFocus((n) => n + 1);
   };
 
-  const openMeeting = (id: MeetingId, target?: { utteranceId: string }): void => {
+  const openMeeting = (id: MeetingId, target?: { utteranceId?: string; tab?: 'notes' }): void => {
     // The meeting in session is shown live, not as a saved copy.
-    go(id === session.meetingId && active ? { name: 'live' } : { name: 'meeting', id, ...(target ? { initial: { utteranceId: target.utteranceId } } : {}) });
+    if (id === session.meetingId && active) return go({ name: 'live' });
+    // A search result: a sentence of the transcript, or (M4) the notes.
+    const initial = target?.utteranceId ? { utteranceId: target.utteranceId } : target?.tab ? { tab: target.tab } : undefined;
+    go({ name: 'meeting', id, ...(initial ? { initial } : {}) });
   };
 
   /* ---- M3 "After the meeting": bookmarks while live, and the way to the notes when it ended ---- */
@@ -287,6 +297,8 @@ export function App(): React.JSX.Element {
                 hasTranscript={turns.some((turn) => turn.utterances.length > 0)}
                 onRefresh={insights.refreshKeyPoints}
                 onShowSource={showSource}
+                preferredLang={preferredLang}
+                onSetView={insights.setKeyPointsView}
               />
             ),
           },
@@ -423,6 +435,7 @@ export function App(): React.JSX.Element {
               )}
               <CaptionList
                 focus={focus}
+                explainLatest={explainLatest}
                 bookmarks={liveBookmarks}
                 turns={turns}
                 speakers={live.speakers}

@@ -8,7 +8,7 @@
  * After M1 this file may only change ADDITIVELY: new commands and new optional
  * request fields. Never rename, remove or re-type an existing one.
  */
-import type { DisplayLang, KeyPointsSnapshot, Meeting, MeetingDetail, MeetingId, Scenario, SessionSnapshot, SpeakerKey, TurnId } from './domain';
+import type { DisplayLang, KeyPointsSnapshot, KeyPointsViewKind, Meeting, MeetingDetail, MeetingId, Scenario, SessionSnapshot, SpeakerKey, TurnId } from './domain';
 import type {
   AddBookmarkRequest,
   AfterMeetingUiEvent,
@@ -129,6 +129,8 @@ export type CatchUpRequest = {
   minutes?: number;
 };
 export type CatchUpStarted = { requestId: string };
+/** M4 */
+export type SetKeyPointsViewRequest = { meetingId: MeetingId; view: KeyPointsViewKind };
 /** Tallest card the overlay window grows for, in CSS pixels. */
 export const OVERLAY_CARD_MAX_HEIGHT = 400;
 /* ---- end M3-H ---- */
@@ -244,6 +246,15 @@ export type CommandMap = {
    */
   'keypoints.refresh': { req: MeetingId; res: void };
   /**
+   * M4: which language the calling window's key-points panel shows. `meeting`
+   * asks for the rendering in the meeting's language: it is made now if it does
+   * not exist or is behind (only the items that changed are translated), and it
+   * is kept in step while this window shows it; the events for it carry
+   * `view: 'meeting'`. Resolves to what is stored for that view right now (null:
+   * nothing yet). The choice ends with `keypoints.close` or the page.
+   */
+  'keypoints.setView': { req: SetKeyPointsViewRequest; res: KeyPointsSnapshot | null };
+  /**
    * "Catch me up": a few bullets about the last minutes of the meeting, streamed as
    * `catchup.started`, `catchup.delta`, and `catchup.failed` to every window. Works
    * with the key-points panel closed. A new request replaces one still running.
@@ -334,6 +345,7 @@ export const COMMAND_NAMES = [
   'keypoints.open',
   'keypoints.close',
   'keypoints.refresh',
+  'keypoints.setView',
   'catchup.request',
   'catchup.cancel',
   'overlay.setCardHeight',
@@ -370,7 +382,7 @@ export function commandChannel(name: CommandName): string {
  * channel (they are not part of a meeting's event stream). Added after M1.
  */
 export const IPC_MENU_CHANNEL = 'nt:menu';
-export const MENU_ACTIONS = ['open-settings', 'caption-zoom-in', 'caption-zoom-out', 'caption-zoom-reset', 'open-live'] as const;
+export const MENU_ACTIONS = ['open-settings', 'caption-zoom-in', 'caption-zoom-out', 'caption-zoom-reset', 'open-live', /* M4 */ 'explain-latest'] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 export function isMenuAction(value: unknown): value is MenuAction {
   return typeof value === 'string' && (MENU_ACTIONS as readonly string[]).includes(value);
@@ -457,6 +469,8 @@ export type NoteTakerApi = {
     openKeyPoints(meetingId: MeetingId): Promise<KeyPointsSnapshot | null>;
     closeKeyPoints(meetingId: MeetingId): Promise<void>;
     refreshKeyPoints(meetingId: MeetingId): Promise<void>;
+    /** M4: the reader's language, or the meeting's. */
+    setKeyPointsView(req: SetKeyPointsViewRequest): Promise<KeyPointsSnapshot | null>;
     catchUp(req: CatchUpRequest): Promise<CatchUpStarted>;
     cancelCatchUp(meetingId: MeetingId): Promise<void>;
     /** Overlay page only: room for a card above the captions (0: none). */

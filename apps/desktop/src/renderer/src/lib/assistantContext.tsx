@@ -12,6 +12,8 @@ export type AssistantContextValue = {
   sentenceClicked(target: { element: HTMLElement; meetingId: MeetingId; utteranceId: UtteranceId }): void;
   /** A double-click or the start of a selection: the click was not a request to explain. */
   cancelSentenceClick(): void;
+  /** M4: explain this sentence now (the keyboard, or the global hotkey): no wait, since no double-click can follow. */
+  explainSentence?(target: { element: HTMLElement; meetingId: MeetingId; utteranceId: UtteranceId }): void;
 };
 
 export const AssistantContext = createContext<AssistantContextValue | null>(null);

@@ -24,7 +24,7 @@ import type {
   TranslateTurnRequest,
 } from '@shared/commands';
 import type { MeetingId, Turn, TurnId, UtteranceId } from '@shared/domain';
-import { glossaryIn, meetingGlossary, promptSpeakers } from '../llm/promptContext';
+import { promptSpeakers, promptTerms } from '../llm/promptContext';
 import type { AppEvent, TranslationProgressEvent } from '@shared/events';
 import { sameLang, type LangCode } from '@shared/lang';
 import type { LlmError } from '@shared/llm';
@@ -453,7 +453,9 @@ export class TranslationService {
 
   /** The meeting's and the global glossary entries that occur in these sentences. */
   private glossaryFor(meetingId: MeetingId, texts: readonly string[]): { term: string; note: string }[] {
-    return glossaryIn(meetingGlossary(this.deps.store, meetingId), texts, MAX_GLOSSARY_ENTRIES);
+    // Through the one path every feature uses. No meeting wording here: translation keeps its own consistency context
+    // (the sentences before, with the translations the reader saw), and its first text has one second.
+    return promptTerms(this.deps.store, { meetingId, about: { texts, limit: MAX_GLOSSARY_ENTRIES } }).glossary;
   }
 
   /* -------------------------------------------------------- translate all */

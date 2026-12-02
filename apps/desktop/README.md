@@ -217,6 +217,13 @@ measured latencies: [docs/m3/insights-notes.md](../../docs/m3/insights-notes.md)
   (Settings > Shortcuts, default Ctrl+Alt+C). One streamed request over the last 2 minutes (Settings:
   1 to 5) with the key points as background, 3 to 5 bullets, each linked to its source sentences.
   Works with the panel closed.
+- **In the meeting's language (M4)**: a switch in the panel when the meeting was not held in the
+  reader's language. It is a translation of the same items (ids and source links kept), made by
+  Haiku the first time a window asks, stored per language, and kept in step only while it shows.
+- **Terms stay the same (M4)**: Explain, Ask and Catch me up are given how this meeting's key points
+  and stored translations already worded what they are about (`insights/usedWording.ts`).
+- Notes, bookmarks, search, the keyboard cursor and the rest of M4 workstream C:
+  [docs/m4/workstream-c.md](../../docs/m4/workstream-c.md).
 - Both use `claude-sonnet-5-5` through `LlmClient`, with thinking off. Every update and every
   catch-up writes one line (times, sizes, token counts; no text) to the app log and to
   `insights-latency.jsonl` in the data directory.

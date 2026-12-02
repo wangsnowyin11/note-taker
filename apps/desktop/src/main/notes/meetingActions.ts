@@ -11,6 +11,7 @@ import {
   SEARCH_HITS_PER_MEETING,
   SEARCH_MAX_MEETINGS,
   type AddBookmarkRequest,
+  type SearchDocSnippet,
   type AfterMeetingUiEvent,
   type ExportNotesRequest,
   type ExportNotesResult,
@@ -21,6 +22,7 @@ import {
 } from '@shared/afterMeeting';
 import { speakerLabel, type SessionSnapshot } from '@shared/domain';
 import { sameLang } from '@shared/lang';
+import { promptSpeakerName } from '../llm/promptContext';
 import type { Store } from '../store';
 import { exportFileName, exportMarkdown } from './exportMarkdown';
 
@@ -95,6 +97,24 @@ export function searchMeetings(store: Pick<Store, 'searchMeetings'>, query: stri
           ...makeSnippet(hit.text, terms),
         };
       }),
+      /* ---- M4: notes and key points ---- */
+      notes: group.notes.hits.map((hit): SearchDocSnippet => ({ kind: 'notes', lang: hit.lang, ...makeSnippet(hit.text, terms) })),
+      totalNotesHits: group.notes.total,
+      keyPoints: group.keyPoints.hits.map((hit): SearchDocSnippet => {
+        const speaker = hit.speakerKey ? group.speakers.get(hit.speakerKey) : undefined;
+        return {
+          kind: 'keyPoint',
+          lang: hit.lang,
+          section: hit.section === 'decision' || hit.section === 'action' ? hit.section : 'point',
+          // Named the way the key point itself names people (the shared helper every prompt uses): the name the
+          // user gave, else "me" or "speaker N" in the language the item is written in, and "This is me" is followed.
+          speaker: speaker ? promptSpeakerName(speaker, hit.lang) : null,
+          utteranceId: hit.utteranceId,
+          ...makeSnippet(hit.text, terms),
+        };
+      }),
+      totalKeyPointHits: group.keyPoints.total,
+      /* ---- end M4 ---- */
     })),
   };
 }

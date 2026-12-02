@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { formatTimelinePosition, nearestTurnId, type LangCode, type Speaker, type SpeakerKey, type StoredBookmark } from '@shared/index';
+import { formatTimelinePosition, nearestTurnId, speakerLabel, type LangCode, type Speaker, type SpeakerKey, type StoredBookmark } from '@shared/index';
+import { useAssistant } from '../lib/assistantContext';
 import { useCaptionZoom } from '../lib/captionZoom';
 import { classifyTurnsChange, resolveAnchor } from '../lib/followAnchor';
+import { cursorSentences, moveCursor } from '../lib/sentenceCursor';
 import { estimateTurnHeight } from '../lib/text';
 import type { TurnView } from '../state/transcript';
 import { TurnRow } from './TurnRow';
@@ -36,6 +38,11 @@ type Props = {
    * and bookmarks use the same mechanism.
    */
   focus?: { utteranceId: string; nonce: number } | null;
+  /**
+   * M4: a new number asks for an explanation of the newest finished sentence
+   * (the global "explain the latest sentence" hotkey). Needs the assistant layer.
+   */
+  explainLatest?: number;
 };
 
 /** How long a sentence shown through `focus` stays highlighted. */
@@ -325,6 +332,133 @@ export function CaptionList(props: Props): React.JSX.Element {
   }, [focusId, focusNonce]);
   /* ---- end M3-H ---- */
 
+  /* ---- M4: the transcript from the keyboard ----
+   * With the list focused, Up and Down move a cursor from sentence to sentence;
+   * Enter (or E) explains the sentence, T switches its turn between the original
+   * and the translation, Escape leaves. The focus itself stays on the list (rows
+   * come and go in a virtualized list), the cursor is a mark on the sentence, and
+   * a hidden live line reads the sentence out. The first press puts the cursor on
+   * the newest sentence in view without scrolling, so following the live edge goes
+   * on; only moving up out of view scrolls, which pauses following exactly as
+   * scrolling by hand does. Nothing here listens to the mouse. */
+  const assistant = useAssistant();
+  const [cursor, setCursorState] = useState<string | null>(null);
+  const cursorRef = useRef<string | null>(null);
+  const [spoken, setSpoken] = useState('');
+  const hintId = useId();
+  const setCursor = useCallback((id: string | null) => {
+    cursorRef.current = id;
+    setCursorState(id);
+  }, []);
+  useEffect(() => setCursor(null), [meetingKey, setCursor]);
+
+  const sentenceElement = useCallback((utteranceId: string): HTMLElement | null => {
+    for (const el of scrollRef.current?.querySelectorAll<HTMLElement>('.sentence[data-utterance-id]') ?? []) {
+      if (el.dataset.utteranceId === utteranceId) return el;
+    }
+    return null;
+  }, []);
+
+  // The mark on the sentence. Set on the element, like `sentence-focus`: the turn row is not involved.
+  useLayoutEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+    for (const el of root.querySelectorAll('.sentence-cursor')) {
+      if ((el as HTMLElement).dataset.utteranceId !== cursor) el.classList.remove('sentence-cursor');
+    }
+    if (cursor !== null) sentenceElement(cursor)?.classList.add('sentence-cursor');
+  });
+
+  const speakersRef = useRef(speakers);
+  speakersRef.current = speakers;
+  /** Moves the cursor to a sentence, brings it into view only if it is not, and has it read out. */
+  const goToSentence = useCallback(
+    (target: { utteranceId: string; turnIndex: number; speakerKey: string; text: string }) => {
+      setCursor(target.utteranceId);
+      const el = sentenceElement(target.utteranceId);
+      const view = scrollRef.current?.getBoundingClientRect();
+      if (!el) {
+        // Not rendered (far away in the virtualized list): going there is a scroll like any other.
+        if (live) setFollowing(false);
+        endPinned.current = false;
+        virtualizer.scrollToIndex(target.turnIndex, { align: 'center' });
+      } else if (view) {
+        const rect = el.getBoundingClientRect();
+        if (rect.top < view.top || rect.bottom > view.bottom) el.scrollIntoView?.({ block: 'nearest' });
+      }
+      const speaker = speakersRef.current[target.speakerKey];
+      setSpoken(`${speaker ? speakerLabel(speaker) : ''}: ${(el?.textContent ?? target.text).trim()}`);
+    },
+    [live, sentenceElement, setCursor, setFollowing, virtualizer],
+  );
+
+  /** The newest sentence that is fully in view: where the cursor starts. */
+  const newestInView = useCallback((): string | null => {
+    const root = scrollRef.current;
+    if (!root) return null;
+    const view = root.getBoundingClientRect();
+    let found: string | null = null;
+    for (const el of root.querySelectorAll<HTMLElement>('.sentence[data-utterance-id]')) {
+      const rect = el.getBoundingClientRect();
+      if (rect.bottom <= view.bottom + 1 && rect.top >= view.top - 1) found = el.dataset.utteranceId ?? found;
+    }
+    return found;
+  }, []);
+
+  /** Explains a sentence once its row is on screen (it may have just been scrolled to). */
+  const explainWhenRendered = useCallback(
+    (target: { utteranceId: string; meetingId: string }) => {
+      let tries = 0;
+      const attempt = (): void => {
+        const el = sentenceElement(target.utteranceId);
+        // A sentence still waiting for its translation cannot be explained, as with a click.
+        if (el) return void (el.dataset.state !== 'waiting' && assistant?.explainSentence?.({ element: el, meetingId: target.meetingId, utteranceId: target.utteranceId }));
+        if (++tries < 40) requestAnimationFrame(attempt);
+      };
+      attempt();
+    },
+    [assistant, sentenceElement],
+  );
+
+  const onListKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    // Only keys pressed on the list itself: a button or a field inside it keeps its own keys.
+    if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
+    const sentences = cursorSentences(turnsRef.current);
+    const current = sentences.find((s) => s.utteranceId === cursorRef.current) ?? null;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const next = moveCursor(sentences, cursorRef.current, e.key === 'ArrowUp' ? -1 : 1, newestInView());
+      if (!next) return;
+      e.preventDefault();
+      goToSentence(next);
+    } else if (current && (e.key === 'Enter' || e.key === 'e' || e.key === 'E') && !e.shiftKey) {
+      e.preventDefault();
+      explainWhenRendered(current);
+    } else if (current && (e.key === 't' || e.key === 'T') && !e.shiftKey) {
+      e.preventDefault();
+      // The turn's own button: the same path as a click on it, and nothing happens for a turn that has none.
+      sentenceElement(current.utteranceId)?.closest('[data-testid=turn]')?.querySelector<HTMLButtonElement>('[data-testid=translate-button]')?.click();
+    } else if (cursorRef.current !== null && e.key === 'Escape') {
+      // Escape leaves the cursor and nothing else (an open explanation took the Escape before this one).
+      e.preventDefault();
+      e.stopPropagation();
+      setCursor(null);
+      setSpoken('');
+    }
+  };
+
+  // The global "explain the latest sentence" hotkey: the newest finished sentence, wherever the list is.
+  const explainLatest = props.explainLatest;
+  useEffect(() => {
+    if (explainLatest === undefined || explainLatest === 0) return;
+    const newest = cursorSentences(turnsRef.current).at(-1);
+    if (!newest) return;
+    scrollRef.current?.focus({ preventScroll: true });
+    goToSentence(newest);
+    explainWhenRendered(newest);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new request is the only trigger
+  }, [explainLatest]);
+  /* ---- end M4 ---- */
+
   if (turns.length === 0) {
     return <div className="captions-empty">{empty}</div>;
   }
@@ -344,6 +478,11 @@ export function CaptionList(props: Props): React.JSX.Element {
         tabIndex={0}
         onScroll={onScroll}
         onWheel={onWheel}
+        // M4: sentence by sentence from the keyboard.
+        onKeyDown={onListKeyDown}
+        aria-describedby={hintId}
+        aria-keyshortcuts="ArrowUp ArrowDown Enter T Escape"
+        data-cursor={cursor ?? undefined}
       >
         <div ref={sizerRef} className="captions-sizer" style={{ height: virtualizer.getTotalSize() }}>
           <div ref={windowRef} className="captions-window" style={{ transform: `translateY(${items[0]?.start ?? 0}px)` }}>
@@ -387,6 +526,13 @@ export function CaptionList(props: Props): React.JSX.Element {
         {/* Empty room kept under the last line after a turn got shorter (lib/followAnchor.ts). */}
         <div ref={slackRef} className="captions-slack" aria-hidden="true" style={{ height: 0 }} />
       </div>
+      {/* M4: how to use the list from the keyboard, and the sentence the cursor is on, for a screen reader. */}
+      <p id={hintId} className="visually-hidden">
+        Up and Down arrows move from sentence to sentence. {assistant ? 'Enter explains the sentence. ' : ''}T shows its turn in your language or in the original. Escape leaves.
+      </p>
+      <p className="visually-hidden" role="status" aria-live="polite" data-testid="cursor-sentence">
+        {spoken}
+      </p>
       {paused && (
         <button
           type="button"

@@ -126,6 +126,13 @@ export type KeyPointsState = {
    * A consumer ignores it.
    */
   cursor?: { through: number; seq: number };
+  /**
+   * M4: set on a state that is a rendering of the key points in another
+   * language (the panel's switch to the meeting's language): the language it
+   * was made from, and per item id a fingerprint of the text it was made from.
+   * Bookkeeping of the main process, like `cursor`; a consumer ignores it.
+   */
+  rendering?: { from: LangCode; of: Record<string, string> };
 };
 
 /* ---- M3-H: rolling key points and "Catch me up" ---- */
@@ -137,7 +144,19 @@ export type KeyPointsSnapshot = {
   updatedAt: number;
   /** Finalized sentences said after the state was last updated (0 = up to date). */
   behind: number;
+  /**
+   * M4: the language the meeting was held in, when it differs from the reader's
+   * (`sameLang`): the panel then offers the key points in that language too.
+   * null or absent: no switch.
+   */
+  meetingLang?: LangCode | null;
+  /** M4: which of the two this snapshot is. Absent: the reader's language. */
+  view?: KeyPointsViewKind;
 };
+
+/** M4: the key points as summarized in the reader's language, or their rendering in the meeting's language. */
+export type KeyPointsViewKind = 'preferred' | 'meeting';
+export const KEY_POINTS_VIEW_KINDS = ['preferred', 'meeting'] as const satisfies readonly KeyPointsViewKind[];
 
 /** One line of a catch-up summary, with the sentences it is based on. */
 export type CatchUpBullet = { text: string; sourceUtteranceIds: UtteranceId[] };

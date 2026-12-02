@@ -200,7 +200,16 @@ export function AssistantLayer({ preferredLang, children }: Props): React.JSX.El
     };
   }, [isOpen, close, reposition]);
 
-  const value = useMemo<AssistantContextValue>(() => ({ sentenceClicked, cancelSentenceClick }), [sentenceClicked, cancelSentenceClick]);
+  /* ---- M4: explain from the keyboard ---- */
+  const explainSentence = useCallback<NonNullable<AssistantContextValue['explainSentence']>>(
+    ({ element, meetingId, utteranceId }) => {
+      cancelSentenceClick();
+      open({ element, range: null, meetingId, utteranceId, selection: '', label: (element.textContent ?? '').trim() });
+    },
+    [cancelSentenceClick, open],
+  );
+  /* ---- end M4 ---- */
+  const value = useMemo<AssistantContextValue>(() => ({ sentenceClicked, cancelSentenceClick, explainSentence }), [sentenceClicked, cancelSentenceClick, explainSentence]);
   const retry = (): void => {
     if (!state.open || !anchor.current) return;
     open({ element: anchor.current.element, range: anchor.current.range, meetingId: state.meetingId, utteranceId: state.utteranceId, selection: state.selection, label: state.label });
@@ -227,7 +236,10 @@ export function AssistantLayer({ preferredLang, children }: Props): React.JSX.El
           ref={popoverRef}
           className="explain-popover"
           role="dialog"
-          aria-label="Explanation"
+          aria-modal="false"
+          // M4: named by what is explained and described by the explanation, so a screen reader reads both when it opens.
+          aria-label={`Explanation of: ${state.label.length > 80 ? `${state.label.slice(0, 79)}…` : state.label}`}
+          aria-describedby="explain-popover-text"
           data-testid="explain-popover"
           data-status={state.status}
           data-side={place?.side}
@@ -242,17 +254,18 @@ export function AssistantLayer({ preferredLang, children }: Props): React.JSX.El
             </button>
           </div>
           {state.status === 'error' ? (
-            <p className="explain-text explain-error" role="alert">
+            <p className="explain-text explain-error" role="alert" id="explain-popover-text">
               {state.error}{' '}
               <button type="button" className="turn-retry" onClick={retry}>
                 Try again
               </button>
             </p>
           ) : (
-            <p className="explain-text" lang={state.lang} aria-busy={state.status !== 'done' || undefined} aria-live="polite">
+            <p className="explain-text" id="explain-popover-text" lang={state.lang} aria-busy={state.status !== 'done' || undefined} aria-live="polite">
               {state.text === '' ? <span className="explain-loading">Explaining…</span> : state.text}
             </p>
           )}
+          <span className="visually-hidden">Press Escape to close the explanation.</span>
         </div>
       )}
     </AssistantContext.Provider>

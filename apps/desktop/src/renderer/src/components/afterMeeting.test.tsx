@@ -141,6 +141,7 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       openKeyPoints: vi.fn(async () => null),
       closeKeyPoints: vi.fn(async () => undefined),
       refreshKeyPoints: vi.fn(async () => undefined),
+      setKeyPointsView: vi.fn(async (_req: { meetingId: string; view: 'preferred' | 'meeting' }) => null),
       catchUp: vi.fn(async () => ({ requestId: 'c1' })),
       cancelCatchUp: vi.fn(async () => undefined),
       setOverlayCardHeight: vi.fn(async () => undefined),

@@ -59,6 +59,8 @@ export type Shell = {
   };
   /** Brings the full window to the front on a view (used by the overlay's error message). */
   showMainWindowAt(view: MainWindowView): void;
+  /** M4: brings the full window to the front on the live captions and has it explain the sentence that was just said. */
+  explainLatestSentence(): void;
   /** Call with every session snapshot the controller broadcasts. */
   sessionChanged(session: SessionSnapshot): void;
   /** Call after settings were changed: applies them and tells every window. */
@@ -209,6 +211,12 @@ export function createShell(deps: ShellDeps): Shell {
       const action = view === 'settings' ? 'open-settings' : 'open-live';
       if (win.webContents.isLoading()) win.webContents.once('did-finish-load', () => win.webContents.send(IPC_MENU_CHANNEL, action));
       else win.webContents.send(IPC_MENU_CHANNEL, action);
+    },
+    explainLatestSentence: () => {
+      const win = showMainWindow();
+      const send = (): void => win.webContents.send(IPC_MENU_CHANNEL, 'explain-latest');
+      if (win.webContents.isLoading()) win.webContents.once('did-finish-load', send);
+      else send();
     },
     sessionChanged: (next) => {
       session = next;

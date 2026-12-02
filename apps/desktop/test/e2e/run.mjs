@@ -845,8 +845,8 @@ try {
     const registered = status.filter((s) => s.state === 'registered').map((s) => s.action);
     // Another running app may already hold a default; that is reported, not an error.
     // Five actions since M3: "Catch me up" (H) and the bookmark shortcut (After the meeting) are both available.
-    assert(status.length === 5 && status.some((s) => s.action === 'bookmark') && status.some((s) => s.action === 'catchUp'), JSON.stringify(status));
-    assert(status.every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
+    assert(status.length === 6 && status.some((s) => s.action === 'bookmark') && status.some((s) => s.action === 'catchUp') && status.find((s) => s.action === 'explainLatest').state === 'disabled', JSON.stringify(status)); // M4: the sixth is optional and unset
+    assert(status.filter((s) => s.action !== 'explainLatest').every((s) => ['registered', 'unavailable'].includes(s.state)), JSON.stringify(status));
     assert((await main.page(`return ${JSON.stringify(registered)}.length === [${"'Control+Alt+S','Control+Alt+O','Control+Alt+T','Control+Alt+C','Control+Alt+B'"}].filter((a) => E.globalShortcut.isRegistered(a)).length;`)), 'globalShortcut disagrees with the reported status');
     const conflict = await page(`const h = (await ${api}.settings.get()).settings.hotkeys;
       try { await ${api}.settings.set({ hotkeys: { ...h, toggleOverlay: h.toggleSession } }); return 'accepted'; } catch (e) { return e.message; }`);
@@ -1716,6 +1716,178 @@ try {
     assert(offered === 0, '"This is me" is offered in an online meeting');
     assert(/always "Me"/.test(refused), `speaker.setSelf in an online meeting: ${refused}`);
     await page(`await ${api}.glossary.import({ text: '', mode: 'replace' });`);
+  });
+
+  /* ------------------------------------------------ M4 workstream C */
+  const mixed = join(root, 'fixtures/replay/mixed-language.jsonl');
+  const renderingLog = () => insightsLog().filter((e) => e.reason === 'meeting-language');
+  const kpTexts = `[...document.querySelectorAll('.kp-item')].map((li) => ({ id: li.dataset.itemId, text: (li.querySelector('.kp-link, .kp-text') ?? li).textContent }))`;
+  /** A key press on the caption list, as a DOM event (the window may be covered, and the list reads `key` only). */
+  const key = (k, init = '') => page(`const list = document.querySelector('.captions-scroll'); list.focus({ preventScroll: true });
+    return list.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true, cancelable: true ${init} }));`);
+
+  await check('M4 key points in the meeting\'s language: the switch translates the same items once, on demand, caches them, and a saved meeting has it too', async () => {
+    const meetingId = await startInsightsRun(20);
+    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
+    await until(`return (await ${api}.session.getState()).status === 'idle' && document.querySelectorAll('.kp-item').length >= 3
+      && document.querySelector('[data-testid=key-points-panel]').dataset.updating === 'false';`, 'the key points of the finished replay', 40000);
+    const before = renderingLog().length;
+    const mine = await page(`return { items: ${kpTexts}, lang: document.querySelector('[data-testid=key-points-panel]').dataset.lang,
+      options: [...document.querySelectorAll('[data-testid=key-points-language] button')].map((b) => [b.textContent, b.getAttribute('aria-pressed'), b.getAttribute('aria-label')]),
+      stored: (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints };`);
+    assert(JSON.stringify(mine.options) === JSON.stringify([['中', 'true', 'Simplified Chinese (my language)'], ['EN', 'false', "English (the meeting's language)"]]), `the switch: ${JSON.stringify(mine.options)}`);
+    assert(mine.lang === 'zh-Hans' && mine.stored.meetingLang === 'en' && mine.items.every((i) => i.text.startsWith('⟦zh-Hans⟧')), JSON.stringify(mine));
+
+    // Switch: one translation request for all items; same ids in the same order; sources kept.
+    await page(`document.querySelector('[data-testid=key-points-language] [data-view=meeting]').click(); return true;`);
+    await until(`return document.querySelector('[data-testid=key-points-panel]').dataset.lang === 'en' && document.querySelector('[data-testid=key-points-panel]').dataset.updating === 'false';`, 'the key points in English');
+    const theirs = await page(`return { items: ${kpTexts}, listLang: document.querySelector('[data-testid=key-points-lists]').lang, fresh: document.querySelectorAll('.kp-item[data-fresh=true]').length,
+      links: document.querySelectorAll('.kp-item .kp-link').length, pressed: document.querySelector('[data-testid=key-points-language] [data-view=meeting]').getAttribute('aria-pressed') };`);
+    assert(JSON.stringify(theirs.items.map((i) => i.id)) === JSON.stringify(mine.items.map((i) => i.id)), `ids changed: ${JSON.stringify(theirs.items.map((i) => i.id))}`);
+    assert(theirs.items.every((i, n) => i.text === '⟦en⟧ ' + mine.items[n].text) && theirs.listLang === 'en' && theirs.fresh === 0 && theirs.links === theirs.items.length && theirs.pressed === 'true', JSON.stringify(theirs));
+    const log = renderingLog().slice(before);
+    assert(log.length === 1 && log[0].outcome === 'ok' && log[0].requests === 1 && log[0].lang === 'en' && log[0].sentences >= mine.items.length, `one translation request: ${JSON.stringify(log)}`);
+    // An item still opens its source sentence.
+    await page(`document.querySelector('.kp-item .kp-link').click(); return true;`);
+    await until(`return !!document.querySelector('.sentence-focus');`, 'the source sentence of a translated item');
+
+    // Back and forth: both are stored, nothing is asked again; my own key points were not touched.
+    await page(`document.querySelector('[data-testid=key-points-language] [data-view=preferred]').click(); return true;`);
+    await until(`return document.querySelector('[data-testid=key-points-panel]').dataset.lang === 'zh-Hans';`, 'my language again');
+    assert(JSON.stringify(await page(`return ${kpTexts};`)) === JSON.stringify(mine.items), 'my key points changed');
+    await page(`document.querySelector('[data-testid=key-points-language] [data-view=meeting]').click(); return true;`);
+    await until(`return document.querySelector('[data-testid=key-points-panel]').dataset.lang === 'en';`, 'English again');
+    await sleep(400);
+    assert(renderingLog().length === before + 1, `the stored rendering was translated again: ${JSON.stringify(renderingLog().slice(before))}`);
+    assert(insightsLog().filter((e) => e.kind === 'key-points' && e.reason !== 'meeting-language' && e.lang !== 'zh-Hans').length === 0, 'the summarizer ran in the second language');
+
+    // The saved meeting: the switch is there and shows the stored rendering without a request.
+    await page(`[...document.querySelectorAll('.tab')].find((b) => b.textContent === 'Meetings').click(); return true;`);
+    await until(`return document.querySelectorAll('[data-testid=meeting-item] .meeting-open').length > 0;`, 'the meetings list');
+    await page(`document.querySelector('[data-testid=meeting-item] .meeting-open').click(); return true;`);
+    await until(`return !!document.querySelector('.transcript-page [data-testid=side-tab-keyPoints]') && ${sentences} > 0;`, 'the saved transcript');
+    await page(`document.querySelector('.transcript-page [data-testid=side-tab-keyPoints]').click(); return true;`);
+    await until(`return !!document.querySelector('[data-testid=key-points-language]');`, 'the switch in the saved meeting');
+    await page(`document.querySelector('[data-testid=key-points-language] [data-view=meeting]').click(); return true;`);
+    await until(`return document.querySelector('[data-testid=key-points-panel]').dataset.lang === 'en' && document.querySelectorAll('.kp-item').length > 0;`, 'the stored English key points');
+    await sleep(300);
+    assert(renderingLog().length === before + 1, 'opening the saved meeting in English asked the model again');
+  });
+
+  await check('M4 keyboard: arrows move a cursor between sentences, Enter explains, T translates the turn, Escape leaves; the hotkey explains the latest sentence; a click still works', async () => {
+    await startInsightsRun(20);
+    await until(`return (await ${api}.session.getState()).status === 'idle';`, 'the replay to end', 40000);
+    const state = `(() => { const c = document.querySelector('.sentence-cursor'); const list = document.querySelector('.captions-scroll');
+      return { cursor: c?.dataset.utteranceId ?? null, count: document.querySelectorAll('.sentence-cursor').length, top: Math.round(list.scrollTop), popover: !!document.querySelector('[data-testid=explain-popover]'),
+        spoken: document.querySelector('[data-testid=cursor-sentence]').textContent, view: document.querySelector('.tab[aria-current=page]')?.textContent, focused: document.activeElement === list }; })()`;
+    const all = await page(`return (await ${api}.meetings.get((await ${api}.meetings.list())[0].id)).turns.flatMap((t) => t.utterances.map((u) => ({ id: u.id, text: u.text, turn: t.id })));`);
+    await page(`const list = document.querySelector('.captions-scroll'); list.scrollTop = list.scrollHeight; return true;`);
+    const start = await page(`return ${state};`);
+    assert(start.cursor === null && /Up and Down arrows/.test(await page(`return document.getElementById(document.querySelector('.captions-scroll').getAttribute('aria-describedby')).textContent;`)), JSON.stringify(start));
+
+    // The first press marks the newest sentence without scrolling.
+    assert((await key('ArrowUp')) === false, 'the list did not take the arrow key');
+    const first = await page(`return ${state};`);
+    assert(first.cursor === all.at(-1).id && first.count === 1 && first.top === start.top && first.spoken.endsWith(all.at(-1).text) && first.focused, JSON.stringify({ first, last: all.at(-1) }));
+    for (let i = 0; i < 3; i++) await key('ArrowUp');
+    const moved = await page(`return ${state};`);
+    assert(moved.cursor === all.at(-4).id && moved.count === 1, JSON.stringify(moved));
+    const visible = await page(`const r = document.querySelector('.sentence-cursor').getBoundingClientRect(); const v = document.querySelector('.captions-scroll').getBoundingClientRect(); return r.top >= v.top - 1 && r.bottom <= v.bottom + 1;`);
+    assert(visible, 'the sentence under the cursor is not in view');
+
+    // Enter explains it, at once, in the popover, named for a screen reader.
+    await key('Enter');
+    await until(`return document.querySelector('[data-testid=explain-popover]')?.dataset.status === 'done';`, 'the explanation');
+    const explained = await page(`const p = document.querySelector('[data-testid=explain-popover]'); return { text: p.querySelector('.explain-text').textContent, label: p.getAttribute('aria-label'), by: document.getElementById(p.getAttribute('aria-describedby'))?.textContent };`);
+    assert(explained.text === '⟦explain sentence⟧ ' + all.at(-4).text && explained.label.startsWith('Explanation of: ' + all.at(-4).text.slice(0, 30)) && explained.by === explained.text, JSON.stringify(explained));
+    // Escape closes the explanation and keeps the cursor; the next Escape leaves the cursor; the page never went back.
+    await page(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true;`);
+    await until(`return !document.querySelector('[data-testid=explain-popover]');`, 'the explanation to close');
+    assert((await page(`return ${state};`)).cursor === all.at(-4).id, 'closing the explanation lost the cursor');
+
+    // T shows the sentence's turn in my language through its own button, and again brings the original back.
+    const turnId = all.at(-4).turn;
+    await key('t');
+    await until(`return document.querySelector('[data-turn-id="${turnId}"]')?.dataset.display === 'preferred' && document.querySelector('[data-turn-id="${turnId}"] .sentence').textContent.includes('⟦zh-Hans⟧');`, 'the turn in my language');
+    await key('t');
+    await until(`return document.querySelector('[data-turn-id="${turnId}"]')?.dataset.display === 'source';`, 'the original again');
+
+    assert((await key('Escape')) === false, 'Escape was not taken by the list');
+    const left = await page(`return ${state};`);
+    assert(left.cursor === null && left.spoken === '' && left.view === 'Live', JSON.stringify(left));
+
+    // The mouse is as before: a click explains after its short wait and sets no cursor.
+    await page(`const s = [...document.querySelectorAll('.sentence[data-utterance-id]')].at(-1); s.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); return true;`);
+    await until(`return document.querySelector('[data-testid=explain-popover]')?.dataset.status === 'done';`, 'the explanation after a click');
+    assert((await page(`return ${state};`)).cursor === null, 'a click set the keyboard cursor');
+    await page(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true;`);
+    await until(`return !document.querySelector('[data-testid=explain-popover]');`, 'the explanation to close');
+
+    // The optional global hotkey: unset by default, and what it does when pressed.
+    const hotkey = await main.page(`const h = T.describe().hotkeys.find((x) => x.action === 'explainLatest'); return h;`);
+    assert(hotkey.state === 'disabled' && hotkey.accelerator === null, JSON.stringify(hotkey));
+    await page(`[...document.querySelectorAll('.tab')].find((b) => b.textContent === 'Meetings').click(); return true;`);
+    await main.page(`T.simulate({ hotkey: 'explainLatest' }); return true;`);
+    await until(`return document.querySelector('[data-testid=explain-popover]')?.dataset.status === 'done';`, 'the explanation from the hotkey');
+    const fromHotkey = await page(`return { ...${state}, text: document.querySelector('[data-testid=explain-popover] .explain-text').textContent };`);
+    assert(fromHotkey.view === 'Live' && fromHotkey.cursor === all.at(-1).id && fromHotkey.text === '⟦explain sentence⟧ ' + all.at(-1).text, JSON.stringify(fromHotkey));
+    await page(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true;`);
+  });
+
+  await check('M4 search: notes and key points are found too (also by two Chinese characters), grouped by kind; a notes hit opens the notes, a key-point hit opens its source sentence', async () => {
+    await relaunch({ NOTE_TAKER_REPLAY: mixed, NOTE_TAKER_REPLAY_SPEED: '3' });
+    await page(`await ${api}.settings.set({ preferredLang: 'zh-Hans', keyPointsBackground: false });`);
+    await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening' && ${sentences} >= 1;`, 'the replay to be under way', 40000);
+    const meetingId = await page(`return (await ${api}.session.getState()).meetingId;`);
+    // Key points are made at Stop because the panel is open; notes are asked for (a replay writes none by itself).
+    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
+    await until(`return (await ${api}.session.getState()).status === 'idle' && (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints?.behind === 0;`, 'the key points at Stop', 40000);
+    await page(`await ${api}.notes.generate({ meetingId: ${JSON.stringify(meetingId)}, lang: 'zh-Hans' }); return true;`);
+    await until(`return (await ${api}.notes.get(${JSON.stringify(meetingId)})).entries.some((e) => e.state === 'done');`, 'the notes');
+    const stored = await page(`const k = (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints.state; return [...Object.values(k.speakers).flatMap((v) => v.points), ...k.decisions, ...k.actionItems].map((i) => ({ text: i.text, source: i.sourceUtteranceIds[0] }));`);
+    const chinese = stored.find((i) => /客户/.test(i.text));
+    assert(chinese, `no key point from a Chinese sentence: ${JSON.stringify(stored)}`);
+
+    const search = async (query) => {
+      await page(`[...document.querySelectorAll('.tab')].find((b) => b.textContent === 'Meetings').click(); return true;`);
+      await until(`return !!document.querySelector('input[type=search]');`, 'the search box');
+      await page(`const input = document.querySelector('input[type=search]'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        set.call(input, ${JSON.stringify(query)}); input.dispatchEvent(new Event('input', { bubbles: true })); return true;`);
+      await until(`const s = document.querySelector('.search-summary'); return (!!s || !!document.querySelector('[data-testid=search-empty]')) && !/Searching/.test(document.body.textContent) && document.querySelector('input[type=search]').value === ${JSON.stringify(query)};`, `results for ${query}`);
+      await sleep(350);
+      return page(`const g = [...document.querySelectorAll('[data-testid=search-group]')].find((el) => el.querySelector('[data-testid=search-keypoint], [data-testid=search-notes]')) ?? document.querySelector('[data-testid=search-group]');
+        return { summary: document.querySelector('.search-summary')?.textContent ?? '', kinds: g ? [...g.querySelectorAll('.search-kind')].map((h) => h.textContent) : [],
+          sentences: g ? g.querySelectorAll('[data-testid=search-snippet]').length : 0,
+          keyPoints: g ? [...g.querySelectorAll('[data-testid=search-keypoint]')].map((b) => ({ meta: b.querySelector('.search-snippet-meta').textContent, text: b.querySelector('.search-snippet-text').textContent, marks: [...b.querySelectorAll('mark')].map((m) => m.textContent) })) : [],
+          notes: g ? [...g.querySelectorAll('[data-testid=search-notes]')].map((b) => ({ text: b.textContent, marks: [...b.querySelectorAll('mark')].map((m) => m.textContent) })) : [] };`);
+    };
+
+    // Two Chinese characters: in what was said and in the key point made from it.
+    const two = await search('客户');
+    assert(two.sentences >= 1 && two.keyPoints.length >= 1 && two.keyPoints[0].marks.includes('客户') && /key point/.test(two.summary), `客户: ${JSON.stringify(two)}`);
+    assert(JSON.stringify(two.kinds) === JSON.stringify(['In the transcript', 'In the key points']), `kinds: ${JSON.stringify(two.kinds)}`);
+    // Only in the notes (the fake notes' own wording): the meeting is found through them alone.
+    const notes = await search('decision was recorded');
+    assert(notes.notes.length === 1 && notes.notes[0].marks.join(' ').toLowerCase() === 'decision was recorded' && notes.sentences === 0 && /1 line of notes/.test(notes.summary), `notes: ${JSON.stringify(notes)}`);
+    assert(!/\(#u-|\]\(/.test(notes.notes[0].text), `a citation link leaked into the result: ${notes.notes[0].text}`);
+    const one = await search('客');
+    assert(one.sentences + one.keyPoints.length >= 1, `one character: ${JSON.stringify(one)}`);
+
+    // A notes hit opens the notes of that meeting.
+    await search('decision was recorded');
+    await page(`document.querySelector('[data-testid=search-notes]').click(); return true;`);
+    await until(`return document.querySelector('[data-testid=notes]')?.dataset.state === 'done' && /decision was recorded/i.test(document.querySelector('[data-testid=notes]').textContent);`, 'the notes view');
+    // A key-point hit opens the transcript at the sentence it came from.
+    await search('客户');
+    await page(`document.querySelector('[data-testid=search-keypoint]').click(); return true;`);
+    await until(`return !!document.querySelector('.sentence-focus');`, 'the source sentence of the key point');
+    const opened = await page(`return document.querySelector('.sentence-focus').dataset.utteranceId;`);
+    assert(opened === chinese.source, `opened ${opened}, expected ${chinese.source}`);
+
+    // Deleting the meeting removes it from the results.
+    await page(`await ${api}.meetings.delete(${JSON.stringify(meetingId)}); return true;`);
+    const gone = await page(`return (await ${api}.search.meetings({ query: 'decision was recorded' })).groups.some((g) => g.meeting.id === ${JSON.stringify(meetingId)});`);
+    assert(!gone, 'a deleted meeting is still found through its notes');
   });
 } finally {
   full.close();

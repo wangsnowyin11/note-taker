@@ -12,7 +12,7 @@ import type { TranscriptLine } from '../store';
 import { describeLang } from '../translation/prompt';
 import { punctuationNote } from '../translation/punctuation';
 import { CATCH_UP } from './config';
-import { GLOSSARY_RULE, glossaryBlock, type PromptGlossaryEntry } from '../llm/promptContext';
+import { GLOSSARY_RULE, termsBlock, type PromptTerms } from '../llm/promptContext';
 import { speakerAliases, transcriptLine } from './keyPointsPrompt';
 import { noTags, oneLine, tidyPunctuation } from './text';
 
@@ -80,8 +80,8 @@ export function buildCatchUpPrompt(input: {
   keyPoints: KeyPointsState | null;
   lang: LangCode;
   minutes: number;
-  /** Terms the user defined (M4); see `meetingGlossary`. */
-  glossary?: readonly PromptGlossaryEntry[];
+  /** The user's glossary and the meeting's own wording (M4), from `promptTerms`. */
+  terms?: PromptTerms;
 }): CatchUpPrompt {
   const { lines, partials, speakers, keyPoints, lang, minutes } = input;
   const { aliasOf, lines: speakerLines } = speakerAliases(speakers, [
@@ -94,7 +94,7 @@ export function buildCatchUpPrompt(input: {
     '<speakers>',
     ...speakerLines,
     '</speakers>',
-    ...glossaryBlock(input.glossary ?? []),
+    ...termsBlock(input.terms),
     ...(context.length > 0 ? ['<background>', ...context, '</background>'] : []),
     `<recent_transcript minutes="${minutes}" write_in="${lang}">`,
     ...lines.map((line, i) => transcriptLine(i + 1, aliasOf.get(line.speakerKey)!, line)),

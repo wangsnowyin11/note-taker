@@ -11,8 +11,8 @@ type Props = {
   activeMeetingId: MeetingId | null;
   /** Mode of the session in progress, which says whether the active meeting is a replay. */
   activeMode?: SessionMode | null;
-  /** `target`: a sentence to open the transcript at (a search result). */
-  onOpen: (id: MeetingId, target?: { utteranceId: string }) => void;
+  /** `target`: a sentence to open the transcript at (a search result), or (M4) the notes tab for a match in the notes. */
+  onOpen: (id: MeetingId, target?: { utteranceId?: string; tab?: 'notes' }) => void;
 };
 
 export function meetingDuration(meeting: Meeting, isActive: boolean): string {
@@ -262,10 +262,16 @@ function SearchResultsList({ results, query, activeMeetingId, activeMode, onOpen
   if (!results || results.query !== query) return <p className="muted">Searching…</p>;
   if (results.groups.length === 0) return <p className="muted" data-testid="search-empty">No meeting mentions “{query}”.</p>;
   const total = results.groups.reduce((n, g) => n + g.totalHits, 0);
+  // M4: matches in notes and key points are counted apart, so the sentence count stays what it was.
+  const inNotes = results.groups.reduce((n, g) => n + (g.totalNotesHits ?? 0), 0);
+  const inKeyPoints = results.groups.reduce((n, g) => n + (g.totalKeyPointHits ?? 0), 0);
   return (
     <div data-testid="search-results">
       <p className="muted search-summary" role="status">
-        {total} {total === 1 ? 'sentence' : 'sentences'} in {results.groups.length} {results.groups.length === 1 ? 'meeting' : 'meetings'}
+        {total} {total === 1 ? 'sentence' : 'sentences'}
+        {inNotes > 0 ? `, ${inNotes} ${inNotes === 1 ? 'line' : 'lines'} of notes` : ''}
+        {inKeyPoints > 0 ? `, ${inKeyPoints} ${inKeyPoints === 1 ? 'key point' : 'key points'}` : ''} in {results.groups.length}{' '}
+        {results.groups.length === 1 ? 'meeting' : 'meetings'}
         {results.truncated ? ' (the newest meetings are shown)' : ''}
       </p>
       <ul className="meeting-list search-list">
@@ -282,6 +288,8 @@ function SearchResultsList({ results, query, activeMeetingId, activeMode, onOpen
                 </span>
                 <MeetingKind meeting={group.meeting} mode={isActive ? activeMode : null} />
               </button>
+              {/* M4: results are grouped by where they were found; the label shows only when there is more than one kind. */}
+              {group.snippets.length > 0 && (group.notes?.length || group.keyPoints?.length) ? <h3 className="search-kind">In the transcript</h3> : null}
               {group.snippets.map((snippet) => (
                 <button
                   key={`${snippet.utteranceId}:${snippet.kind}:${snippet.lang}`}
@@ -304,6 +312,55 @@ function SearchResultsList({ results, query, activeMeetingId, activeMode, onOpen
                   and {group.totalHits - group.snippets.length} more in this meeting
                 </p>
               )}
+              {/* ---- M4: matches in the key points (open at the source sentence) and in the notes (open the notes) ---- */}
+              {group.keyPoints && group.keyPoints.length > 0 && (
+                <>
+                  <h3 className="search-kind">In the key points</h3>
+                  {group.keyPoints.map((hit, i) => (
+                    <button
+                      key={`kp:${i}`}
+                      type="button"
+                      className="search-snippet"
+                      data-testid="search-keypoint"
+                      title={hit.utteranceId ? 'Open the transcript where this was said' : 'Open the meeting'}
+                      onClick={() => onOpen(group.meeting.id, hit.utteranceId ? { utteranceId: hit.utteranceId } : undefined)}
+                    >
+                      <span className="search-snippet-meta">
+                        {hit.section === 'decision' ? 'Decision' : hit.section === 'action' ? `Action item${hit.speaker ? ` · ${hit.speaker}` : ''}` : (hit.speaker ?? 'Key point')}
+                      </span>
+                      <span className="search-snippet-text" lang={hit.lang}>
+                        <Highlighted text={hit.text} ranges={hit.ranges} />
+                      </span>
+                    </button>
+                  ))}
+                  {(group.totalKeyPointHits ?? 0) > group.keyPoints.length && (
+                    <p className="muted search-more">and {(group.totalKeyPointHits ?? 0) - group.keyPoints.length} more key points</p>
+                  )}
+                </>
+              )}
+              {group.notes && group.notes.length > 0 && (
+                <>
+                  <h3 className="search-kind">In the notes</h3>
+                  {group.notes.map((hit, i) => (
+                    <button
+                      key={`notes:${i}`}
+                      type="button"
+                      className="search-snippet"
+                      data-testid="search-notes"
+                      title="Open the notes of this meeting"
+                      onClick={() => onOpen(group.meeting.id, { tab: 'notes' })}
+                    >
+                      <span className="search-snippet-text" lang={hit.lang}>
+                        <Highlighted text={hit.text} ranges={hit.ranges} />
+                      </span>
+                    </button>
+                  ))}
+                  {(group.totalNotesHits ?? 0) > group.notes.length && (
+                    <p className="muted search-more">and {(group.totalNotesHits ?? 0) - group.notes.length} more lines in the notes</p>
+                  )}
+                </>
+              )}
+              {/* ---- end M4 ---- */}
             </li>
           );
         })}

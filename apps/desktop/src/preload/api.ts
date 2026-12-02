@@ -137,6 +137,7 @@ export function createApi(ipc: Pick<IpcRenderer, 'invoke' | 'on' | 'removeListen
       openKeyPoints: (meetingId) => call('keypoints.open', meetingId),
       closeKeyPoints: (meetingId) => call('keypoints.close', meetingId),
       refreshKeyPoints: (meetingId) => call('keypoints.refresh', meetingId),
+      setKeyPointsView: (req) => call('keypoints.setView', req),
       catchUp: (req) => call('catchup.request', req),
       cancelCatchUp: (meetingId) => call('catchup.cancel', meetingId),
       setOverlayCardHeight: (height) => call('overlay.setCardHeight', height),

@@ -85,7 +85,7 @@ describe('shared helpers', () => {
 describe('store: what M3 added', () => {
   it('is at the newest schema, and a version 2 database gains the new columns without losing rows', () => {
     expect(store.schemaVersion()).toBe(MIGRATIONS.length);
-    expect(MIGRATIONS.length).toBe(5); // 3 is the assistant's tables (main); 4 is this work's two columns; 5 is the M4 glossary's meeting column
+    expect(MIGRATIONS.length).toBe(6); // 3: the assistant tables; 4: after-the-meeting columns; 5: the M4 glossary's meeting column; 6: M4 search rows for notes and key points
   });
 
   it('records how a meeting was produced, and reads older rows as unknown', () => {

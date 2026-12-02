@@ -452,7 +452,7 @@ describe('glossary in prompts', () => {
     // Key points and Catch me up
     const kp = buildKeyPointsRequest({ state: emptyKeyPoints(), lines, speakers, lang: ZH, glossary });
     expect(kp.user).toContain(`S1: 我 (the reader)\nS2: Sarah\nS3: 发言人 3\n</speakers>\n${block}`);
-    const cu = buildCatchUpPrompt({ lines, partials: [], speakers, keyPoints: null, lang: ZH, minutes: 3, glossary });
+    const cu = buildCatchUpPrompt({ lines, partials: [], speakers, keyPoints: null, lang: ZH, minutes: 3, terms: { glossary, wording: [] } });
     expect(cu.user).toContain(`S3: 发言人 3\n</speakers>\n${block}`);
     // Without a glossary there is no empty block.
     expect(buildKeyPointsRequest({ state: emptyKeyPoints(), lines, speakers, lang: ZH }).user).not.toContain('<glossary>');

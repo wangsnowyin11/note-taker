@@ -329,6 +329,11 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'keypoints.open': (raw) => asId(raw, 'meeting id'),
   'keypoints.close': (raw) => asId(raw, 'meeting id'),
   'keypoints.refresh': (raw) => asId(raw, 'meeting id'),
+  'keypoints.setView': (raw) => {
+    const obj = asObject(raw, 'request');
+    if (obj.view !== 'preferred' && obj.view !== 'meeting') fail('view must be "preferred" or "meeting"');
+    return { meetingId: asId(obj.meetingId, 'meetingId'), view: obj.view };
+  },
   'catchup.request': catchUp,
   'catchup.cancel': (raw) => asId(raw, 'meeting id'),
   'overlay.setCardHeight': cardHeight,

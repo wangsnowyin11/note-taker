@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { speakerLabel, type ActionItem, type KeyPoint, type Speaker, type SpeakerKey, type UtteranceId } from '@shared/index';
-import { langName } from '../lib/langs';
+import { speakerLabel, type ActionItem, type KeyPoint, type KeyPointsViewKind, type LangCode, type Speaker, type SpeakerKey, type UtteranceId } from '@shared/index';
+import { langBadge, langName } from '../lib/langs';
 import { speakerColorClass } from '../lib/speakers';
 import { isEmptyKeyPoints, type KeyPointsView } from '../state/insights';
 
@@ -22,6 +22,9 @@ type Props = {
   onRefresh: () => void;
   /** Scrolls the transcript to the sentence an item came from. */
   onShowSource: (utteranceId: UtteranceId) => void;
+  /** M4: the reader's language, and the switch between it and the meeting's. Without them the panel has one language. */
+  preferredLang?: LangCode;
+  onSetView?: (view: KeyPointsViewKind) => void;
 };
 
 const CLOCK = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
@@ -44,16 +47,20 @@ export function agoText(updatedAt: number, now: number): string | null {
  * item never changes the order of the ones already there; an item the latest
  * update added or reworded fades in (`data-fresh`).
  */
-export function KeyPointsPanel({ open, view, speakers, mode, hasTranscript, onRefresh, onShowSource }: Props): React.JSX.Element {
+export function KeyPointsPanel({ open, view, speakers, mode, hasTranscript, onRefresh, onShowSource, preferredLang, onSetView }: Props): React.JSX.Element {
   const { state, updatedAt, updating, error } = view;
   const empty = isEmptyKeyPoints(state);
   const fresh = new Set(view.fresh);
   const lang = view.lang ?? undefined;
 
   return (
-    <div className="key-points" data-open={open} data-testid="key-points-panel" data-updating={updating}>
+    <div className="key-points" data-open={open} data-testid="key-points-panel" data-updating={updating || (view.translating ?? false)} data-showing={view.showing ?? 'preferred'} data-lang={view.lang ?? ''}>
         {open && (
           <>
+            {/* M4: only when the meeting was held in another language than the reader's, and there is something to show. */}
+            {onSetView && preferredLang && view.meetingLang && !empty && (
+              <LanguageSwitch showing={view.showing ?? 'preferred'} preferredLang={preferredLang} meetingLang={view.meetingLang} onSetView={onSetView} />
+            )}
             <UpdatedLine view={view} mode={mode} />
             {error && (
               <div className="kp-error" role="alert" data-testid="key-points-error" data-error-code={error.code}>
@@ -176,9 +183,42 @@ function Item({ item, fresh, onShowSource, children }: ItemProps): React.JSX.Ele
   );
 }
 
+/**
+ * M4: the panel-level switch (PRD 6.3). Two buttons, each labelled like the
+ * translate button of a turn (中 / EN) and named in full for a screen reader.
+ * Switching never re-summarizes: the meeting's language is a translation of
+ * the same items, made the first time it is asked for.
+ */
+function LanguageSwitch(props: { showing: KeyPointsViewKind; preferredLang: LangCode; meetingLang: LangCode; onSetView: (view: KeyPointsViewKind) => void }): React.JSX.Element {
+  const { showing, preferredLang, meetingLang, onSetView } = props;
+  const option = (view: KeyPointsViewKind, lang: LangCode, what: string): React.JSX.Element => (
+    <button
+      type="button"
+      className="kp-lang-option"
+      aria-pressed={showing === view}
+      aria-label={`${langName(lang)} (${what})`}
+      title={`Show the key points in ${langName(lang)} (${what})`}
+      lang={lang}
+      data-view={view}
+      onClick={() => onSetView(view)}
+    >
+      {langBadge(lang)}
+    </button>
+  );
+  return (
+    <div className="kp-lang" role="group" aria-label="Language of the key points" data-testid="key-points-language">
+      {option('preferred', preferredLang, 'my language')}
+      {option('meeting', meetingLang, "the meeting's language")}
+    </div>
+  );
+}
+
 /** "Updated 10:42 · 40 s ago", kept current; says so while an update is running. */
 function UpdatedLine({ view, mode }: { view: KeyPointsView; mode: Props['mode'] }): React.JSX.Element | null {
-  const { updatedAt, updating } = view;
+  const { updatedAt } = view;
+  // M4: translating into the meeting's language is also work in progress, said in its own word.
+  const translating = (view.translating ?? false) || ((view.switching ?? false) && view.showing === 'meeting');
+  const updating = view.updating || translating;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (updatedAt === null || mode !== 'live') return;
@@ -197,7 +237,7 @@ function UpdatedLine({ view, mode }: { view: KeyPointsView; mode: Props['mode'] 
           {ago ? ` · ${ago}` : ''}
         </span>
       )}
-      {updating && <span className="kp-updating">{updatedAt !== null ? ' · ' : ''}Updating…</span>}
+      {updating && <span className="kp-updating">{updatedAt !== null ? ' · ' : ''}{view.updating || !translating ? 'Updating…' : 'Translating…'}</span>}
     </p>
   );
 }
