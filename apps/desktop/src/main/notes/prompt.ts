@@ -13,6 +13,7 @@
  *  - The answer is capped at NOTES_MAX_OUTPUT_TOKENS.
  */
 import type { LangCode } from '@shared/lang';
+import { GLOSSARY_RULE } from '../llm/promptContext';
 
 export const SINGLE_REQUEST_TOKENS = 60_000;
 export const CHUNK_TOKENS = 30_000;
@@ -52,6 +53,8 @@ ${CITATION_RULES}
 
 If a <reader> element is given, the speaker it names is the person these notes are for. Write about that person in the first person, in ${name} (as one writes notes for oneself), also in their heading and as an action-item owner; never leave their transcript label untranslated.
 
+Speakers appear under the names to use for them; someone the user has not named has a numbered label in ${name}, which you write exactly as given. ${GLOSSARY_RULE}
+
 Report only what is in the transcript. Do not add advice, opinions or anything that was not said. Be concrete and brief: the whole of the notes should read in about a minute. Output only the Markdown, with no preface and no closing remark.`;
 }
 
@@ -64,6 +67,8 @@ Write in ${name} (${lang}). Keep names and technical terms as they were said.
 Output plain Markdown bullets under these four "##" headings: Topics, Points by person (prefix each bullet with the speaker's name), Decisions, Action items (owner and deadline if said). Keep every fact that could matter for the final notes; drop small talk.
 
 ${CITATION_RULES}
+
+${GLOSSARY_RULE}
 
 Report only what is in this part. Output only the Markdown.`;
 }
@@ -78,6 +83,8 @@ export type NotesContext = {
   reader: string | null;
   keyPoints: string[];
   bookmarks: string[];
+  /** The `<glossary>` block as lines (M4); empty when the user defined no terms. */
+  glossary?: string[];
 };
 
 function header(context: NotesContext): string {
@@ -86,6 +93,7 @@ function header(context: NotesContext): string {
     `<speakers>${context.speakers.join(', ')}</speakers>`,
   ];
   if (context.reader) parts.push(`<reader speaker=${JSON.stringify(context.reader)} note="the person these notes are for" />`);
+  if (context.glossary && context.glossary.length > 0) parts.push(...context.glossary);
   if (context.keyPoints.length > 0) {
     parts.push(`<key_points_so_far note="taken during the meeting; the transcript is the authority">\n${context.keyPoints.join('\n')}\n</key_points_so_far>`);
   }
@@ -102,7 +110,8 @@ export function notesUserMessage(context: NotesContext, transcript: string): str
 
 /** One part of a long meeting. */
 export function partUserMessage(context: NotesContext, transcript: string, part: number, parts: number): string {
-  return `<meeting title=${JSON.stringify(context.title)} />\n<speakers>${context.speakers.join(', ')}</speakers>\n<transcript part="${part} of ${parts}">\n${transcript}\n</transcript>\nCondense this part.`;
+  const glossary = context.glossary && context.glossary.length > 0 ? `${context.glossary.join('\n')}\n` : '';
+  return `<meeting title=${JSON.stringify(context.title)} />\n<speakers>${context.speakers.join(', ')}</speakers>\n${glossary}<transcript part="${part} of ${parts}">\n${transcript}\n</transcript>\nCondense this part.`;
 }
 
 /** The last request of a long meeting: the notes from the parts' working notes. */

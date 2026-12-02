@@ -149,7 +149,13 @@ export const DEFAULT_CATCH_UP_MINUTES = 2;
 
 /** `id` is set on every bookmark read from the store (added in M3, to edit and remove one). */
 export type Bookmark = { meetingId: MeetingId; atMs: number; label: string; id?: number };
-export type GlossaryEntry = { id: string; term: string; note: string };
+export type GlossaryEntry = {
+  id: string;
+  term: string;
+  note: string;
+  /** M4: set when the entry belongs to one meeting; absent for the global glossary. */
+  meetingId?: MeetingId;
+};
 export type MeetingNotes = { meetingId: MeetingId; lang: LangCode; markdown: string };
 
 export type TurnWithUtterances = Turn & { utterances: Utterance[] };

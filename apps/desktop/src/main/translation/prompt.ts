@@ -5,6 +5,7 @@
  */
 import type { GlossaryEntry } from '@shared/domain';
 import type { LangCode } from '@shared/lang';
+import { glossaryBlock } from '../llm/promptContext';
 import { punctuationNote } from './punctuation';
 
 /** "Simplified Chinese (zh-Hans)". Falls back to the bare code for a tag the runtime does not know. */
@@ -33,7 +34,7 @@ How to translate
 - Numbers, dates, times, amounts, percentages, versions and units must be exact, and are written with digits ("60%", "400 ms", "the 18th" in the form ${target} uses), also when the speaker's number was recognised as words.
 - Use the punctuation marks of ${target} throughout, never those of ${source}.${punctuationNote(targetLang)}
 - If a word is obviously misrecognised and the conversation makes the intended word clear, translate what was meant. Otherwise translate what is written. Never comment on the recognition.
-- If a <glossary> is given, follow it: use the rendering it gives for a term, or keep the term as written when no rendering is given.
+- If a <glossary> is given, follow it: each line is "term" or "term: note", where the note is the user's own explanation of the term or the rendering they want. Use the rendering a note asks for; keep the term as written when the note says to keep it or when there is no note. When a sentence contains a misrecognised form of a glossary term, translate it as that term.
 
 What you receive
 - <context>: what was said just before, for understanding only. Never translate it and never repeat it. A context line may be followed by a line starting with "=>": the translation of it that the reader has already seen. Stay consistent with those: use the same ${target} wording for the same term, name or thing.
@@ -81,9 +82,7 @@ export function translationUserMessage(input: {
       '</context>',
     );
   }
-  if (input.glossary.length > 0) {
-    parts.push('<glossary>', ...input.glossary.map((entry) => (entry.note ? `${oneLine(entry.term)}: ${oneLine(entry.note)}` : oneLine(entry.term))), '</glossary>');
-  }
+  parts.push(...glossaryBlock(input.glossary));
   let speaker: string | null = null;
   input.sentences.forEach((sentence, i) => {
     if (sentence.speaker !== speaker) {

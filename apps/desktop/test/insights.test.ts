@@ -223,7 +223,7 @@ describe('key-points prompt and answer', () => {
 
   it('sends labels and line numbers, never speaker keys or utterance ids; the reader comes first', () => {
     const { req } = request();
-    expect(req.user).toContain('S1: Me (the reader)\nS2: Sarah\nS3: Speaker 2');
+    expect(req.user).toContain('S1: 我 (the reader)\nS2: Sarah\nS3: 发言人 2');
     expect(req.user).toContain(`[2] S2 (en): ${LONG}`);
     expect(req.user).toContain('[4] S1 (en): We agreed to ship reporting first and invoicing later.');
     expect(req.user).toContain(`<new_transcript write_in="${ZH}">`);

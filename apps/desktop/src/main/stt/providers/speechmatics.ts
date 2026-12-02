@@ -61,7 +61,12 @@ export function speechmaticsStartMessage(opts: SttStartOptions): Record<string, 
     transcription.max_delay = 2;
     transcription.conversation_config = { end_of_utterance_silence_trigger: 0.7 };
     // Items longer than 6 words are dropped by the service.
-    const vocab = opts.keyterms.filter((t) => t.trim() && t.trim().split(/\s+/).length <= 6).map((content) => ({ content }));
+    const fits = (text: string): boolean => text.trim() !== '' && text.trim().split(/\s+/).length <= 6;
+    const vocab = opts.keyterms.filter(fits).map((content) => {
+      // The same six-word limit applies to each pronunciation.
+      const sounds = (opts.soundsLike?.[content] ?? []).filter(fits);
+      return sounds.length > 0 ? { content, sounds_like: sounds } : { content };
+    });
     if (vocab.length > 0) transcription.additional_vocab = vocab;
   }
   return {

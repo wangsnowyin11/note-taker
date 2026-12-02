@@ -2198,3 +2198,178 @@ mark {
     display: none;
   }
 }
+
+/* ---- M4 glossary and "this is me" ---- */
+.speaker-me-button {
+  flex: none;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  cursor: pointer;
+  /* Hidden without taking it out of the tab order or changing the row's height. */
+  opacity: 0;
+}
+
+.turn-head:hover .speaker-me-button,
+.speaker-me-button:focus-visible {
+  opacity: 1;
+}
+
+.speaker-me-button:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.glossary-add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0;
+}
+
+.glossary-add .text-input {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.glossary-add .glossary-note {
+  flex: 2 1 220px;
+}
+
+.glossary-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0;
+}
+
+.glossary-chip {
+  padding: 1px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  font-size: 12px;
+}
+
+.glossary-limit {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raised);
+}
+
+.glossary-list,
+.terms-list {
+  list-style: none;
+  margin: 6px 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.glossary-row,
+.terms-list > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  min-width: 0;
+}
+
+.glossary-row + .glossary-row,
+.terms-list > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.glossary-row > .glossary-add {
+  flex: 1;
+  margin: 2px 0;
+}
+
+.glossary-term {
+  flex: none;
+  max-width: 45%;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glossary-note-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glossary-text {
+  margin: 8px 0 4px;
+}
+
+.glossary-text > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.glossary-textarea {
+  display: block;
+  width: 100%;
+  margin: 6px 0;
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  resize: vertical;
+}
+
+.glossary-text-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.meeting-terms {
+  flex: none;
+}
+
+.terms-popover {
+  position: absolute;
+  left: 12px;
+  bottom: calc(100% + 8px);
+  z-index: 5;
+  width: min(420px, calc(100% - 24px));
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 22%);
+}
+
+.terms-popover[hidden] {
+  display: none;
+}
+
+.terms-list {
+  max-height: 180px;
+}
+
+.terms-add {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.terms-add .text-input {
+  flex: 1;
+  min-width: 0;
+}
+/* ---- end M4 glossary ---- */

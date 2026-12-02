@@ -7,6 +7,7 @@ import { app, dialog, ipcMain } from 'electron';
 import { replayFromCommandLine, startLaunchReplay } from './cli';
 import { installMenu } from './devMenu';
 import { createInsightsFake, INSIGHTS_LATENCY_FILE_NAME, InsightsLatencyLog, InsightsService } from './insights';
+import { GlossaryService } from './glossary'; // M4
 import { createCommandHandlers } from './ipc/handlers';
 import { registerCommandHandlers } from './ipc/register';
 import { ASSISTANT_LATENCY_FILE, AssistantService } from './assistant'; // M3 assistant
@@ -87,8 +88,10 @@ async function main(): Promise<void> {
     getDialogParent: getMainWindow,
   });
   /* ---- end "After the meeting" ---- */
+  const glossary = new GlossaryService(store); // M4
   const controller = new SessionController({
     store,
+    sessionKeyterms: (meetingId, requested) => glossary.startSession(meetingId, requested), // M4
     getSettings: () => settings.get(),
     broadcast: (event) => {
       broadcast(event);
@@ -133,7 +136,7 @@ async function main(): Promise<void> {
 
   registerCommandHandlers(
     ipcMain,
-    createCommandHandlers({ controller, store, settings, translation, llm, assistant, shell: ui, insights, afterMeeting: afterMeeting.commands }),
+    createCommandHandlers({ controller, store, settings, translation, llm, assistant, shell: ui, insights, afterMeeting: afterMeeting.commands, glossary }),
     isTrustedSender,
   );
   installMenu(controller, ui);

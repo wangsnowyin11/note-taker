@@ -23,7 +23,8 @@ import type {
   TranslateAllStarted,
   TranslateTurnRequest,
 } from '@shared/commands';
-import { speakerLabel, type MeetingId, type Turn, type TurnId, type UtteranceId } from '@shared/domain';
+import type { MeetingId, Turn, TurnId, UtteranceId } from '@shared/domain';
+import { glossaryIn, meetingGlossary, promptSpeakers } from '../llm/promptContext';
 import type { AppEvent, TranslationProgressEvent } from '@shared/events';
 import { sameLang, type LangCode } from '@shared/lang';
 import type { LlmError } from '@shared/llm';
@@ -392,8 +393,8 @@ export class TranslationService {
     const sent = new Map<UtteranceId, number>();
     let out: Awaited<ReturnType<typeof translateItems>>;
     try {
-      const labels = new Map(store.listSpeakers(meetingId).map((s) => [s.speakerKey, speakerLabel(s)]));
-      const label = (speakerKey: string): string => labels.get(speakerKey) ?? 'Speaker';
+      // Speaker names as the target language shows them (shared with every other Claude feature).
+      const label = promptSpeakers(store.listSpeakers(meetingId), lang).name;
       const items: TranslationItem[] = chunk.map((u) => ({ utterance: u, speaker: label(u.speakerKey) }));
       // Context sentences come with the translation the reader already saw, so wording stays consistent from turn to turn.
       const context = store.listUtterancesBefore(chunk[0]!.id, CONTEXT_SENTENCES).map((u) => {
@@ -407,7 +408,7 @@ export class TranslationService {
         targetLang: lang,
         items,
         context,
-        glossary: this.glossaryFor([...chunk.map((u) => u.text), ...context.map((c) => c.text)]),
+        glossary: this.glossaryFor(meetingId, [...chunk.map((u) => u.text), ...context.map((c) => c.text)]),
         signal,
         onDelta: (item, delta) => {
           onFirstText();
@@ -450,11 +451,9 @@ export class TranslationService {
     return { failed: failedIds, error, requests: out.requests, first: out.first };
   }
 
-  private glossaryFor(texts: readonly string[]): { term: string; note: string }[] {
-    const entries = this.deps.store.listGlossary();
-    if (entries.length === 0) return [];
-    const haystack = texts.join('\n').toLowerCase();
-    return entries.filter((entry) => entry.term.trim() !== '' && haystack.includes(entry.term.trim().toLowerCase())).slice(0, MAX_GLOSSARY_ENTRIES);
+  /** The meeting's and the global glossary entries that occur in these sentences. */
+  private glossaryFor(meetingId: MeetingId, texts: readonly string[]): { term: string; note: string }[] {
+    return glossaryIn(meetingGlossary(this.deps.store, meetingId), texts, MAX_GLOSSARY_ENTRIES);
   }
 
   /* -------------------------------------------------------- translate all */

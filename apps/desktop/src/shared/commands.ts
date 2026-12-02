@@ -28,6 +28,16 @@ import type { LangCode, SourceLangSetting } from './lang';
 import type { LlmStatus, LlmTestResult } from './llm';
 import type { AskEntry, AskRequest, ExplainRequest, ExplainStarted } from './assistant'; // M3 assistant
 import type { SettingsPatch, SettingsView } from './settings';
+import type { GlossaryEntry } from './domain'; // M4 glossary
+import type {
+  AddGlossaryRequest,
+  GetGlossaryRequest,
+  GlossaryView,
+  ImportGlossaryRequest,
+  ImportGlossaryResult,
+  SetSelfSpeakerRequest,
+  UpdateGlossaryRequest,
+} from './glossary'; // M4 glossary and "this is me"
 
 export type StartSessionRequest = {
   /** Defaults to a dated title. */
@@ -268,6 +278,18 @@ export type CommandMap = {
   /** Searches titles, transcript text and stored translations of every meeting. */
   'meetings.search': { req: SearchRequest; res: SearchResults };
   /* ---- end "After the meeting" ---- */
+  /* ---- M4 glossary and "this is me" ---- */
+  /** The global glossary, the terms of one meeting when asked for, and suggested terms. */
+  'glossary.get': { req: GetGlossaryRequest | undefined; res: GlossaryView };
+  /** Adds a term (to a meeting when `meetingId` is given). A term that exists gets the new note instead. */
+  'glossary.add': { req: AddGlossaryRequest; res: GlossaryEntry };
+  'glossary.update': { req: UpdateGlossaryRequest; res: GlossaryEntry };
+  'glossary.remove': { req: string; res: void };
+  /** Reads plain text, one `term = note` per line, into the global glossary. */
+  'glossary.import': { req: ImportGlossaryRequest; res: ImportGlossaryResult };
+  /** Marks a speaker as the user for this meeting, or unmarks them; emits `speaker.selfChanged`. */
+  'speaker.setSelf': { req: SetSelfSpeakerRequest; res: void };
+  /* ---- end M4 glossary ---- */
 };
 
 export type CommandName = keyof CommandMap;
@@ -327,6 +349,14 @@ export const COMMAND_NAMES = [
   'notes.export',
   'meetings.search',
   /* ---- end "After the meeting" ---- */
+  /* ---- M4 glossary and "this is me" ---- */
+  'glossary.get',
+  'glossary.add',
+  'glossary.update',
+  'glossary.remove',
+  'glossary.import',
+  'speaker.setSelf',
+  /* ---- end M4 glossary ---- */
 ] as const satisfies readonly CommandName[];
 
 /** IPC channel names. Internal to preload and main; the renderer never sees them. */
@@ -360,6 +390,8 @@ export type NoteTakerApi = {
   };
   speakers: {
     rename(req: RenameSpeakerRequest): Promise<void>;
+    /** M4: marks (or unmarks) a speaker as the user for that meeting. */
+    setSelf(req: SetSelfSpeakerRequest): Promise<void>;
   };
   meetings: {
     list(): Promise<Meeting[]>;
@@ -448,4 +480,13 @@ export type NoteTakerApi = {
     meetings(req: SearchRequest): Promise<SearchResults>;
   };
   /* ---- end "After the meeting" ---- */
+  /* ---- M4 glossary ---- */
+  glossary: {
+    get(req?: GetGlossaryRequest): Promise<GlossaryView>;
+    add(req: AddGlossaryRequest): Promise<GlossaryEntry>;
+    update(req: UpdateGlossaryRequest): Promise<GlossaryEntry>;
+    remove(id: string): Promise<void>;
+    import(req: ImportGlossaryRequest): Promise<ImportGlossaryResult>;
+  };
+  /* ---- end M4 glossary ---- */
 };

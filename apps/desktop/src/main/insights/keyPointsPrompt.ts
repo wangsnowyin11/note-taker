@@ -11,7 +11,8 @@
  * numbered from 1; the real speaker keys and utterance ids never reach the
  * model and are mapped back here.
  */
-import { speakerLabel, type KeyPointsState, type Speaker, type SpeakerKey, type UtteranceId } from '@shared/domain';
+import type { KeyPointsState, Speaker, SpeakerKey, UtteranceId } from '@shared/domain';
+import { GLOSSARY_RULE, glossaryBlock, promptSpeakerName, type PromptGlossaryEntry } from '../llm/promptContext';
 import type { LangCode } from '@shared/lang';
 import type { TranscriptLine } from '../store';
 import { describeLang } from '../translation/prompt';
@@ -25,7 +26,8 @@ export function keyPointsSystemPrompt(lang: LangCode): string {
   return `You keep the running key points of a meeting inside a live captioning app. The reader is a participant who follows ${target} more easily than the language of the meeting and may have missed or misunderstood parts of it. They glance at the key points during the meeting to check what each person's position is, what was decided and who has to do what.
 
 Each request gives you
-- <speakers>: the people in the meeting, as labels S1, S2, … with the name the app shows for each. "Me" is the reader.
+- <speakers>: the people in the meeting, as labels S1, S2, … with the name to write for each. The one marked "(the reader)" is the reader. Someone the user has not named has a numbered label in ${target}; write it exactly as given.
+- <glossary> (sometimes): terms the user defined.
 - <key_points>: the key points so far, as JSON. Every item has an id.
 - <new_transcript>: only what was said since the key points were last updated, one sentence per line: "[n] S2 (language): text". It is automatic speech recognition of spontaneous speech in any language: expect filler words, false starts, broken sentences and misrecognised words, and read through them using the context.
 
@@ -49,10 +51,11 @@ What belongs in the key points
 
 How to write
 - Every "text" is in ${target}, whatever language was spoken. One short line: at most about 40 characters in Chinese, Japanese or Korean, about 18 words in other languages. Natural, plain ${target}, as a colleague would note it.
-- Do not start a point with its own speaker's name or with "said that": the app shows the points under the speaker. When a point mentions someone else, use the name from <speakers> (a speaker shown only as "Speaker 2" is written that way). These are the reader's own notes: the reader ("Me") is always the first person, the word for "I" or "me" in ${target}, never "you".
+- Do not start a point with its own speaker's name or with "said that": the app shows the points under the speaker. When a point mentions someone else, use the name from <speakers> exactly as given there. These are the reader's own notes: the reader is always the first person, the word for "I" or "me" in ${target}, never "you" and never a label.
 - Use the punctuation marks of ${target}.${punctuationNote(lang)}
 - Keep exactly as spoken: names of people, companies, teams and products, acronyms, and technical terms that professionals leave untranslated. Numbers, dates, times, amounts and percentages must be exact and written with digits.
 - Do not add anything that was not said: no guesses, no conclusions of your own, no advice.
+- ${GLOSSARY_RULE}
 
 Keeping the list stable
 - Existing items stay as they are unless the new lines change them. Do not reword, reorder or re-add an item that is still right.
@@ -77,14 +80,19 @@ export type KeyPointsRequest = {
 };
 
 /** Labels `S1`, `S2`, … for the meeting's speakers: the reader first, then by order of appearance. */
-export function speakerAliases(speakers: readonly Speaker[], extraKeys: Iterable<SpeakerKey> = []): { aliasOf: Map<SpeakerKey, string>; lines: string[] } {
+export function speakerAliases(
+  speakers: readonly Speaker[],
+  extraKeys: Iterable<SpeakerKey> = [],
+  /** The language the model writes in: unnamed speakers are named in it (see promptContext). */
+  lang = 'en',
+): { aliasOf: Map<SpeakerKey, string>; lines: string[] } {
   const ordered = [...speakers].sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.ordinal - b.ordinal || a.speakerKey.localeCompare(b.speakerKey));
   const aliasOf = new Map<SpeakerKey, string>();
   const lines: string[] = [];
   for (const speaker of ordered) {
     const alias = `S${aliasOf.size + 1}`;
     aliasOf.set(speaker.speakerKey, alias);
-    lines.push(`${alias}: ${noTags(oneLine(speakerLabel(speaker)))}${speaker.isSelf ? ' (the reader)' : ''}`);
+    lines.push(`${alias}: ${noTags(oneLine(promptSpeakerName(speaker, lang)))}${speaker.isSelf ? ' (the reader)' : ''}`);
   }
   // A speaker that only the transcript or the state knows (should not happen) still gets a label.
   for (const key of extraKeys) {
@@ -106,9 +114,11 @@ export function buildKeyPointsRequest(input: {
   lines: readonly TranscriptLine[];
   speakers: readonly Speaker[];
   lang: LangCode;
+  /** Terms the user defined (M4); see `meetingGlossary`. */
+  glossary?: readonly PromptGlossaryEntry[];
 }): KeyPointsRequest {
   const { state, lines, speakers, lang } = input;
-  const { aliasOf, lines: speakerLines } = speakerAliases(speakers, [...lines.map((l) => l.speakerKey), ...Object.keys(state.speakers)]);
+  const { aliasOf, lines: speakerLines } = speakerAliases(speakers, [...lines.map((l) => l.speakerKey), ...Object.keys(state.speakers)], lang);
   const alias = (key: SpeakerKey): string => aliasOf.get(key)!;
 
   const soFar = {
@@ -122,6 +132,7 @@ export function buildKeyPointsRequest(input: {
     '<speakers>',
     ...speakerLines,
     '</speakers>',
+    ...glossaryBlock(input.glossary ?? []),
     '<key_points>',
     JSON.stringify(soFar).replace(/</g, '\\u003c'),
     '</key_points>',
