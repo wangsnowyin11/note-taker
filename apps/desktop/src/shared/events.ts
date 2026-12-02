@@ -75,6 +75,20 @@ export type SpeakerRenamedEvent = {
   displayName: string | null;
 };
 
+/* ---- M4 "this is me" ---- */
+/**
+ * Which speaker of a meeting is the user changed (`speaker.setSelf`). At most
+ * one speaker per meeting is. Emitted by the command, never by a pipeline or
+ * a replay log.
+ */
+export type SpeakerSelfChangedEvent = {
+  type: 'speaker.selfChanged';
+  meetingId: MeetingId;
+  /** The speaker who is now the user; null when nobody is. */
+  speakerKey: SpeakerKey | null;
+};
+/* ---- end "this is me" ---- */
+
 /**
  * A meeting's title was changed (`meetings.rename`). Added after M1. Emitted by
  * the command, never by a pipeline or a replay log (see `TranscriptEvent`).
@@ -246,7 +260,8 @@ export type AppEvent =
   | AssistantFailedEvent
   /* ---- end M3 assistant ---- */
   | KeypointsUpdatedEvent
-  | InsightsEvent;
+  | InsightsEvent
+  | SpeakerSelfChangedEvent; // M4 "this is me"
 
 export type AppEventType = AppEvent['type'];
 export type AppEventOf<T extends AppEventType> = Extract<AppEvent, { type: T }>;
@@ -277,6 +292,7 @@ export const APP_EVENT_TYPES = [
   'catchup.delta',
   'catchup.failed',
   /* ---- end M3-H ---- */
+  'speaker.selfChanged', // M4 "this is me"
 ] as const satisfies readonly AppEventType[];
 
 /**
@@ -290,6 +306,7 @@ export const APP_EVENT_TYPES = [
 export type TranscriptEvent = Exclude<
   AppEvent,
   SessionStateEvent | MeetingRenamedEvent | TranslationFailedEvent | TurnDisplayLangEvent | TranslationProgressEvent | InsightsEvent
+  | SpeakerSelfChangedEvent // M4: only the command emits it
   /* M3 assistant: only the assistant service emits these. */
   | ExplainDeltaEvent | AskDeltaEvent | AssistantFailedEvent
 >;

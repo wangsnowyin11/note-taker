@@ -28,6 +28,7 @@ import { SettingsView } from './components/SettingsView';
 import { SideRegion, type SideTab } from './components/SideRegion';
 import { FEATURES } from './features';
 import { applyZoomAction } from './lib/captionZoom';
+import { MeetingTerms } from './components/MeetingTerms';
 import { failureMessage } from './lib/failures';
 import { isSessionActive } from './state/app';
 import { visibleTurns } from './state/transcript';
@@ -41,7 +42,7 @@ type View =
   /** `initial` (M3): the tab to open and a sentence to go to. */
   | { name: 'meeting'; id: MeetingId; initial?: { tab?: MeetingTab; utteranceId?: string } }
   | { name: 'settings' };
-type StartOptions = { scenario: Scenario; title: string };
+type StartOptions = { scenario: Scenario; title: string; /** M4: terms typed for this meeting. */ keyterms?: string[] };
 /** What the side region of the live view can show; one at a time. */
 type LiveTab = 'keyPoints' | 'catchUp' | 'ask';
 
@@ -137,7 +138,7 @@ export function App(): React.JSX.Element {
       setDismissed(null);
       go({ name: 'live' });
       api.session
-        .start({ scenario: options.scenario, ...(options.title ? { title: options.title } : {}) })
+        .start({ scenario: options.scenario, ...(options.title ? { title: options.title } : {}), ...(options.keyterms?.length ? { keyterms: options.keyterms } : {}) })
         .then(
           (snapshot) => dispatch({ kind: 'event', event: { type: 'session.state', session: snapshot } }),
           (err: unknown) => setCommandError({ code: 'internal', message: failureMessage('Could not start the session.', err) }),
@@ -164,6 +165,17 @@ export function App(): React.JSX.Element {
       // The new name is applied when `speaker.renamed` comes back, the same way for every window.
       api.speakers.rename({ meetingId: liveMeetingId, speakerKey, displayName }).catch((err: unknown) => {
         setCommandError({ code: 'internal', message: failureMessage('Could not rename the speaker.', err) });
+      });
+    },
+    [api, liveMeetingId],
+  );
+
+  /* M4 "this is me": applied when `speaker.selfChanged` comes back, the same way for every window. */
+  const setSelf = useCallback(
+    (speakerKey: SpeakerKey, isSelf: boolean) => {
+      if (!liveMeetingId) return;
+      api.speakers.setSelf({ meetingId: liveMeetingId, speakerKey, isSelf }).catch((err: unknown) => {
+        setCommandError({ code: 'internal', message: failureMessage('Could not change who is marked as you.', err) });
       });
     },
     [api, liveMeetingId],
@@ -432,6 +444,7 @@ export function App(): React.JSX.Element {
                 live={active}
                 meetingKey={live.meetingId}
                 onRename={rename}
+                onSetSelf={(live.meeting?.scenario ?? session.scenario) === 'online' ? undefined : setSelf}
                 label="Live captions"
                 empty={<EmptyLive active={active} />}
               />
@@ -449,7 +462,7 @@ export function App(): React.JSX.Element {
             onBack={() => go({ name: 'meetings' })}
           />
         )}
-        {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} />}
+        {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} glossary={api.glossary} />}
       </main>
       </AssistantLayer>
 
@@ -461,7 +474,11 @@ export function App(): React.JSX.Element {
         onStop={stop}
         showStart={view.name !== 'meeting'}
         whileRunning={
-          <BookmarkButton count={liveBookmarks.length} onAdd={addBookmark} shortcut={bookmarkShortcut ? formatAccelerator(bookmarkShortcut, IS_MAC) : null} />
+          <>
+            <BookmarkButton count={liveBookmarks.length} onAdd={addBookmark} shortcut={bookmarkShortcut ? formatAccelerator(bookmarkShortcut, IS_MAC) : null} />
+            {/* M4 glossary: this meeting's own terms (saved meetings only: a replay that is not saved has none). */}
+            {liveMeetingId && session.mode === 'live' && <MeetingTerms key={liveMeetingId} mode="meeting" meetingId={liveMeetingId} api={api.glossary} />}
+          </>
         }
         assist={
           active && view.name === 'live' ? (

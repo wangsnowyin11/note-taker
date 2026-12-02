@@ -43,22 +43,24 @@ import { TRANSLATION_MODEL } from '../translation/config';
 import { buildKeyPointsRequest, keyPointsSystemPrompt, parseKeyPointsPatch, REPAIR_MESSAGE } from './keyPointsPrompt';
 import { applyKeyPointsPatch, emptyKeyPoints, readKeyPoints, type KeyPointsPatch } from './keyPointsState';
 import type { InsightsLatencySink } from './latencyLog';
+import { promptSpeakerName, promptTerms } from '../llm/promptContext';
 import { wordUnits } from './text';
 
 const log = createLogger('insights');
 
+/** These requests are frequent and small: the glossary gets a smaller share than in a whole-meeting prompt. */
+const INSIGHTS_GLOSSARY_CHARS = 1_500;
+
 export type InsightsDeps = {
   store: Pick<
     Store,
-    'getMeeting' | 'listSpeakers' | 'getKeyPoints' | 'putKeyPoints' | 'listKeyPoints' | 'listTranscriptSince' | 'listTranscriptFrom' | 'lastUtteranceEndMs'
+    'getMeeting' | 'listSpeakers' | 'listGlossary' | 'listMeetingGlossary' | 'getKeyPoints' | 'putKeyPoints' | 'listKeyPoints' | 'listTranscriptSince' | 'listTranscriptFrom' | 'lastUtteranceEndMs'
   >;
   llm: LlmClient;
   /** Sends an event to every window. */
   broadcast: (event: AppEvent) => void;
   getSettings: () => Pick<Settings, 'preferredLang' | 'keyPointsBackground' | 'catchUpMinutes'>;
   latency?: InsightsLatencySink;
-  /** M4: wording the reader has already seen in a meeting, as a block for a prompt (`usedWordingFor`); '' when none. */
-  usedWording?: (options: { meetingId: MeetingId; lang: LangCode; focus: readonly string[] }) => string;
   model?: string;
   /** Wall clock (epoch ms) and a monotonic clock (ms). */
   now?: () => number;
@@ -344,11 +346,16 @@ export class InsightsService {
       const lines = new Map(store.listTranscriptSince(meetingId, 0).map((line) => [line.id, line]));
       const said = (ids: readonly UtteranceId[]): string =>
         ids.map((id) => lines.get(id)).filter((line) => line !== undefined && sameLang(line.sourceLang, to)).map((line) => line!.text).join(' ');
+      // Speakers the user has not named are called differently in the two languages ("发言人 1" / "Speaker 1", "我" / "Me").
+      const names = store
+        .listSpeakers(meetingId)
+        .map((speaker) => [promptSpeakerName(speaker, from), promptSpeakerName(speaker, to)] as const)
+        .filter(([a, b]) => a !== b);
       const translated = new Map<string, string>();
       const system = renderingSystemPrompt(from, to);
       for (let i = 0; i < plan.units.length; i += RENDER_UNITS_PER_REQUEST) {
         const units = plan.units.slice(i, i + RENDER_UNITS_PER_REQUEST);
-        const user = renderingUserMessage(units, to, said);
+        const user = renderingUserMessage(units, to, said, names);
         const result = await llm.stream({ system, messages: [{ role: 'user', content: user }], model: TRANSLATION_MODEL, maxTokens: 200 + units.length * 80, reasoning: 'none', signal }).result;
         measure.requests++;
         measure.sentences += units.length;
@@ -472,7 +479,9 @@ export class InsightsService {
         if (lines.length === 0) break;
         const chunk = takeWords(lines, KEY_POINTS.maxWordsPerRequest);
         const speakers = store.listSpeakers(meetingId);
-        const patch = await this.askForPatch({ state, lines: chunk, speakers, lang }, signal, measure);
+        // M4: through the same path as every feature; no meeting wording here, the key points are where that wording is made.
+        const glossary = promptTerms(store, { meetingId, maxChars: INSIGHTS_GLOSSARY_CHARS }).glossary;
+        const patch = await this.askForPatch({ state, lines: chunk, speakers, lang, glossary }, signal, measure);
         // The meeting may have been deleted while the model was working.
         if (signal.aborted || !store.getMeeting(meetingId)) throw new LlmFailure('aborted');
         const next = applyKeyPointsPatch(state, patch, chunk.at(-1)!.position);
@@ -630,8 +639,9 @@ export class InsightsService {
         keyPoints: record ? readKeyPoints(record.state) : null,
         lang,
         minutes,
-        // M4: translations the reader has already seen of these very sentences (key points go in as background).
-        wording: this.deps.usedWording?.({ meetingId, lang, focus: lines.map((line) => line.text) }) ?? '',
+        // M4, one path for terms: the glossary, then the translations the reader has already seen of these very
+        // sentences (the key points go in as background); the glossary wins where both name a term.
+        terms: promptTerms(store, { meetingId, maxChars: INSIGHTS_GLOSSARY_CHARS, wording: { lang, focus: lines.map((line) => line.text) } }),
       });
       promptChars = system.length + prompt.user.length;
       const stream = llm.stream({

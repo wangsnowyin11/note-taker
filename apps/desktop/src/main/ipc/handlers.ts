@@ -4,6 +4,7 @@ import type { SettingsView } from '@shared/settings';
 import type { AppEvent } from '@shared/events';
 import { canonicalLang } from '@shared/lang';
 import type { AssistantService } from '../assistant'; // M3 assistant
+import type { GlossaryService } from '../glossary'; // M4
 import type { InsightsService } from '../insights';
 import type { LlmService } from '../llm';
 import { getPlatform, type Platform, type PrivacyPane } from '../platform';
@@ -67,6 +68,8 @@ export function createCommandHandlers(deps: {
   shell: ShellCommands;
   /** M3 "After the meeting": notes, bookmarks, search, export. */
   afterMeeting: AfterMeetingCommands;
+  /** M4 glossary. */
+  glossary: Pick<GlossaryService, 'view' | 'add' | 'update' | 'remove' | 'import'>;
 }): CommandHandlers {
   const { controller, store, settings, translation, llm, shell, insights } = deps;
   return {
@@ -144,5 +147,13 @@ export function createCommandHandlers(deps: {
     'notes.export': deps.afterMeeting['notes.export'],
     'meetings.search': deps.afterMeeting['meetings.search'],
     /* ---- end "After the meeting" ---- */
+    /* ---- M4 glossary and "this is me" ---- */
+    'glossary.get': (req) => deps.glossary.view(req?.meetingId),
+    'glossary.add': (req) => deps.glossary.add(req),
+    'glossary.update': (req) => deps.glossary.update(req),
+    'glossary.remove': (id) => deps.glossary.remove(id),
+    'glossary.import': (req) => deps.glossary.import(req),
+    'speaker.setSelf': (req) => controller.setSelfSpeaker(req),
+    /* ---- end M4 glossary ---- */
   };
 }

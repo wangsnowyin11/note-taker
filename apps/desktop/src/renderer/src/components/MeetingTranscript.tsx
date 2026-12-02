@@ -106,6 +106,12 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial, s
       .rename({ meetingId, speakerKey, displayName })
       .catch((err: unknown) => setError(failureMessage('Could not rename the speaker.', err)));
   };
+  /* M4 "this is me": applied when `speaker.selfChanged` comes back. */
+  const setSelf = (speakerKey: SpeakerKey, isSelf: boolean): void => {
+    api.speakers
+      .setSelf({ meetingId, speakerKey, isSelf })
+      .catch((err: unknown) => setError(failureMessage('Could not change who is marked as you.', err)));
+  };
   const renameMeeting = (title: string): void => {
     api.meetings.rename({ meetingId, title }).then(
       () => setError(null),
@@ -263,6 +269,7 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial, s
             live={false}
             meetingKey={meetingId}
             onRename={rename}
+            onSetSelf={meeting && meeting.scenario !== 'online' ? setSelf : undefined}
             label="Saved transcript"
             empty={
               <p className="muted">

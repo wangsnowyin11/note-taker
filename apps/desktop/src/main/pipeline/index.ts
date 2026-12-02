@@ -17,6 +17,7 @@ import type { Platform } from '../platform';
 import type { AudioSource, PipelineFactory, SessionContext } from '../session/seams';
 import type { SettingsStore } from '../settings/settingsStore';
 import type { Store } from '../store';
+import { planKeyterms } from '@shared/glossary';
 import { createSttProvider } from '../stt';
 import { LiveTranscriptAssembler } from './assembler';
 
@@ -81,10 +82,24 @@ export function createPipelineFactory(
     createSttProvider() {
       const id = options.sttProvider ?? deps.settings.get().sttProvider;
       log.info(`speech-to-text provider: ${id}`);
-      return createSttProvider(id, {
+      const provider = createSttProvider(id, {
         getProviderKey: (keyId) => deps.settings.getProviderKey(keyId),
         url: options.sttUrl ?? undefined,
       });
+      // M4 glossary: the session's key terms, cut to what this provider documents it accepts.
+      const start = provider.start.bind(provider);
+      provider.start = (opts) => {
+        const plan = planKeyterms(id, opts.keyterms);
+        if (opts.keyterms.length > 0) {
+          log.info(
+            `key terms: ${plan.terms.length} of ${opts.keyterms.length} sent to ${id}` +
+              (plan.overLimit ? `, ${plan.overLimit} over its limit (${plan.limit})` : '') +
+              (plan.unusable ? `, ${plan.unusable} it cannot take` : ''),
+          );
+        }
+        return start({ ...opts, keyterms: plan.terms });
+      };
+      return provider;
     },
 
     createAssembler(ctx) {

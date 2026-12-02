@@ -134,8 +134,8 @@ describe('TranslationService: one turn on click', () => {
     await t.service.idle();
     const user = t.llm.requests[0]!.messages[0]!.content;
     const context = /<context>\n([\s\S]*?)\n<\/context>/.exec(user)![1]!.split('\n');
-    expect(context).toEqual(['Sarah: two', 'Sarah: three', 'Sarah: four', 'Me: five', 'Me: six', 'Me: seven']);
-    expect(user).toContain('<sentences from="en" to="zh-Hans" speaker="Speaker 2">\n[1] Translate me.\n[2] And me.\n</sentences>');
+    expect(context).toEqual(['Sarah: two', 'Sarah: three', 'Sarah: four', '我: five', '我: six', '我: seven']);
+    expect(user).toContain('<sentences from="en" to="zh-Hans" speaker="发言人 2">\n[1] Translate me.\n[2] And me.\n</sentences>');
     expect(user).not.toContain('<glossary>');
     // The first turn of a meeting has no context block at all.
     t.show('a');
@@ -464,7 +464,7 @@ describe('TranslationService: following a turn that is still being spoken', () =
     expect(t.asked()).toEqual([['First sentence so far.'], ['A second sentence arrives.'], ['And a third.']]);
     expect(t.stored('live-3')).toBe(fakeTranslate('And a third.', ZH));
     // Each new sentence is translated with what came before it as context.
-    expect(t.llm.requests[2]!.messages[0]!.content).toContain('Speaker 2: A second sentence arrives.');
+    expect(t.llm.requests[2]!.messages[0]!.content).toContain('发言人 2: A second sentence arrives.');
     expect(t.latency.map((e) => e.reason)).toEqual(['click', 'follow', 'follow']);
     // In-progress text is never sent: only stored final sentences are.
     expect(JSON.stringify(t.llm.requests)).not.toContain('partial');
@@ -633,7 +633,7 @@ describe('TranslationService: translate all', () => {
     expect(t.llm.requests[0]!.system).toBe(translationSystemPrompt('en', ZH));
     expect(t.llm.requests[1]!.system).toBe(translationSystemPrompt('ja', ZH));
     // Speakers are told apart inside one request.
-    expect(t.llm.requests[0]!.messages[0]!.content).toMatch(/speaker="Sarah">\n\[1\] One\.\n\[2\] Two\.\n<\/sentences>\n<sentences [^>]*speaker="Speaker 2">\n\[3\] Three\./);
+    expect(t.llm.requests[0]!.messages[0]!.content).toMatch(/speaker="Sarah">\n\[1\] One\.\n\[2\] Two\.\n<\/sentences>\n<sentences [^>]*speaker="发言人 2">\n\[3\] Three\./);
 
     const progress = t.of('translation.progress');
     expect(progress[0]).toMatchObject({ state: 'running', done: 0, total: 6, failed: 0, lang: ZH });
@@ -916,6 +916,7 @@ describe('TranslationService: changing "My language" (M2-D-05)', () => {
     const view = () => ({ settings: { preferredLang }, providerKeys: {}, secureStorageAvailable: true });
     const handlers = createCommandHandlers({
       afterMeeting: {} as never,
+      glossary: {} as never,
       controller: {} as never,
       store: {} as never,
       settings: {

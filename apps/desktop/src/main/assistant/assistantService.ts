@@ -14,7 +14,8 @@
 import { appendFile, mkdir } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { AskEntry, AskRequest, ExplainRequest, ExplainStarted } from '@shared/assistant';
-import { speakerLabel, type KeyPointsState, type MeetingId } from '@shared/domain';
+import type { KeyPointsState, MeetingId } from '@shared/domain';
+import { promptSpeakers, promptTerms, readerLine, type PromptSpeakers } from '../llm/promptContext';
 import type { AppEvent } from '@shared/events';
 import { readKeyPoints } from '../insights/keyPointsState';
 import { LlmFailure, toLlmFailure, type LlmClient } from '../llm/types';
@@ -64,8 +65,6 @@ export type AssistantServiceDeps = {
   broadcast: (event: AppEvent) => void;
   /** Where latency lines go; null: app log only. */
   latencyFile?: string | null;
-  /** M4: wording the reader has already seen in a meeting, as a block for a prompt ('' when none). See insights/usedWording.ts. */
-  usedWording?: (options: { meetingId: string; lang: string; focus: readonly string[] }) => string;
   now?: () => number;
   clock?: () => number;
 };
@@ -97,14 +96,17 @@ export class AssistantService {
 
     const transcript = store.listTranscript(req.meetingId);
     const at = transcript.findIndex((u) => u.id === req.utteranceId);
-    const labels = this.speakerLabels(req.meetingId);
+    const labels = this.speakers(req.meetingId, req.targetLang).name;
     const around = transcript.slice(Math.max(0, at - EXPLAIN_CONTEXT_BEFORE), at + 1 + EXPLAIN_CONTEXT_AFTER);
     const context = around.map((u) => ({ speaker: labels(u.speakerKey), text: u.text, target: u.id === req.utteranceId }));
-    const haystack = around.map((u) => u.text).join('\n').toLowerCase();
-    const glossary = store.listGlossary().filter((g) => g.term.trim() !== '' && haystack.includes(g.term.trim().toLowerCase())).slice(0, 30);
-    // M4: the wording the reader has already seen for these sentences (key points, stored translations).
-    const wording = this.deps.usedWording?.({ meetingId: req.meetingId, lang: req.targetLang, focus: [sentence.text, selection] }) ?? '';
-    const user = explainUserMessage({ context, glossary, sentence: sentence.text, selection, wording });
+    // One path for terms: the user's glossary where it occurs in these sentences, then how this meeting's key points
+    // and stored translations already worded what is being explained (the glossary wins where both name a term).
+    const terms = promptTerms(store, {
+      meetingId: req.meetingId,
+      about: { texts: [...around.map((u) => u.text), selection], limit: 30 },
+      wording: { lang: req.targetLang, focus: [sentence.text, selection] },
+    });
+    const user = explainUserMessage({ context, terms, sentence: sentence.text, selection });
 
     this.run(req.requestId, req.meetingId, 'explain', req.targetLang, EXPLAIN_MODEL, user.length, async (signal, emit) => {
       const stream = this.deps.llm.stream({
@@ -143,14 +145,21 @@ export class AssistantService {
     if (!store.getMeeting(req.meetingId)) throw new Error('Unknown meeting.');
     const transcript = store.listTranscript(req.meetingId);
     if (transcript.length === 0) throw new Error('Nothing has been captioned in this meeting yet.');
-    const labels = this.speakerLabels(req.meetingId);
+    const speakers = this.speakers(req.meetingId, req.targetLang);
+    const labels = speakers.name;
     const all: TranscriptLine[] = transcript.map((u, i) => ({ n: i + 1, speaker: labels(u.speakerKey), text: u.text }));
     const byNumber = new Map(transcript.map((u, i) => [i + 1, { utteranceId: u.id, turnId: u.turnId }]));
     const fitted = fitTranscript(all);
     const keyPoints = this.keyPointsText(req.meetingId, req.targetLang, labels);
-    // M4: for a question the focus is the question itself (and so only helps when it is asked in the meeting's words).
-    const wording = this.deps.usedWording?.({ meetingId: req.meetingId, lang: req.targetLang, focus: [req.question] }) ?? '';
-    const user = askUserMessage({ question: req.question, lines: fitted.lines, omitted: fitted.omitted, keyPoints, wording });
+    const user = askUserMessage({
+      question: req.question,
+      lines: fitted.lines,
+      omitted: fitted.omitted,
+      keyPoints,
+      reader: readerLine(speakers),
+      // The glossary, and the meeting's wording for what the question names (it helps when the question uses the meeting's words).
+      terms: promptTerms(store, { meetingId: req.meetingId, wording: { lang: req.targetLang, focus: [req.question] } }),
+    });
 
     this.run(
       req.requestId,
@@ -252,9 +261,9 @@ export class AssistantService {
     this.settled.add(task);
   }
 
-  private speakerLabels(meetingId: MeetingId): (speakerKey: string) => string {
-    const labels = new Map(this.deps.store.listSpeakers(meetingId).map((s) => [s.speakerKey, speakerLabel(s)]));
-    return (key) => labels.get(key) ?? 'Speaker';
+  /** Speaker names as the answer's language shows them (shared with every other Claude feature). */
+  private speakers(meetingId: MeetingId, lang: string): PromptSpeakers {
+    return promptSpeakers(this.deps.store.listSpeakers(meetingId), lang);
   }
 
   /** The stored key-points state (written by the summariser, when there is one) as plain lines, read with the summariser's own reader. */

@@ -279,7 +279,15 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       stop: vi.fn(async () => IDLE_SESSION),
       getState: vi.fn(async () => options.session ?? IDLE_SESSION),
     },
-    speakers: { rename: vi.fn(async () => undefined) },
+    speakers: { rename: vi.fn(async () => undefined), setSelf: vi.fn(async (_req: { meetingId: string; speakerKey: string; isSelf: boolean }) => undefined) },
+    // M4 glossary: empty unless a test fills it.
+    glossary: {
+      get: vi.fn(async (_req?: { meetingId?: string | null }) => ({ entries: [], meetingEntries: [], suggestions: [] })),
+      add: vi.fn(async (req: { term: string; note?: string }) => ({ id: 'g-new', term: req.term, note: req.note ?? '' })),
+      update: vi.fn(async (req: { id: string; term: string; note: string }) => req),
+      remove: vi.fn(async (_id: string) => undefined),
+      import: vi.fn(async () => ({ added: 0, updated: 0, skipped: 0, view: { entries: [], meetingEntries: [], suggestions: [] } })),
+    },
     meetings: {
       list: vi.fn(async () => [{ ...MEETING, endedAt: MEETING.startedAt + 65 * 60_000 }]),
       get: vi.fn(async () => options.detail ?? null),

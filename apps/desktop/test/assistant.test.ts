@@ -51,7 +51,8 @@ describe('Explain', () => {
     const user = req.messages[0]!.content;
     // The sentences before it, with speaker names; the sentence itself is marked.
     expect(user).toContain('Sarah: Okay, let us get started.');
-    expect(user).toContain('Me: Does that block the whole launch?');
+    // Speakers are named in the language of the answer (zh-Hans here), by the helper every prompt shares.
+    expect(user).toContain('我: Does that block the whole launch?');
     expect(user).toContain('>> Sarah: I do not want us flying blind before the SOC 2 audit.');
     expect(user).toContain('<explain kind="sentence">I do not want us flying blind before the SOC 2 audit.</explain>');
 
@@ -147,8 +148,8 @@ describe('Ask', () => {
     expect(req).toMatchObject({ model: ASK_MODEL, reasoning: 'default', effort: 'low', system: askSystemPrompt(ZH) });
     const user = req.messages[0]!.content;
     expect(user).toContain('[1] Sarah: Okay, let us get started.');
-    expect(user).toContain('[3] Speaker 2: The contract with the payment provider is still not signed.');
-    expect(user).toContain('[4] Me: Does that block the whole launch?');
+    expect(user).toContain('[3] 发言人 2: The contract with the payment provider is still not signed.');
+    expect(user).toContain('[4] 我: Does that block the whole launch?');
     expect(user).toContain('<question>Is the contract signed?</question>');
     expect(user).not.toContain('<key_points>');
 
@@ -191,7 +192,7 @@ describe('Ask', () => {
     });
     t.service.ask(ask);
     await t.service.idle();
-    expect(t.llm.requests[0]!.messages[0]!.content).toContain('<key_points>\nSpeaker 2: 合同未签\nDecision: 先上线报表\nAction (Me): 通知销售\n</key_points>');
+    expect(t.llm.requests[0]!.messages[0]!.content).toContain('<key_points>\n发言人 2: 合同未签\nDecision: 先上线报表\nAction (我): 通知销售\n</key_points>');
   });
 
   it('keeps the most recent part of a transcript that is over the budget, with the original line numbers', () => {

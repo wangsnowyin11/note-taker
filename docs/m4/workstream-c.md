@@ -87,7 +87,9 @@ PRD 6.3: "Shown in the preferred language, with a panel-level switch to the meet
   (`Store.rebuildSearchDocs`, run once inside the migration's transaction).
 - **What is indexed.** Notes: each non-empty line that is not a heading, without Markdown markers
   and without the citation links (their text is a time). Key points: each item's text, with its
-  list (point / decision / action item), whose it is, and its first source sentence.
+  list (point / decision / action item), whose it is (the speaker key: the name is resolved when
+  searching, with the helper every prompt uses, so a rename and "This is me" show at the next
+  search and the reader is "我" / "Me" as in the item's own language), and its first source sentence.
 - **Query.** Unchanged rules: whitespace separates terms, every term must be in the same line or
   item, case-insensitive; a term shorter than three characters uses `LIKE` instead of the trigram
   index, so 开票 and 签 work as they do for transcripts.
@@ -105,34 +107,34 @@ PRD 6.3: "Shown in the preferred language, with a panel-level switch to the meet
 
 The tester saw "invoicing" as 开票 in key points and notes and as 发票 in an explanation.
 
-- **One function:** `usedRenderings(store, { meetingId, lang, focus, budgetChars? })` in
-  `src/main/insights/usedWording.ts`. It returns pairs "what was said => how the reader has already
-  seen it" from this meeting's key points (an item and the sentences it came from) and stored
-  translations (a sentence and its translation), chosen by word overlap with `focus` and cut to a
-  budget (700 characters, about 250 tokens, at most 8 pairs; key points first). No model is
-  involved and no language is assumed. `usedWordingBlock(pairs)` formats them as a
-  `<wording_used>` block whose first line says it is reference, not content and not an instruction.
-- **Who gets it.** Explain: focus is the sentence and the selection. Ask: the question (so it
-  helps when the question uses the meeting's words). Catch me up: the minutes being summarized
-  (the key points already go in as background; this adds the translations the reader has seen of
-  those very sentences). Each prompt builder takes one optional `wording` string and puts it in
-  the user message; the system prompts were not edited. When nothing overlaps, nothing is sent.
-- **Notes** are not included: they are written last, from the key points, and were already
-  consistent with them.
-- **Join point with the shared prompt-context helper and the user glossary** (other M4 session):
-  - Keep `usedRenderings()` as the source of "terms already used in this meeting"; the helper
-    should call it (or `usedWordingFor`, which never throws) with the same `focus` it uses to pick
-    glossary entries.
-  - Order in the prompt: glossary first, then `<wording_used>`. **The glossary wins**: drop a pair
-    whose `source` contains a glossary term that has a rendering, and say so in the helper's
-    instruction line.
-  - The three call sites pass a ready string today (`deps.usedWording?.(…)` in
-    `AssistantService.explain`, `.ask` and `InsightsService.streamCatchUp`, wired in
-    `main/index.ts`). At merge, replace that dependency with the helper's call and delete the
-    `wording` parameter of `explainUserMessage`, `askUserMessage` and `buildCatchUpPrompt` if the
-    helper builds the whole context block; nothing else depends on it.
-  - One shared budget for glossary plus wording is better than two; mine is the parameter
-    `budgetChars`.
+- **One path for terms, shared with the glossary (joined with workstream B at merge).** Every
+  Claude feature gets its terms from `promptTerms(store, options)` in
+  `src/main/llm/promptContext.ts` and puts them into its prompt with `termsBlock(terms)`:
+  - `terms.glossary`: the user's glossary (the meeting's own terms first, then the global ones),
+    all of it for a whole-meeting prompt, only the entries that occur for a prompt about a few
+    sentences (`about`).
+  - `terms.wording`: how this meeting's key points and stored translations already worded what
+    the request is about, as pairs "what was said => what the reader saw". This is
+    `usedRenderings()` in `src/main/insights/usedWording.ts`, now one input of the helper and
+    called from nowhere else. No model is involved and no language is assumed: pairs are chosen by
+    word overlap with the request's `focus`.
+- **The user's glossary has priority, in three ways.** It comes first in the prompt
+  (`<glossary>`, then `<wording_used>`). It is served first from the one budget (`maxChars`, the
+  4,000 characters B set for whole-meeting prompts, 1,500 for catch-up): the wording gets what is
+  left and never more than its own cap of 700 characters or 8 pairs. And a pair about a term the
+  user defined with a note is left out, also when that glossary entry did not fit into the prompt,
+  so a prompt never carries two renderings of one term; the block's own first line says the
+  glossary wins. A term without a note says nothing about rendering, so the meeting's wording stays.
+- **Who passes a focus.** Explain: the sentence and the selection. Ask: the question (it helps
+  when the question uses the meeting's words). Catch me up: the minutes being summarized. Key
+  points, notes and translation go through the same call without a focus and get the glossary
+  alone: key points are where the wording is made, notes are written from the key points, and
+  translation keeps its own consistency context (the sentences before, with the translations the
+  reader saw) inside a one-second budget. Turning it on for any of them is one argument.
+- **No parallel plumbing is left.** The `wording` parameters of the three prompt builders and the
+  `usedWording` dependency of the two services are gone; `explainUserMessage`, `askUserMessage`
+  and `buildCatchUpPrompt` take `terms`. The system prompts were not edited (B's `GLOSSARY_RULE`
+  covers the glossary; the wording block explains itself in its first line).
 
 ## Verified with the real model (subscription, `claude-haiku-5-5`, three requests in all)
 
@@ -155,10 +157,13 @@ On the English sample meeting with the Simplified Chinese key points the real su
 
 ## Things the master session should know at merge
 
-- **Migration number.** This branch adds migration 5. If the glossary / "this is me" session also
-  adds one, the later one to merge takes 6; `SEARCH_DOCS_MIGRATION` (the number after which the
-  backfill runs) must then still name the search migration. `test/meetingActions.test.ts` pins the
-  count.
+- **Migration order.** 5 is the glossary's meeting column (workstream B, on main first, so it may
+  already have run on a database); 6 is `search_docs` (this work). `SEARCH_DOCS_MIGRATION` is 6 and
+  the backfill runs inside that migration's transaction. Tested: a database that already has 5
+  upgrades to 6 with its glossary intact and its notes and key points searchable; a database from
+  before both gets both in order; a new one ends at the same schema. A database that ran this
+  branch's earlier numbering (search as 5) would not upgrade: that numbering only ever ran on
+  throwaway test data.
 - **Pinned lists that changed:** six hotkey actions (`test/hotkeys.test.ts`,
   `test/settings.test.ts`, the "hotkeys" e2e check), one more menu action (`explain-latest`), one
   more command (`keypoints.setView`).

@@ -100,6 +100,8 @@ describe('rendering plan: the same items in another language', () => {
       '</notes>',
     ]);
     expect(renderingSystemPrompt(ZH, 'en')).toContain('from Simplified Chinese (zh-Hans) into English (en)');
+    // Speakers the user has not named are called differently in the two languages; the request says how.
+    expect(renderingUserMessage(plan.units.slice(0, 1), 'en', () => '', [['发言人 1', 'Speaker 1'], ['我', 'Me']]).split('\n').slice(0, 5)).toEqual(['<names>', '发言人 1 = Speaker 1', '我 = Me', '</names>', '<notes write_in="en">']);
     expect(renderingSystemPrompt('en', 'ja')).not.toMatch(/Chinese/);
     const parsed = parseRendering('Sure:\n[1] The contract only blocks invoicing\n[3]  Reporting ships on March 20 \n[3] twice\n[9] nothing\n[4] \n[5] today', plan.units, 'en');
     expect([...parsed]).toEqual([['p1', 'The contract only blocks invoicing'], ['d3', 'Reporting ships on March 20'], ['a4#due', 'today']]);
@@ -187,6 +189,8 @@ describe('InsightsService: key points in the meeting\'s language (M4)', () => {
     await t.service.idle();
     expect(t.renderRequests()).toHaveLength(1);
     expect(t.llm.requests.at(-1)).toMatchObject({ model: TRANSLATION_MODEL, system: renderingSystemPrompt(ZH, 'en'), reasoning: 'none' });
+    // Sarah has a name, so nothing needs mapping; an unnamed speaker would be listed (see the prompt test).
+    expect(t.renderRequests()[0]).not.toContain('<names>');
     // The meeting's own sentences go along, so its own words are used.
     expect(t.renderRequests()[0]).toContain(`    said: ${SENTENCES[0]}`);
 

@@ -17,6 +17,8 @@ type Props = {
   meetingStartedAt: number | null;
   preferredLang: LangCode;
   onRename?: (speakerKey: SpeakerKey, displayName: string | null) => void;
+  /** M4 "this is me"; see SpeakerLabel. */
+  onSetSelf?: (speakerKey: SpeakerKey, isSelf: boolean) => void;
 };
 
 /**
@@ -35,7 +37,7 @@ type Props = {
  * The row needs nothing from its parent for translation: it sends the
  * commands itself (`useApi`) and renders what the reducer put in `view`.
  */
-export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, preferredLang, onRename }: Props) {
+export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, preferredLang, onRename, onSetSelf }: Props) {
   const { turn, partial } = view;
   const display = turnDisplay(view, preferredLang);
   const { failure, toggle, retry } = useTurnTranslation(view, display, preferredLang);
@@ -59,7 +61,7 @@ export const TurnRow = memo(function TurnRow({ view, speaker, meetingStartedAt, 
   return (
     <article className="turn" data-testid="turn" data-turn-id={turn.id} data-meeting-id={turn.meetingId} data-display={display.showing}>
       <header className="turn-head">
-        <SpeakerLabel speaker={speaker} fallback={turn.speakerKey} onRename={onRename} />
+        <SpeakerLabel speaker={speaker} fallback={turn.speakerKey} onRename={onRename} onSetSelf={onSetSelf} />
         <time className="turn-time" title={`${formatElapsed(turn.startMs)} into the meeting`}>
           {formatTurnTime(turn.startMs, meetingStartedAt)}
         </time>

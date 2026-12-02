@@ -156,10 +156,14 @@ export const MIGRATIONS: readonly string[] = [
   ALTER TABLE meetings ADD COLUMN mode TEXT;
   ALTER TABLE notes ADD COLUMN updated_at INTEGER;
   `,
-  /* 5: M4 search over notes and key points. One row per line of notes and per key-point item, per
+  /* 5: M4 glossary. A row with meeting_id belongs to that meeting and goes with it; NULL is the global glossary. */ `
+  ALTER TABLE glossary ADD COLUMN meeting_id TEXT REFERENCES meetings(id) ON DELETE CASCADE;
+  CREATE INDEX glossary_meeting ON glossary(meeting_id);
+  `,
+  /* 6: M4 search over notes and key points. One row per line of notes and per key-point item, per
         language, with the same trigram index as the transcript. The rows are derived data: the store
         rewrites them whenever notes or key points are stored (and fills them for existing meetings
-        right after this migration, see POST_MIGRATION in store.ts); they go with their meeting. */ `
+        right after this migration, see `rebuildSearchDocs` in store.ts); they go with their meeting. */ `
   CREATE TABLE search_docs (
     pk           INTEGER PRIMARY KEY,
     meeting_id   TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
@@ -186,4 +190,4 @@ export const MIGRATIONS: readonly string[] = [
 ];
 
 /** The number (1-based) of the migration that added the notes and key-points search rows. */
-export const SEARCH_DOCS_MIGRATION = 5;
+export const SEARCH_DOCS_MIGRATION = 6;

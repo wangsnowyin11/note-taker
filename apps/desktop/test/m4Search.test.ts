@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { KeyPointsState } from '@shared/index';
-import { usedRenderings, usedWordingBlock, usedWordingFor, wordingTokens } from '../src/main/insights/usedWording';
+import { usedRenderings, usedWordingBlock, wordingTokens } from '../src/main/insights/usedWording';
+import { GLOSSARY_PROMPT_CHARS, promptTerms, termsBlock } from '../src/main/llm/promptContext';
 import { searchMeetings } from '../src/main/notes/meetingActions';
 import { notesSearchLines, Store } from '../src/main/store';
 import { MIGRATIONS, SEARCH_DOCS_MIGRATION } from '../src/main/store/migrations';
@@ -76,7 +77,20 @@ describe('search rows for notes and key points (M4)', () => {
 
     // A point names its speaker and opens at its first source sentence; an action item names its owner.
     expect(searchMeetings(store, '服务商').groups[0]!.keyPoints).toMatchObject([{ section: 'point', speaker: 'Sarah', utteranceId: 'u2' }]);
-    expect(searchMeetings(store, 'feature flag').groups[0]!.keyPoints).toMatchObject([{ section: 'action', speaker: 'Me', utteranceId: null }]);
+    // Speakers are named as the key points themselves name them: the reader is "me" in the item's language.
+    expect(searchMeetings(store, 'feature flag').groups[0]!.keyPoints).toMatchObject([{ section: 'action', speaker: '我', utteranceId: null }]);
+    // An unnamed speaker, a rename and "This is me" all show at the next search: names are resolved when searching, not when indexing.
+    store.renameSpeaker('m1', SARAH, null);
+    expect(searchMeetings(store, '服务商').groups[0]!.keyPoints![0]!.speaker).toBe('发言人 1');
+    store.renameSpeaker('m1', SARAH, 'Priya');
+    expect(searchMeetings(store, '服务商').groups[0]!.keyPoints![0]!.speaker).toBe('Priya');
+    store.renameSpeaker('m1', SARAH, null);
+    store.setSelfSpeaker('m1', SARAH);
+    expect(searchMeetings(store, '服务商').groups[0]!.keyPoints![0]!.speaker).toBe('我');
+    store.putKeyPoints({ meetingId: 'm1', lang: 'en', state: STATE, updatedAt: 6 });
+    expect(searchMeetings(store, '服务商').groups[0]!.keyPoints!.map((k) => [k.lang, k.speaker])).toEqual([['en', 'Me'], [ZH, '我']]);
+    store.setSelfSpeaker('m1', ME);
+    store.renameSpeaker('m1', SARAH, 'Sarah');
     // Transcript hits are what they were.
     const said = searchMeetings(store, 'invoicing').groups[0]!;
     expect(said.snippets.map((s) => s.utteranceId)).toEqual(['u2', 'u3']);
@@ -133,10 +147,14 @@ describe('search rows for notes and key points (M4)', () => {
     const dir = mkdtempSync(join(tmpdir(), 'nt-m4-'));
     const file = join(dir, 'db.sqlite');
     try {
-      // A database as the previous version left it.
+      // A database as main left it: the glossary migration (5) has already run on it, the search one (6) has not.
+      expect(SEARCH_DOCS_MIGRATION).toBe(6);
+      expect(MIGRATIONS[4]).toContain('ALTER TABLE glossary ADD COLUMN meeting_id');
+      expect(MIGRATIONS[5]).toContain('CREATE TABLE search_docs');
       const old = new DatabaseSync(file);
       for (const sql of MIGRATIONS.slice(0, SEARCH_DOCS_MIGRATION - 1)) old.exec(sql);
       old.exec(`PRAGMA user_version = ${SEARCH_DOCS_MIGRATION - 1}`);
+      old.prepare("INSERT INTO glossary (id, term, note, meeting_id) VALUES ('g1', 'Kestrel', 'billing service', NULL)").run();
       old.prepare("INSERT INTO meetings (id, title, scenario, started_at, source_lang, preferred_lang) VALUES ('m1', 'Old meeting', 'online', 1, 'en', 'zh-Hans')").run();
       old.prepare("INSERT INTO notes (meeting_id, lang, markdown, updated_at) VALUES ('m1', 'zh-Hans', ?, 2)").run(NOTES);
       old.prepare("INSERT INTO keypoints (meeting_id, lang, state_json, updated_at) VALUES ('m1', 'zh-Hans', ?, 3)").run(JSON.stringify(STATE));
@@ -145,6 +163,9 @@ describe('search rows for notes and key points (M4)', () => {
 
       const upgraded = new Store(file);
       expect(upgraded.schemaVersion()).toBe(MIGRATIONS.length);
+      // What the glossary migration had made is untouched, and its column is still there to write to.
+      expect(upgraded.listGlossary()).toEqual([{ id: 'g1', term: 'Kestrel', note: 'billing service' }]);
+      expect(upgraded.addGlossaryEntry({ term: 'SOC 2', meetingId: 'm1' }).meetingId).toBe('m1');
       const group = searchMeetings(upgraded, '开票').groups[0]!;
       expect(group.totalNotesHits).toBe(1);
       expect(group.totalKeyPointHits).toBe(2);
@@ -156,6 +177,36 @@ describe('search rows for notes and key points (M4)', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('upgrade order: the glossary migration first, the search migration after it', () => {
+  it('a database from before both gets both, in that order, with its notes and key points searchable', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nt-m4-'));
+    const file = join(dir, 'db.sqlite');
+    try {
+      const old = new DatabaseSync(file);
+      for (const sql of MIGRATIONS.slice(0, 4)) old.exec(sql);
+      old.exec('PRAGMA user_version = 4');
+      old.prepare("INSERT INTO meetings (id, title, scenario, started_at, source_lang, preferred_lang) VALUES ('m1', 'Old meeting', 'online', 1, 'en', 'zh-Hans')").run();
+      old.prepare("INSERT INTO glossary (id, term, note) VALUES ('g1', 'Kestrel', '')").run();
+      old.prepare("INSERT INTO keypoints (meeting_id, lang, state_json, updated_at) VALUES ('m1', 'zh-Hans', ?, 3)").run(JSON.stringify(STATE));
+      old.close();
+      const upgraded = new Store(file);
+      expect(upgraded.schemaVersion()).toBe(6);
+      expect(upgraded.listGlossary().map((g) => g.term)).toEqual(['Kestrel']);
+      expect(upgraded.listMeetingGlossary('m1')).toEqual([]);
+      expect(searchMeetings(upgraded, '开票').groups[0]!.totalKeyPointHits).toBe(2);
+      upgraded.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('a new database ends at the same schema as an upgraded one', () => {
+    const tables = (s: Store): string[] => (s as unknown as { all(sql: string): { name: string }[] }).all("SELECT name FROM sqlite_master WHERE type IN ('table', 'index', 'trigger') ORDER BY name").map((r) => r.name);
+    expect(tables(store)).toEqual(expect.arrayContaining(['glossary_meeting', 'search_docs', 'search_docs_fts', 'search_docs_fts_ad', 'search_docs_fts_ai', 'search_docs_owner']));
+    expect(store.schemaVersion()).toBe(6);
   });
 });
 
@@ -210,63 +261,122 @@ describe('wording already used in this meeting (M4)', () => {
     const block = usedWordingBlock([{ source: 'Only <b>invoicing</b>', rendering: '只卡开票', from: 'key-point' }]);
     expect(block.split('\n')).toEqual([
       '<wording_used>',
-      expect.stringMatching(/^How things said in this meeting were already worded.*not.*instruction/),
+      expect.stringMatching(/^How things said in this meeting were already worded.*glossary wins.*not.*instruction/),
       'Only ‹b›invoicing‹/b› => 只卡开票',
       '</wording_used>',
     ]);
-    withWording();
-    expect(usedWordingFor(store, { meetingId: 'm1', lang: ZH, focus: ['invoicing'] })).toContain('开票');
-    // A broken store never fails the request that wanted the extras.
-    expect(usedWordingFor({ listKeyPoints: () => { throw new Error('x'); } } as never, { meetingId: 'm1', lang: ZH, focus: ['invoicing'] })).toBe('');
   });
 });
 
-describe('the wording block in the three prompts (M4)', () => {
-  it('goes into the user message of Explain, Ask and Catch me up when there is one, and nowhere when there is none', async () => {
-    const { askUserMessage, explainUserMessage } = await import('../src/main/assistant/prompts');
-    const { buildCatchUpPrompt } = await import('../src/main/insights/catchUp');
-    const block = usedWordingBlock([{ source: 'Only invoicing is blocked.', rendering: '只卡开票', from: 'key-point' }]);
+describe('one path for terms: the user\'s glossary and the meeting\'s wording (M4 join)', () => {
+  const withWording = (): void => {
+    store.putKeyPoints({ meetingId: 'm1', lang: ZH, state: STATE, updatedAt: 5 });
+    store.putTranslation({ utteranceId: 'u1', lang: ZH, text: '今天的主要议题是新账单看板的上线日期。' });
+    store.putTranslation({ utteranceId: 'u2', lang: ZH, text: '只有开票被合同卡住。' });
+  };
+  const FOCUS = ['Only invoicing is blocked by the contract.', 'invoicing'];
 
-    const explain = explainUserMessage({ context: [{ speaker: 'Sarah', text: 'Only invoicing is blocked.', target: true }], glossary: [], sentence: 'Only invoicing is blocked.', selection: 'invoicing', wording: block });
-    expect(explain.indexOf('<wording_used>')).toBeGreaterThan(explain.indexOf('</context>'));
-    expect(explain.indexOf('<wording_used>')).toBeLessThan(explain.indexOf('<explain kind="phrase">'));
-    expect(explainUserMessage({ context: [], glossary: [], sentence: 'x', selection: '' })).not.toContain('wording_used');
-    expect(explainUserMessage({ context: [], glossary: [], sentence: 'x', selection: '', wording: '' })).not.toContain('wording_used');
-
-    const ask = askUserMessage({ question: 'What about invoicing?', lines: [{ n: 1, speaker: 'Sarah', text: 'Only invoicing is blocked.' }], omitted: 0, keyPoints: null, wording: block });
-    expect(ask.indexOf('<wording_used>')).toBeGreaterThan(ask.indexOf('</transcript>'));
-    expect(ask.endsWith('<question>What about invoicing?</question>')).toBe(true);
-    expect(askUserMessage({ question: 'q', lines: [], omitted: 0, keyPoints: null })).not.toContain('wording_used');
-
-    const catchUp = buildCatchUpPrompt({ lines: [], partials: [], speakers: [], keyPoints: null, lang: ZH, minutes: 2, wording: block });
-    expect(catchUp.user.indexOf('<wording_used>')).toBeLessThan(catchUp.user.indexOf('<recent_transcript'));
+  it('gives both from one call: glossary entries, then the wording already used for what the request is about', () => {
+    withWording();
+    store.addGlossaryEntry({ term: 'Kestrel', note: 'our billing service' });
+    store.addGlossaryEntry({ term: 'dashboard', note: '', meetingId: 'm1' });
+    const whole = promptTerms(store, { meetingId: 'm1', wording: { lang: ZH, focus: FOCUS } });
+    expect(whole.glossary).toEqual([{ term: 'dashboard', note: '' }, { term: 'Kestrel', note: 'our billing service' }]);
+    expect(whole.wording.map((p) => p.rendering)).toEqual(['合同只卡开票部分，报表页面不涉及服务商', '只有开票被合同卡住。', '报表3月20日上线，开票推迟到第二季度']);
+    const lines = termsBlock(whole);
+    expect(lines.indexOf('<glossary>')).toBe(0);
+    expect(lines.indexOf('<wording_used>')).toBe(lines.indexOf('</glossary>') + 1);
+    expect(lines.at(-1)).toBe('</wording_used>');
+    // A prompt about a few sentences takes only the glossary entries that occur in them.
+    expect(promptTerms(store, { meetingId: 'm1', about: { texts: ['the new billing dashboard'], limit: 30 } })).toEqual({ glossary: [{ term: 'dashboard', note: '' }], wording: [] });
+    // No focus (key points, notes, translation): the glossary alone, exactly as before the join.
+    expect(promptTerms(store, { meetingId: 'm1' }).wording).toEqual([]);
+    expect(termsBlock(promptTerms(store, { meetingId: null }))).toEqual(['<glossary>', 'Kestrel: our billing service', '</glossary>']);
+    expect(termsBlock({ glossary: [], wording: [] })).toEqual([]);
+    expect(termsBlock(undefined)).toEqual([]);
   });
 
-  it('Explain, Ask and Catch me up ask for the wording of what they are about, and send what they get', async () => {
+  it('the user\'s glossary wins: a term the user defined is never also given the meeting\'s wording', () => {
+    withWording();
+    const before = promptTerms(store, { meetingId: 'm1', wording: { lang: ZH, focus: FOCUS } }).wording;
+    expect(before.some((p) => /invoicing/i.test(p.source))).toBe(true);
+    store.addGlossaryEntry({ term: 'Invoicing', note: '发票开具' });
+    const after = promptTerms(store, { meetingId: 'm1', wording: { lang: ZH, focus: FOCUS } });
+    expect(after.glossary).toEqual([{ term: 'Invoicing', note: '发票开具' }]);
+    expect(after.wording).toEqual([]); // every pair was about invoicing
+    // A term without a note says nothing about how to render it: the meeting's wording stays.
+    store.replaceGlossary([{ term: 'invoicing', note: '' }]);
+    expect(promptTerms(store, { meetingId: 'm1', wording: { lang: ZH, focus: FOCUS } }).wording).toHaveLength(before.length);
+    // It also wins when the entry itself did not fit into this prompt.
+    store.replaceGlossary([{ term: 'invoicing', note: '发票开具' }]);
+    const tight = promptTerms(store, { meetingId: 'm1', about: { texts: ['nothing relevant'], limit: 30 }, wording: { lang: ZH, focus: FOCUS } });
+    expect(tight).toEqual({ glossary: [], wording: [] });
+  });
+
+  it('shares one budget: the glossary is served first and the wording gets what is left, never more than its own cap', () => {
+    withWording();
+    const full = promptTerms(store, { meetingId: 'm1', wording: { lang: ZH, focus: FOCUS } }).wording;
+    const chars = (pairs: { source: string; rendering: string }[]): number => pairs.reduce((n, p) => n + p.source.length + p.rendering.length + 4, 0);
+    expect(chars(full)).toBeLessThanOrEqual(700);
+    expect(GLOSSARY_PROMPT_CHARS).toBeGreaterThan(700);
+    // A small budget: less wording.
+    const small = promptTerms(store, { meetingId: 'm1', maxChars: 150, wording: { lang: ZH, focus: FOCUS } }).wording;
+    expect(small.length).toBeLessThan(full.length);
+    expect(chars(small)).toBeLessThanOrEqual(150);
+    // A glossary that fills the budget leaves none.
+    for (let i = 0; i < 40; i++) store.addGlossaryEntry({ term: `Term${i}`, note: 'x'.repeat(90) });
+    const crowded = promptTerms(store, { meetingId: 'm1', maxChars: 1_500, wording: { lang: ZH, focus: FOCUS } });
+    expect(crowded.glossary.length).toBeGreaterThan(10);
+    expect(crowded.wording.length).toBeLessThan(full.length);
+    expect(crowded.glossary.reduce((n, e) => n + e.term.length + e.note.length + 3, 0) + chars(crowded.wording)).toBeLessThanOrEqual(1_500);
+  });
+
+  it('a store that cannot give the wording still gives the glossary', () => {
+    store.addGlossaryEntry({ term: 'Kestrel', note: '' });
+    const glossaryOnly = { listGlossary: () => store.listGlossary(), listMeetingGlossary: (id: string) => store.listMeetingGlossary(id) };
+    expect(promptTerms(glossaryOnly, { meetingId: 'm1', wording: { lang: ZH, focus: FOCUS } })).toEqual({ glossary: [{ term: 'Kestrel', note: '' }], wording: [] });
+    const broken = { ...glossaryOnly, listKeyPoints: () => { throw new Error('x'); }, listTranslations: () => [], listTranscriptSince: () => [] };
+    expect(promptTerms(broken as never, { meetingId: 'm1', wording: { lang: ZH, focus: FOCUS } }).wording).toEqual([]);
+  });
+
+  it('Explain, Ask and Catch me up send the glossary and the meeting\'s wording in one place of their prompt', async () => {
     const { AssistantService } = await import('../src/main/assistant/assistantService');
     const { InsightsService } = await import('../src/main/insights/insightsService');
     const { FakeLlmClient } = await import('../src/main/llm/fakeClient');
     const { DEFAULT_SETTINGS } = await import('@shared/index');
-    const asked: { lang: string; focus: readonly string[] }[] = [];
-    const usedWording = (options: { meetingId: string; lang: string; focus: readonly string[] }): string => {
-      asked.push({ lang: options.lang, focus: options.focus });
-      return '<wording_used>\nONLY-INVOICING => 只卡开票\n</wording_used>';
-    };
+    withWording();
+    store.addGlossaryEntry({ term: 'contract', note: '' });
     const llm = new FakeLlmClient(() => ({ chunks: ['FOUND\n- 好的 [1]'] }));
-    const assistant = new AssistantService({ store, llm, broadcast: () => {}, latencyFile: null, usedWording });
+    const assistant = new AssistantService({ store, llm, broadcast: () => {}, latencyFile: null });
     assistant.explain({ requestId: 'r1', meetingId: 'm1', utteranceId: 'u2', selection: 'invoicing', targetLang: ZH });
-    assistant.ask({ requestId: 'r2', meetingId: 'm1', question: 'What about invoicing?', targetLang: ZH });
-    const insights = new InsightsService({ store, llm, broadcast: () => {}, getSettings: () => DEFAULT_SETTINGS, usedWording });
+    assistant.ask({ requestId: 'r2', meetingId: 'm1', question: 'What about invoicing and the contract?', targetLang: ZH });
+    const insights = new InsightsService({ store, llm, broadcast: () => {}, getSettings: () => DEFAULT_SETTINGS });
     insights.requestCatchUp({ meetingId: 'm1' });
     await new Promise((r) => setTimeout(r, 30));
     insights.dispose();
 
-    expect(asked).toEqual([
-      { lang: ZH, focus: ['Only invoicing is blocked by the contract.', 'invoicing'] },
-      { lang: ZH, focus: ['What about invoicing?'] },
-      { lang: ZH, focus: expect.arrayContaining(['Only invoicing is blocked by the contract.']) },
-    ]);
     expect(llm.requests).toHaveLength(3);
-    for (const request of llm.requests) expect(request.messages[0]!.content).toContain('ONLY-INVOICING => 只卡开票');
+    for (const request of llm.requests) {
+      const user = request.messages[0]!.content;
+      expect(user).toContain('<glossary>\ncontract\n</glossary>\n<wording_used>');
+      expect(user).toContain('=> 合同只卡开票部分，报表页面不涉及服务商');
+      expect(user.match(/<wording_used>/g)).toHaveLength(1);
+    }
+    // Where it sits: after the context in Explain, before the transcript in Ask and Catch me up.
+    const [explain, ask, catchUp] = llm.requests.map((r) => r.messages[0]!.content);
+    expect(explain!.indexOf('<wording_used>')).toBeGreaterThan(explain!.indexOf('</context>'));
+    expect(explain!.indexOf('<wording_used>')).toBeLessThan(explain!.indexOf('<explain kind="phrase">'));
+    expect(ask!.indexOf('<wording_used>')).toBeLessThan(ask!.indexOf('<transcript>'));
+    expect(catchUp!.indexOf('<wording_used>')).toBeLessThan(catchUp!.indexOf('<recent_transcript'));
+  });
+
+  it('key points, notes and translation go through the same call and get the glossary without meeting wording', async () => {
+    const { buildKeyPointsRequest } = await import('../src/main/insights/keyPointsPrompt');
+    withWording();
+    store.addGlossaryEntry({ term: 'contract', note: '合同' });
+    const terms = promptTerms(store, { meetingId: 'm1', maxChars: 1_500 });
+    const request = buildKeyPointsRequest({ state: STATE, lines: store.listTranscriptSince('m1', 0), speakers: store.listSpeakers('m1'), lang: ZH, glossary: terms.glossary });
+    expect(request.user).toContain('<glossary>\ncontract: 合同\n</glossary>');
+    expect(request.user).not.toContain('wording_used');
   });
 });

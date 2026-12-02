@@ -79,6 +79,7 @@ assertType<
     | 'catchup.started'
     | 'catchup.delta'
     | 'catchup.failed'
+    | 'speaker.selfChanged' // M4 "this is me"
   >
 >();
 
@@ -99,6 +100,7 @@ assertType<
     | 'catchup.started'
     | 'catchup.delta'
     | 'catchup.failed'
+    | 'speaker.selfChanged' // M4: only the speaker.setSelf command emits it
     | 'explain.delta'
     | 'ask.delta'
     | 'assistant.failed'
@@ -130,7 +132,7 @@ assertType<Equal<NoteTakerApi['settings']['set'], Method<'settings.set'>>>();
 assertType<Equal<NoteTakerApi['session']['start'], (req?: CommandReq<'session.start'>) => Promise<SessionSnapshot>>>();
 
 // No generic passthrough: the API has these groups and nothing else.
-assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui' | 'insights' | 'assistant' | 'bookmarks' | 'notes' | 'search'>>();
+assertType<Equal<keyof NoteTakerApi, 'session' | 'speakers' | 'meetings' | 'settings' | 'events' | 'system' | 'menu' | 'translation' | 'llm' | 'overlay' | 'hotkeys' | 'ui' | 'insights' | 'assistant' | 'bookmarks' | 'notes' | 'search' | 'glossary'>>();
 // M3 "After the meeting".
 assertType<Equal<NoteTakerApi['notes']['generate'], Method<'notes.generate'>>>();
 assertType<Equal<NoteTakerApi['notes']['export'], Method<'notes.export'>>>();
@@ -212,6 +214,8 @@ describe('contract types', () => {
           return event.delta;
         case 'assistant.failed':
           return event.error.code;
+        case 'speaker.selfChanged':
+          return String(event.speakerKey);
         case 'keypoints.updated':
           return String(event.updatedAt);
         case 'keypoints.status':
@@ -298,6 +302,13 @@ function exerciseApi(api: NoteTakerApi): void {
   void api.insights.catchUp({ meetingId: 'm' });
   void api.insights.cancelCatchUp('m');
   void api.insights.setOverlayCardHeight(150);
+  // M4 glossary and "this is me"
+  void api.glossary.get();
+  void api.glossary.add({ term: 'ARR', note: 'annual recurring revenue' });
+  void api.glossary.update({ id: 'g1', term: 'ARR', note: '' });
+  void api.glossary.remove('g1');
+  void api.glossary.import({ text: 'ARR', mode: 'add' });
+  void api.speakers.setSelf({ meetingId: 'm', speakerKey: 'ch0:1', isSelf: true });
 }
 
 describe('preload bridge', () => {
@@ -359,6 +370,13 @@ describe('preload bridge', () => {
         'notes.copy',
         'notes.export',
         'search.meetings',
+        // M4 glossary and "this is me"
+        'glossary.get',
+        'glossary.add',
+        'glossary.update',
+        'glossary.remove',
+        'glossary.import',
+        'speakers.setSelf',
       ].sort(),
     );
     expect(paths).toHaveLength(COMMAND_NAMES.length + 3);

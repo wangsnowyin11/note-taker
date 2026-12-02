@@ -8,6 +8,7 @@
  */
 import { formatTimelinePosition, nearestTurnId, type StoredBookmark } from '@shared/afterMeeting';
 import { speakerLabel, type KeyPointsState, type MeetingDetail, type Speaker, type SpeakerKey, type UtteranceId } from '@shared/domain';
+import { promptSpeakers } from '../llm/promptContext';
 import type { LangCode } from '@shared/lang';
 
 export type SentenceRef = { utteranceId: UtteranceId; startMs: number };
@@ -43,12 +44,18 @@ export function estimateTokens(text: string): number {
   return Math.ceil((text.length - cjk) / 3.6 + cjk * 1.3);
 }
 
-export function speakerNames(speakers: readonly Speaker[]): Map<SpeakerKey, string> {
+/**
+ * Speaker names. With `lang` (the language a model writes in, or a document is
+ * exported in) unnamed speakers are named in that language, like in every
+ * other prompt; without it they carry the app's own labels.
+ */
+export function speakerNames(speakers: readonly Speaker[], lang?: LangCode): Map<SpeakerKey, string> {
+  if (lang) return promptSpeakers(speakers, lang).names;
   return new Map(speakers.map((s) => [s.speakerKey, speakerLabel(s)]));
 }
 
-export function numberTranscript(detail: Pick<MeetingDetail, 'turns' | 'speakers'>): NumberedTranscript {
-  const names = speakerNames(detail.speakers);
+export function numberTranscript(detail: Pick<MeetingDetail, 'turns' | 'speakers'>, lang?: LangCode): NumberedTranscript {
+  const names = speakerNames(detail.speakers, lang);
   const refs = new Map<number, SentenceRef>();
   const turns: TranscriptTurn[] = [];
   let next = 1;

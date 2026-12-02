@@ -22,6 +22,7 @@ import {
 } from '@shared/afterMeeting';
 import { speakerLabel, type SessionSnapshot } from '@shared/domain';
 import { sameLang } from '@shared/lang';
+import { promptSpeakerName } from '../llm/promptContext';
 import type { Store } from '../store';
 import { exportFileName, exportMarkdown } from './exportMarkdown';
 
@@ -105,7 +106,9 @@ export function searchMeetings(store: Pick<Store, 'searchMeetings'>, query: stri
           kind: 'keyPoint',
           lang: hit.lang,
           section: hit.section === 'decision' || hit.section === 'action' ? hit.section : 'point',
-          speaker: speaker ? speakerLabel(speaker) : null,
+          // Named the way the key point itself names people (the shared helper every prompt uses): the name the
+          // user gave, else "me" or "speaker N" in the language the item is written in, and "This is me" is followed.
+          speaker: speaker ? promptSpeakerName(speaker, hit.lang) : null,
           utteranceId: hit.utteranceId,
           ...makeSnippet(hit.text, terms),
         };

@@ -30,6 +30,10 @@ export function plainReason(err: unknown): string | null {
   const raw = stripTransport(err instanceof Error ? err.message : String(err));
   // Hotkey validation already speaks to the user ("Shortcut ⌃⌥S is already used for …").
   if (/^Shortcut /.test(raw)) return raw;
+  /* ---- M4 glossary and "this is me": these messages are written for the user (glossaryService, setSelfSpeaker). ---- */
+  if (/^(The glossary is full|A meeting can have at most|A glossary term cannot be empty|This glossary entry no longer exists|In an online meeting)/.test(raw)) return raw;
+  if (/ is already in the glossary\.$/.test(raw)) return raw;
+  /* ---- end M4 glossary ---- */
   return KNOWN_REASONS.find(([pattern]) => pattern.test(raw))?.[1] ?? null;
 }
 

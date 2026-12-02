@@ -680,14 +680,16 @@ export class Store {
     }));
   }
 
-  /** Global glossary, reused across meetings. */
-  addGlossaryEntry(entry: { id?: string; term: string; note?: string }): GlossaryEntry {
+  /* ---- M4 glossary ---- */
+  /** Adds a glossary entry: global, or belonging to one meeting when `meetingId` is given. */
+  addGlossaryEntry(entry: { id?: string; term: string; note?: string; meetingId?: MeetingId | null }): GlossaryEntry {
     const row: GlossaryEntry = { id: entry.id ?? randomUUID(), term: entry.term, note: entry.note ?? '' };
-    this.run('INSERT INTO glossary (id, term, note) VALUES (?, ?, ?)', row.id, row.term, row.note);
+    if (entry.meetingId) row.meetingId = entry.meetingId;
+    this.run('INSERT INTO glossary (id, term, note, meeting_id) VALUES (?, ?, ?, ?)', row.id, row.term, row.note, entry.meetingId ?? null);
     return row;
   }
 
-  updateGlossaryEntry(entry: GlossaryEntry): boolean {
+  updateGlossaryEntry(entry: Pick<GlossaryEntry, 'id' | 'term' | 'note'>): boolean {
     return this.run('UPDATE glossary SET term = ?, note = ? WHERE id = ?', entry.term, entry.note, entry.id) > 0;
   }
 
@@ -695,13 +697,51 @@ export class Store {
     return this.run('DELETE FROM glossary WHERE id = ?', id) > 0;
   }
 
-  listGlossary(): GlossaryEntry[] {
-    return this.all('SELECT * FROM glossary ORDER BY term COLLATE NOCASE, id').map((row) => ({
-      id: row.id as string,
-      term: row.term as string,
-      note: row.note as string,
-    }));
+  getGlossaryEntry(id: string): GlossaryEntry | null {
+    const row = this.all('SELECT * FROM glossary WHERE id = ?', id)[0];
+    return row ? toGlossaryEntry(row) : null;
   }
+
+  /** The global glossary in the order the entries were added: earlier entries have priority when a limit cuts the list. */
+  listGlossary(): GlossaryEntry[] {
+    return this.all('SELECT * FROM glossary WHERE meeting_id IS NULL ORDER BY rowid').map(toGlossaryEntry);
+  }
+
+  /** The terms entered for one meeting, in the order they were added. */
+  listMeetingGlossary(meetingId: MeetingId): GlossaryEntry[] {
+    return this.all('SELECT * FROM glossary WHERE meeting_id = ? ORDER BY rowid', meetingId).map(toGlossaryEntry);
+  }
+
+  /** Makes the global glossary exactly `entries`, in that order. Meeting terms are untouched. */
+  replaceGlossary(entries: readonly { term: string; note: string }[]): void {
+    this.transaction(() => {
+      this.run('DELETE FROM glossary WHERE meeting_id IS NULL');
+      for (const entry of entries) this.addGlossaryEntry(entry);
+    });
+  }
+
+  /** Names the user gave speakers in any meeting, most recently used first. */
+  listSpeakerDisplayNames(limit: number): string[] {
+    return this.all(
+      `SELECT display_name AS name FROM speakers WHERE display_name IS NOT NULL AND TRIM(display_name) <> ''
+       GROUP BY display_name ORDER BY MAX(rowid) DESC LIMIT ?`,
+      limit,
+    ).map((row) => row.name as string);
+  }
+
+  /**
+   * Makes `speakerKey` the meeting's only "me" speaker, or nobody when it is null.
+   * @returns false if that speaker does not exist in the meeting (nothing changes then).
+   */
+  setSelfSpeaker(meetingId: MeetingId, speakerKey: SpeakerKey | null): boolean {
+    return this.transaction(() => {
+      if (speakerKey !== null && this.all('SELECT 1 AS x FROM speakers WHERE meeting_id = ? AND speaker_key = ?', meetingId, speakerKey).length === 0) return false;
+      this.run('UPDATE speakers SET is_self = 0 WHERE meeting_id = ? AND is_self <> 0', meetingId);
+      if (speakerKey !== null) this.run('UPDATE speakers SET is_self = 1 WHERE meeting_id = ? AND speaker_key = ?', meetingId, speakerKey);
+      return true;
+    });
+  }
+  /* ---- end M4 glossary ---- */
 
   /* ------------------------------------------------- M3 assistant (Explain and Ask) */
 
@@ -1040,6 +1080,12 @@ function toMeeting(row: Row): Meeting {
     audioDir: row.audio_dir as string | null,
     ...(row.mode === 'live' || row.mode === 'replay' ? { mode: row.mode } : {}),
   };
+}
+
+function toGlossaryEntry(row: Row): GlossaryEntry {
+  const entry: GlossaryEntry = { id: row.id as string, term: row.term as string, note: row.note as string };
+  if (row.meeting_id) entry.meetingId = row.meeting_id as string;
+  return entry;
 }
 
 function toSpeaker(row: Row): Speaker {
