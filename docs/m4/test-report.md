@@ -152,3 +152,13 @@ What I would cut or simplify: hide the side region completely until one of its t
 | The "explain the latest sentence" hotkey; real key presses for any hotkey; physical mouse on captions | Unset by default; needs Accessibility; DOM events used | |
 | Key points in the meeting's language over a long meeting (one extra request per update while it is shown) | Run for one update | |
 | Carried over: screen-share exclusion, overlay over a full-screen app, real speech, long real meetings, VoiceOver, Windows, the packaged app, M2-D-07 | Unchanged reasons | See the M2 and M3 reports |
+
+## Triage (master session, 2026-12-01)
+
+| Item | Decision | Owner |
+|---|---|---|
+| M4-D-01 stylesheet merge error | Fixed by the master session (restored the lost rule body) | done |
+| M4-D-02, D-03, D-06, D-09, the copy problems in section 4, and the length of onboarding | Fix now. Recommend one speech service with a link to its key page; explain "API key" in one sentence; no model names; the no-account sound check captions what it plays; shorter flow: Welcome and Languages on one screen, sound check inside the audio step, Claude after the first caption | onboarding session |
+| M4-D-07 and "Terms" in the bar | Fix now: the side region is hidden until one of its views is asked for; one way to reach Catch me up and Ask; Terms moves out of the session bar | caption UI session |
+| M4-D-04, D-05, D-08 | Fix now | key points session |
+| Level meter animating beside the listening indicator | Keep, as the tester suggests | none |

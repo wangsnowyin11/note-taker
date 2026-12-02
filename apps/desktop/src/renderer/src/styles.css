@@ -2694,6 +2694,10 @@ mark {
 }
 
 .kp-lang-option[aria-pressed='true'] {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
 /* ---- M4 glossary and "this is me" ---- */
 .speaker-me-button {
   flex: none;

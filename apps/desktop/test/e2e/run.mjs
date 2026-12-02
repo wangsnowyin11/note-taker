@@ -2071,7 +2071,7 @@ try {
     } finally {
       await stop();
     }
-  }, 'M4-D-01');
+  });
 } finally {
   full.close();
   main.close();
