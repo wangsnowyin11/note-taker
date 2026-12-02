@@ -13,7 +13,7 @@
  */
 import { sttProviderKeyId, type ProviderKeyId, type SttProviderId } from '@shared/settings';
 import { PipelineError, type SessionSttProvider } from '../session/seams';
-import type { ProviderConfig } from './connection';
+import type { ProviderConfig, SttConnector } from './connection';
 import { perChannelConnector } from './perChannel';
 import { createAssemblyAiConnector } from './providers/assemblyai';
 import { createDeepgramConnector } from './providers/deepgram';
@@ -28,6 +28,11 @@ export type SttProviderEntry = {
   /** False for providers that work without an API key (the mock). */
   requiresKey: boolean;
   create(cfg: ProviderConfig, resilience?: ResilientOptions): SessionSttProvider;
+  /**
+   * M4-A, "verify key" hook: one plain single-channel connector, without reconnects, for checking a
+   * key with a minimal real connection (`verify.ts`). Absent for a provider that has no service to reach.
+   */
+  verifyConnector?(cfg: ProviderConfig): SttConnector;
 };
 
 export const STT_PROVIDERS: Record<SttProviderId, SttProviderEntry> = {
@@ -37,6 +42,7 @@ export const STT_PROVIDERS: Record<SttProviderId, SttProviderEntry> = {
     requiresKey: true,
     create: (cfg, resilience) =>
       new ResilientSttProvider(createDeepgramConnector(cfg), { label: 'Deepgram', ...resilience }),
+    verifyConnector: createDeepgramConnector,
   },
   speechmatics: {
     id: 'speechmatics',
@@ -44,6 +50,7 @@ export const STT_PROVIDERS: Record<SttProviderId, SttProviderEntry> = {
     requiresKey: true,
     create: (cfg, resilience) =>
       new ResilientSttProvider(createSpeechmaticsConnector(cfg), { label: 'Speechmatics', ...resilience }),
+    verifyConnector: createSpeechmaticsConnector,
   },
   soniox: {
     id: 'soniox',
@@ -51,6 +58,7 @@ export const STT_PROVIDERS: Record<SttProviderId, SttProviderEntry> = {
     requiresKey: true,
     create: (cfg, resilience) =>
       new ResilientSttProvider(perChannelConnector(() => createSonioxConnector(cfg)), { label: 'Soniox', ...resilience }),
+    verifyConnector: (cfg) => createSonioxConnector(cfg),
   },
   assemblyai: {
     id: 'assemblyai',
@@ -58,6 +66,7 @@ export const STT_PROVIDERS: Record<SttProviderId, SttProviderEntry> = {
     requiresKey: true,
     create: (cfg, resilience) =>
       new ResilientSttProvider(perChannelConnector(() => createAssemblyAiConnector(cfg)), { label: 'AssemblyAI', ...resilience }),
+    verifyConnector: (cfg) => createAssemblyAiConnector(cfg),
   },
   mock: {
     id: 'mock',

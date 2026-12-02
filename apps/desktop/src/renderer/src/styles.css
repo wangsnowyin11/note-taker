@@ -2199,6 +2199,465 @@ mark {
   }
 }
 
+/* ===============================================================   M4-A: guided setup, the Setup summary, input levels, the silent-input hint
+   ====================================================================== */
+
+.link-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ---- input level meter: a fixed-size pair of bars next to the listening indicator ---- */
+.level-meter {
+  flex: none;
+  display: inline-flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  width: 26px;
+  height: 14px;
+}
+
+.level-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.level-track {
+  flex: 1;
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.level-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ok-text);
+  transform-origin: left center;
+  transition: transform 120ms linear;
+}
+
+/* A channel that has delivered nothing but zeros: a hollow track. Not a warning by itself
+   (nobody may have spoken yet); the hint says so when it lasts. */
+.level-row[data-flat='true'] .level-track {
+  background: none;
+  outline: 1px solid var(--border);
+  outline-offset: -1px;
+}
+
+.level-meter[data-variant='labelled'] {
+  width: 100%;
+  max-width: 420px;
+  height: auto;
+  gap: 6px;
+}
+
+.level-meter[data-variant='labelled'] .level-track {
+  height: 8px;
+  border-radius: 4px;
+}
+
+.level-name {
+  flex: none;
+  width: 130px;
+  font-size: 13px;
+}
+
+.level-state {
+  flex: none;
+  width: 62px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .level-fill {
+    transition: none;
+  }
+}
+
+/* ---- the silent-input hint: in the side region's notice strip, never in the caption column ---- */
+.audio-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 2px 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.audio-hint-text {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+
+.audio-hint-short {
+  display: none;
+}
+
+@media (max-width: 799px) {
+  /* The strip is one row of fixed height there: the short wording, the rest in the tooltip. */
+  .audio-hint {
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+    margin: 0;
+    padding: 2px 8px;
+  }
+
+  .audio-hint-text {
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .audio-hint-long {
+    display: none;
+  }
+
+  .audio-hint-short {
+    display: inline;
+  }
+
+  .audio-hint .button {
+    flex: none;
+    padding: 1px 10px;
+  }
+}
+
+/* ---- guided setup ---- */
+.onboarding > * {
+  max-width: 680px;
+}
+
+.onboarding .page-head h1 {
+  flex: 1;
+}
+
+.onboarding-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.onboarding-step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 4px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.onboarding-step:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.onboarding-step[aria-current='step'] {
+  border-color: var(--border);
+  background: var(--bg-raised);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.onboarding-step-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--bg-hover);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.onboarding-step[data-mark='ok'] .onboarding-step-number {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.onboarding-step[data-mark='problem'] .onboarding-step-number {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.onboarding-body {
+  min-height: 300px;
+}
+
+.onboarding-body h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+
+.onboarding-body h3 {
+  margin: 16px 0 6px;
+  font-size: 14px;
+}
+
+.onboarding-lead {
+  margin: 0 0 12px;
+  line-height: 1.5;
+}
+
+.onboarding-list {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+
+.onboarding-list li {
+  margin: 4px 0;
+}
+
+.onboarding-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.setup-card {
+  margin: 12px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.setup-card h3 {
+  margin: 0 0 4px;
+}
+
+.setup-card > p {
+  margin: 6px 0;
+  line-height: 1.45;
+}
+
+.setup-status {
+  margin: 6px 0;
+  line-height: 1.5;
+}
+
+.setup-status .badge {
+  margin-right: 4px;
+}
+
+.setup-result {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  line-height: 1.45;
+}
+
+.setup-result[data-tone='ok'] {
+  background: var(--ok-bg);
+  color: var(--ok-text);
+}
+
+.setup-result[data-tone='warn'] {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+}
+
+.setup-result[data-tone='bad'] {
+  border: 1px solid var(--error-border);
+  background: var(--error-bg);
+}
+
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  margin: 10px 0;
+}
+
+.setup-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: 10px 0;
+}
+
+.setup-line .setup-status {
+  flex: 1 1 280px;
+  margin: 0;
+}
+
+/* Room for the two labelled bars whether they show or not. */
+.setup-meter {
+  min-height: 34px;
+  margin: 8px 0;
+}
+
+.choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 8px 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.choice:hover {
+  background: var(--bg-raised);
+}
+
+.choice input {
+  margin-top: 3px;
+}
+
+.choice-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.onboarding .key-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.onboarding .key-field .field-help,
+.onboarding .key-field .form-error {
+  grid-column: 1;
+}
+
+.command-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.command {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-raised);
+  font: 12px/1.5 ui-monospace, 'SF Mono', Menlo, monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.sound-check-captions {
+  margin: 8px 0;
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  /* A fixed height: captions arriving move nothing below them. */
+  height: 190px;
+  overflow-y: auto;
+}
+
+.form-error .button {
+  margin-top: 6px;
+}
+
+/* ---- the Setup summary (Settings, and the last step of setup) ---- */
+.setup-summary-list {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.setup-summary-list > li {
+  display: grid;
+  grid-template-columns: 130px minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.setup-summary-list > li:last-child {
+  border-bottom: 0;
+}
+
+.setup-summary-list .setup-status {
+  margin: 0;
+}
+
+.setup-summary-text {
+  grid-column: 2;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* In the last step of setup the badge sits next to the label and the text below both. */
+.onboarding .setup-summary-list > li {
+  grid-template-columns: auto auto minmax(0, 1fr);
+}
+
+.onboarding .setup-summary-list .setup-summary-text {
+  grid-column: 1 / -1;
+}
+
+.onboarding .setup-summary-list .link-button {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+
+.settings .setup-summary > h2 {
+  margin-top: 4px;
+}
+
+@media (max-width: 599px) {
+  .setup-summary-list > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .setup-summary-text {
+    grid-column: 1;
+  }
+
+  .level-name {
+    width: 96px;
+  }
+}
+/* ---- end M4-A ---- */
+=======
 /* ---- M4: search results grouped by where they were found ---- */
 .search-kind {
   margin: 8px 0 2px;

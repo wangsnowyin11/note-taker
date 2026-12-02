@@ -2,6 +2,7 @@ import type { OverlayState, PrivacyPaneId, MainWindowView } from '@shared/comman
 import type { HotkeyStatus } from '@shared/hotkeys';
 import type { SettingsView } from '@shared/settings';
 import type { AppEvent } from '@shared/events';
+import type { AudioState } from '@shared/setup'; // M4-A
 import { canonicalLang } from '@shared/lang';
 import type { AssistantService } from '../assistant'; // M3 assistant
 import type { GlossaryService } from '../glossary'; // M4
@@ -10,6 +11,7 @@ import type { LlmService } from '../llm';
 import { getPlatform, type Platform, type PrivacyPane } from '../platform';
 import type { SessionController } from '../session/sessionController';
 import type { SettingsStore } from '../settings/settingsStore';
+import type { SetupService } from '../setup'; // M4-A
 import type { Store } from '../store';
 import type { TranslationService } from '../translation';
 import { broadcast as broadcastToWindows } from '../windows';
@@ -46,6 +48,13 @@ export type AfterMeetingCommands = Pick<
 };
 /* ---- end "After the meeting" ---- */
 
+/* ---- M4-A ---- */
+/** Onboarding and setup status (`src/main/setup`) and the input levels (`src/main/audio/levels.ts`). */
+export type SetupCommands = Pick<SetupService, 'view' | 'setProgress' | 'testCapture' | 'verifySpeech' | 'soundCheck' | 'copySignInCommand' | 'settingsChanged'> & {
+  audioState(): AudioState;
+};
+/* ---- end M4-A ---- */
+
 /** Binds each contract command to the service that implements it. */
 export function createCommandHandlers(deps: {
   controller: SessionController;
@@ -68,10 +77,18 @@ export function createCommandHandlers(deps: {
   shell: ShellCommands;
   /** M3 "After the meeting": notes, bookmarks, search, export. */
   afterMeeting: AfterMeetingCommands;
+  /** M4-A: onboarding, setup status, input levels. Optional so that a test of other commands need not build it. */
+  setup?: SetupCommands;
   /** M4 glossary. */
   glossary: Pick<GlossaryService, 'view' | 'add' | 'update' | 'remove' | 'import'>;
 }): CommandHandlers {
   const { controller, store, settings, translation, llm, shell, insights } = deps;
+  /* ---- M4-A ---- */
+  const setup = (): SetupCommands => {
+    if (!deps.setup) throw new Error('Setup is not available.');
+    return deps.setup;
+  };
+  /* ---- end M4-A ---- */
   return {
     'session.start': (req) => controller.startLive(req),
     'session.stop': () => controller.stop(),
@@ -98,6 +115,7 @@ export function createCommandHandlers(deps: {
       if (canonicalLang(before) !== canonicalLang(view.settings.preferredLang)) translation.preferredLangChanged();
       shell.settingsChanged(view); // workstream G: other windows, the overlay window and the hotkeys follow
       insights.settingsChanged(); // M3-H: "keep key points updated in the background" may have been switched on
+      deps.setup?.settingsChanged(patch); // M4-A: a replaced key is no longer "checked"; the setup summary follows
       return view;
     },
     'meetings.rename': (req) => renameMeeting({ store, broadcast: deps.broadcast ?? broadcastToWindows }, req),
@@ -147,6 +165,15 @@ export function createCommandHandlers(deps: {
     'notes.export': deps.afterMeeting['notes.export'],
     'meetings.search': deps.afterMeeting['meetings.search'],
     /* ---- end "After the meeting" ---- */
+    /* ---- M4-A ---- */
+    'setup.getStatus': () => setup().view(),
+    'setup.setProgress': (patch) => setup().setProgress(patch),
+    'setup.testCapture': (req) => setup().testCapture(req),
+    'setup.verifySpeech': () => setup().verifySpeech(),
+    'setup.soundCheck': (action) => setup().soundCheck(action),
+    'setup.copySignInCommand': () => setup().copySignInCommand(),
+    'audio.getState': () => deps.setup?.audioState() ?? { levels: null, hint: null },
+    /* ---- end M4-A ---- */
     /* ---- M4 glossary and "this is me" ---- */
     'glossary.get': (req) => deps.glossary.view(req?.meetingId),
     'glossary.add': (req) => deps.glossary.add(req),

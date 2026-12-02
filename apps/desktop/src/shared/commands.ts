@@ -28,6 +28,7 @@ import type { LangCode, SourceLangSetting } from './lang';
 import type { LlmStatus, LlmTestResult } from './llm';
 import type { AskEntry, AskRequest, ExplainRequest, ExplainStarted } from './assistant'; // M3 assistant
 import type { SettingsPatch, SettingsView } from './settings';
+import type { AudioState, CaptureTestRequest, CaptureTestResult, OnboardingProgressPatch, SetupUiEvent, SetupView, SoundCheckAction, SoundCheckState } from './setup'; // M4-A
 import type { GlossaryEntry } from './domain'; // M4 glossary
 import type {
   AddGlossaryRequest,
@@ -115,11 +116,23 @@ export const IPC_UI_CHANNEL = 'nt:ui';
 export type UiEvent =
   /* M3 "After the meeting": bookmarks changed, notes progress. */
   | AfterMeetingUiEvent
+  /* M4-A: input levels, the silent-input hint, setup status. */
+  | SetupUiEvent
   /** Settings were changed (in any window, or by main). Complete new view. */
   | { type: 'settings.changed'; view: SettingsView }
   /** The overlay was shown or hidden. */
   | { type: 'overlay.state'; state: OverlayState };
-export const UI_EVENT_TYPES = ['settings.changed', 'overlay.state', 'bookmarks.changed', 'notes.progress'] as const satisfies readonly UiEvent['type'][];
+export const UI_EVENT_TYPES = [
+  'settings.changed',
+  'overlay.state',
+  'bookmarks.changed',
+  'notes.progress',
+  /* ---- M4-A ---- */
+  'audio.levels',
+  'audio.hint',
+  'setup.changed',
+  /* ---- end M4-A ---- */
+] as const satisfies readonly UiEvent['type'][];
 /* ---- end workstream G ---- */
 
 /* ---- M3-H: rolling key points and "Catch me up" ---- */
@@ -289,6 +302,29 @@ export type CommandMap = {
   /** Searches titles, transcript text and stored translations of every meeting. */
   'meetings.search': { req: SearchRequest; res: SearchResults };
   /* ---- end "After the meeting" ---- */
+  /* ---- M4-A: onboarding, setup status, input levels ---- */
+  /** What is ready (permissions as far as the system tells, speech key, Claude, capture helper) and the onboarding progress. Calls no cloud service. */
+  'setup.getStatus': { req: void; res: SetupView };
+  /** Saves where onboarding is; `finished`, `closed` and `restart` end or reopen it. Emits `setup.changed`. */
+  'setup.setProgress': { req: OnboardingProgressPatch; res: SetupView };
+  /**
+   * Captures for a few seconds through the normal capture path, which is what makes the system ask
+   * for the microphone and (with `systemAudio`) for system audio, and reports what actually arrived.
+   * With `systemAudio` a short tone is played through the speakers. Rejects while a session runs.
+   */
+  'setup.testCapture': { req: CaptureTestRequest; res: CaptureTestResult };
+  /** Checks the selected speech service's stored key with one real, minimal connection. The result is in the returned status. */
+  'setup.verifySpeech': { req: void; res: SetupView };
+  /**
+   * `start`: runs a short real session (titled "Sound check") while a spoken sample plays through the
+   * speakers; captions arrive as for any session. `stop`: ends it and deletes its throwaway meeting.
+   */
+  'setup.soundCheck': { req: SoundCheckAction; res: SoundCheckState };
+  /** Puts the one-time Claude sign-in command on the clipboard. The app never runs it. */
+  'setup.copySignInCommand': { req: void; res: void };
+  /** The latest input levels and hint, for a window that opens mid-session. */
+  'audio.getState': { req: void; res: AudioState };
+  /* ---- end M4-A ---- */
   /* ---- M4 glossary and "this is me" ---- */
   /** The global glossary, the terms of one meeting when asked for, and suggested terms. */
   'glossary.get': { req: GetGlossaryRequest | undefined; res: GlossaryView };
@@ -361,6 +397,15 @@ export const COMMAND_NAMES = [
   'notes.export',
   'meetings.search',
   /* ---- end "After the meeting" ---- */
+  /* ---- M4-A ---- */
+  'setup.getStatus',
+  'setup.setProgress',
+  'setup.testCapture',
+  'setup.verifySpeech',
+  'setup.soundCheck',
+  'setup.copySignInCommand',
+  'audio.getState',
+  /* ---- end M4-A ---- */
   /* ---- M4 glossary and "this is me" ---- */
   'glossary.get',
   'glossary.add',
@@ -382,7 +427,7 @@ export function commandChannel(name: CommandName): string {
  * channel (they are not part of a meeting's event stream). Added after M1.
  */
 export const IPC_MENU_CHANNEL = 'nt:menu';
-export const MENU_ACTIONS = ['open-settings', 'caption-zoom-in', 'caption-zoom-out', 'caption-zoom-reset', 'open-live', /* M4 */ 'explain-latest'] as const;
+export const MENU_ACTIONS = ['open-settings', 'caption-zoom-in', 'caption-zoom-out', 'caption-zoom-reset', 'open-live', /* M4 */ 'explain-latest', /* M4-A */ 'open-onboarding'] as const;
 export type MenuAction = (typeof MENU_ACTIONS)[number];
 export function isMenuAction(value: unknown): value is MenuAction {
   return typeof value === 'string' && (MENU_ACTIONS as readonly string[]).includes(value);
@@ -494,6 +539,19 @@ export type NoteTakerApi = {
     meetings(req: SearchRequest): Promise<SearchResults>;
   };
   /* ---- end "After the meeting" ---- */
+  /* ---- M4-A: onboarding, setup status, input levels ---- */
+  setup: {
+    getStatus(): Promise<SetupView>;
+    setProgress(patch: OnboardingProgressPatch): Promise<SetupView>;
+    testCapture(req: CaptureTestRequest): Promise<CaptureTestResult>;
+    verifySpeech(): Promise<SetupView>;
+    soundCheck(action: SoundCheckAction): Promise<SoundCheckState>;
+    copySignInCommand(): Promise<void>;
+  };
+  audio: {
+    getState(): Promise<AudioState>;
+  };
+  /* ---- end M4-A ---- */
   /* ---- M4 glossary ---- */
   glossary: {
     get(req?: GetGlossaryRequest): Promise<GlossaryView>;

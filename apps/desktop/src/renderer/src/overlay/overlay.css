@@ -241,3 +241,21 @@
   margin: 1px 0;
 }
 /* ---- end M3-H ---- */
+
+/* ---- M4-A: input levels and the silent-input hint, inside the fixed-height bar ---- */
+.overlay-bar .level-meter {
+  width: 22px;
+  height: 12px;
+}
+
+.overlay-hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  border: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+/* ---- end M4-A ---- */

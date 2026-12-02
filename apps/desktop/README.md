@@ -102,6 +102,8 @@ session and saves the meeting without asking.
 | `NOTE_TAKER_REPLAY`, `NOTE_TAKER_REPLAY_SPEED` | See replay mode. |
 | `NOTE_TAKER_LLM_BACKEND=fake` | Replace Claude by a deterministic stand-in that answers `⟦lang⟧ original` per sentence (UI work and `test:e2e`; no account, no network). `NOTE_TAKER_FAKE_LLM_DELAY_MS` sets its time to first text; `NOTE_TAKER_FAKE_LLM_FAIL_ONCE=<text>` fails the first request containing that text. |
 | `NOTE_TAKER_CLAUDE_PATH` | Use this Claude Code executable for the subscription connection instead of the one bundled with the Agent SDK. |
+| `NOTE_TAKER_ONBOARDING=off` | Never open guided setup by itself (M4-A). `test:e2e` sets it for every check that is not about setup. |
+| `NOTE_TAKER_SILENCE_HINT_MS` | The silence time before the "no sound" hint, instead of 10 000 (M4-A). |
 
 ### Replay mode
 
@@ -140,6 +142,22 @@ only expands each sentence into partial and final events with plausible timing. 
 come from `npm run replay:record`. The log format is documented in
 [src/shared/replay.ts](src/shared/replay.ts): one JSON object per line,
 `{"atMs": <ms from start>, "event": <contract event>}`, with an optional header line.
+
+## Guided setup and input checks (M4-A)
+
+A first launch opens guided setup, a page of the full window that never blocks the app: privacy
+statement, languages, microphone and system-audio permission with a real capture test, the speech
+service and its key (checked with one real connection) or "Try without an account", the Claude
+connection, a sound check, and a summary. It is reopened from the app menu ("Set Up Note Taker…"),
+from Settings > Setup ("Set up again") and from a failed Start ("Check setup").
+
+While a session runs, a small level meter per channel sits next to the listening indicator (full
+window and overlay). When no sound arrives for 10 s after Start, a hint with the likely cause and
+the fix shows beside the captions, never in or over them.
+
+What is ready comes from one function, `buildSetupStatus` in `src/main/setup/status.ts`. Details,
+the permission behaviour observed, timings against the 2-minute target and the Windows
+counterparts: [docs/m4/onboarding-notes.md](../../docs/m4/onboarding-notes.md).
 
 ## Translation (M2)
 
@@ -347,6 +365,8 @@ src/main/
   store/         SQLite schema, migrations, repository              C
   settings/      settings file + provider keys                      C
   platform/      everything OS-specific, behind one interface       C
+  setup/         setup status, onboarding progress, capture test,   M4-A
+                 key check, sound check
   ipc/           command registration and validation                C
   pipeline/      TranscriptAssembler + the PipelineFactory          D
   audio/         client for native/audio-helper                     D

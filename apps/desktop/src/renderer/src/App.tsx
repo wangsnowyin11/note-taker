@@ -4,7 +4,9 @@ import {
   DEFAULT_SETTINGS,
   formatAccelerator,
   defaultMeetingTitle,
+  setupStepForError,
   type MeetingId,
+  type OnboardingStepId,
   type PrivacyPaneId,
   type Scenario,
   type SessionError,
@@ -26,6 +28,9 @@ import { MeetingTranscript, type MeetingTab } from './components/MeetingTranscri
 import { PRIVACY_REMINDER, SessionBar } from './components/SessionBar';
 import { SettingsView } from './components/SettingsView';
 import { SideRegion, type SideTab } from './components/SideRegion';
+import { AudioHintNotice, LevelMeter } from './components/LevelMeter'; // M4-A
+import { Onboarding } from './components/onboarding/Onboarding'; // M4-A
+import { useAudioLevels, useSetup } from './state/useSetup'; // M4-A
 import { FEATURES } from './features';
 import { applyZoomAction } from './lib/captionZoom';
 import { MeetingTerms } from './components/MeetingTerms';
@@ -41,7 +46,9 @@ type View =
   | { name: 'meetings' }
   /** `initial` (M3): the tab to open and a sentence to go to. */
   | { name: 'meeting'; id: MeetingId; initial?: { tab?: MeetingTab; utteranceId?: string } }
-  | { name: 'settings' };
+  | { name: 'settings' }
+  /** M4-A: guided setup. `step`: open there instead of where the user left off; `nonce` makes each opening a fresh page. */
+  | { name: 'onboarding'; step?: OnboardingStepId; nonce: number };
 type StartOptions = { scenario: Scenario; title: string; /** M4: terms typed for this meeting. */ keyterms?: string[] };
 /** What the side region of the live view can show; one at a time. */
 type LiveTab = 'keyPoints' | 'catchUp' | 'ask';
@@ -118,6 +125,7 @@ export function App(): React.JSX.Element {
       api.menu.subscribe((action) => {
         if (action === 'open-settings') go({ name: 'settings' });
         else if (action === 'open-live') go({ name: 'live' });
+        else if (action === 'open-onboarding') openSetupRef.current(); // M4-A
         else if (action === 'explain-latest') {
           // M4: the global hotkey. Explain lives on the live view of this window.
           go({ name: 'live' });
@@ -127,6 +135,33 @@ export function App(): React.JSX.Element {
     [api, go],
   );
 
+  /* ---- M4-A: guided setup, setup status, input levels ---- */
+  const [setupView, refreshSetup] = useSetup(api);
+  const audio = useAudioLevels(api);
+  const setupNonce = useRef(0);
+  const openSetup = useCallback(
+    (step?: OnboardingStepId | 'restart') => {
+      const open = (at?: OnboardingStepId): void => go({ name: 'onboarding', ...(at ? { step: at } : {}), nonce: ++setupNonce.current });
+      if (step === 'restart') void api.setup.setProgress({ restart: true }).then(() => open('welcome'), () => open('welcome'));
+      else open(step);
+    },
+    [api, go],
+  );
+  const openSetupRef = useRef(openSetup);
+  openSetupRef.current = openSetup;
+  // A first launch opens setup by itself, once, and only from the idle start screen.
+  const autoShown = useRef(false);
+  useEffect(() => {
+    if (!setupView || autoShown.current) return;
+    autoShown.current = true;
+    if (setupView.autoShow) setView((current) => (current.name === 'live' ? { name: 'onboarding', nonce: ++setupNonce.current } : current));
+  }, [setupView]);
+  const closeSetup = useCallback(() => {
+    void api.setup.setProgress({ closed: true }).catch(() => undefined);
+    go({ name: 'live' });
+  }, [api, go]);
+  const forgetMeeting = useCallback((meetingId: MeetingId) => dispatch({ kind: 'forget', meetingId }), [dispatch]);
+  /* ---- end M4-A ---- */
   /** M4: counts presses of the global "explain the latest sentence" hotkey. */
   const [explainLatest, setExplainLatest] = useState(0);
 
@@ -245,6 +280,17 @@ export function App(): React.JSX.Element {
   const error = commandError ?? (session.status === 'error' ? session.error : null);
   const shownError = error && error !== dismissed ? error : null;
   const defaultStart = { scenario: defaultScenario, title: '' };
+  /* ---- M4-A ---- */
+  const finishSetup = (startNow: boolean): void => {
+    void api.setup.setProgress({ finished: true }).catch(() => undefined);
+    if (startNow && !active) start(defaultStart);
+    else go({ name: 'live' });
+  };
+  // Levels and the hint belong to the session on screen (not to a capture test in setup).
+  const sessionAudio = active && audio.meetingId === session.meetingId;
+  const audioNotice =
+    sessionAudio && audio.hint && audio.hint.meetingId === session.meetingId ? <AudioHintNotice hint={audio.hint} onFix={(step) => openSetup(step)} /> : null;
+  /* ---- end M4-A ---- */
 
   const hasCaptions = turns.length > 0;
   const canCatchUp = active && liveMeetingId !== null && hasCaptions;
@@ -431,6 +477,8 @@ export function App(): React.JSX.Element {
                     setDismissed(shownError);
                     setCommandError(null);
                   }}
+                  setupStep={setupStepForError(shownError.code, setupView?.status ?? null)}
+                  onOpenSetup={(step) => openSetup(step)}
                 />
               )}
               <CaptionList
@@ -446,10 +494,10 @@ export function App(): React.JSX.Element {
                 onRename={rename}
                 onSetSelf={(live.meeting?.scenario ?? session.scenario) === 'online' ? undefined : setSelf}
                 label="Live captions"
-                empty={<EmptyLive active={active} />}
+                empty={<EmptyLive active={active} setupUnfinished={setupView !== null && !setupView.status.canStart} onOpenSetup={() => openSetup()} />}
               />
             </div>
-            <SideRegion<LiveTab> label="Key points, catch-up and questions" tabs={sideTabs} active={side} onSelect={selectSide} notice={notesNotice} />
+            <SideRegion<LiveTab> label="Key points, catch-up and questions" tabs={sideTabs} active={side} onSelect={selectSide} notice={audioNotice ?? notesNotice} />
           </div>
         )}
         {view.name === 'meetings' && <MeetingsView activeMeetingId={session.meetingId} activeMode={session.mode} onOpen={openMeeting} />}
@@ -462,7 +510,31 @@ export function App(): React.JSX.Element {
             onBack={() => go({ name: 'meetings' })}
           />
         )}
-        {view.name === 'settings' && <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} glossary={api.glossary} />}
+        {view.name === 'settings' && (
+          <SettingsView view={settings} onChange={changeSettings} onClose={() => back()} llm={api.llm} glossary={api.glossary} setup={setupView} onOpenSetup={openSetup} />
+        )}
+        {/* M4-A: guided setup is a page like Settings; the bars above and below stay usable. */}
+        {view.name === 'onboarding' && (
+          <Onboarding
+            key={view.nonce}
+            view={setupView}
+            settings={settings}
+            onChangeSettings={changeSettings}
+            initialStep={view.step}
+            session={session}
+            live={live}
+            levels={audio}
+            onRefresh={() => void refreshSetup()}
+            onClose={closeSetup}
+            onFinish={finishSetup}
+            onOpenGlossary={() => {
+              // Setup is finished either way; the glossary is a section of Settings.
+              void api.setup.setProgress({ finished: true }).catch(() => undefined);
+              go({ name: 'settings' });
+            }}
+            onForgetMeeting={forgetMeeting}
+          />
+        )}
       </main>
       </AssistantLayer>
 
@@ -473,6 +545,7 @@ export function App(): React.JSX.Element {
         onStart={start}
         onStop={stop}
         showStart={view.name !== 'meeting'}
+        levels={sessionAudio ? <LevelMeter channels={audio.channels} /> : null}
         whileRunning={
           <>
             <BookmarkButton count={liveBookmarks.length} onAdd={addBookmark} shortcut={bookmarkShortcut ? formatAccelerator(bookmarkShortcut, IS_MAC) : null} />
@@ -497,7 +570,7 @@ export function App(): React.JSX.Element {
   );
 }
 
-function EmptyLive({ active }: { active: boolean }): React.JSX.Element {
+function EmptyLive({ active, setupUnfinished, onOpenSetup }: { active: boolean; setupUnfinished?: boolean; onOpenSetup?: () => void }): React.JSX.Element {
   if (active) {
     return <p className="empty-lead">Listening. Captions appear here as soon as someone speaks.</p>;
   }
@@ -505,6 +578,15 @@ function EmptyLive({ active }: { active: boolean }): React.JSX.Element {
     <>
       <p className="empty-lead">Press Start to caption a meeting.</p>
       <p className="muted">{PRIVACY_REMINDER}</p>
+      {/* M4-A: only on the empty start screen, never among captions. */}
+      {setupUnfinished && onOpenSetup && (
+        <p className="muted" data-testid="setup-unfinished">
+          Setup is not finished yet.{' '}
+          <button type="button" className="link-button" onClick={onOpenSetup}>
+            Continue setup
+          </button>
+        </p>
+      )}
     </>
   );
 }

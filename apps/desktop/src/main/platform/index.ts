@@ -7,6 +7,7 @@ import { createGenericPlatform } from './generic';
 import type { Platform } from './types';
 
 export type { OverlayPlatform, Platform, PlatformPaths, PrivacyPane, SecureStore } from './types';
+export type { OsPermissionState, PermissionsPlatform, Playback, SoundPlatform } from './types'; // M4-A
 
 let instance: Platform | null = null;
 

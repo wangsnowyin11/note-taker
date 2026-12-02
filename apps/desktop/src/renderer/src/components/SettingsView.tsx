@@ -16,7 +16,10 @@ import {
   type ProviderKeyId,
   type SettingsPatch,
   type SettingsView as SettingsData,
+  type OnboardingStepId,
+  type SetupView,
 } from '@shared/index';
+import { SetupSummary } from './SetupSummary'; // M4-A
 import { failureMessage } from '../lib/failures';
 import { langLabel, PREFERRED_LANG_CHOICES, SOURCE_LANG_CHOICES, withCurrent } from '../lib/langs';
 import { NotesSettings } from './NotesSettings';
@@ -32,11 +35,14 @@ type Props = {
   onClose: () => void;
   /** The Claude connection's status and test. Without it the choice is shown but cannot be tested. */
   llm?: NoteTakerApi['llm'];
+  /** M4-A: the Setup summary at the top. Without `onOpenSetup` it is not shown. */
+  setup?: SetupView | null;
+  onOpenSetup?: (step: OnboardingStepId | 'restart') => void;
   /** M4: the glossary commands. Without them the Glossary section is not shown. */
   glossary?: NoteTakerApi['glossary'];
 };
 
-export function SettingsView({ view, onChange, onClose, llm, glossary }: Props): React.JSX.Element {
+export function SettingsView({ view, onChange, onClose, llm, glossary, setup, onOpenSetup }: Props): React.JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const ids = { preferred: useId(), source: useId(), scenario: useId(), audio: useId(), audioHelp: useId(), provider: useId(), llm: useId() };
 
@@ -68,6 +74,9 @@ export function SettingsView({ view, onChange, onClose, llm, glossary }: Props):
         <p className="muted">Loading…</p>
       ) : (
         <div className="settings">
+          {/* ---- M4-A: what is ready, and the way back into guided setup ---- */}
+          {onOpenSetup && <SetupSummary view={setup ?? null} onOpenSetup={onOpenSetup} />}
+          {/* ---- end M4-A ---- */}
           <h2>Language</h2>
           <div className="field">
             <label htmlFor={ids.preferred}>My language</label>

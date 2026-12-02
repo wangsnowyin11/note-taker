@@ -31,6 +31,7 @@ import { ListeningIndicator } from './SessionBar';
 import { SettingsView } from './SettingsView';
 import { SpeakerLabel } from './SpeakerLabel';
 import { AUTO_REQUEST_AFTER_MS } from './TurnRow';
+import { fakeSetupApi } from './onboarding/testSupport'; // M4-A
 
 const S1: Speaker = { speakerKey: 'ch1:0', displayName: null, isSelf: false, ordinal: 1 };
 const ME: Speaker = { speakerKey: 'ch0:0', displayName: null, isSelf: true, ordinal: 0 };
@@ -314,6 +315,7 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       copy: vi.fn(async () => undefined),
       export: vi.fn(async () => ({ saved: true, path: '/tmp/x.md' })),
     },
+    ...fakeSetupApi(), // M4-A
     search: { meetings: vi.fn(async (req: { query: string }): Promise<SearchResults> => ({ query: req.query, groups: [], truncated: false })) },
     translation: {
       request: vi.fn(async (_req: TranslateTurnRequest) => undefined),

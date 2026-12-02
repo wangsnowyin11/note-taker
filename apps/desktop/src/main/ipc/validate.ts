@@ -27,6 +27,7 @@ import { ASK_QUESTION_MAX, EXPLAIN_SELECTION_MAX, type AskRequest, type ExplainR
 import { CATCH_UP_MINUTES_RANGE, MEETING_TITLE_MAX, SCENARIOS, type Scenario } from '@shared/domain';
 import { isLangCode } from '@shared/lang';
 import type { SettingsPatch } from '@shared/settings';
+import { isOnboardingStepId, SOUND_CHECK_ACTIONS, type CaptureTestRequest, type OnboardingProgressPatch, type SoundCheckAction } from '@shared/setup'; // M4-A
 import {
   GLOSSARY_IMPORT_MODES,
   GLOSSARY_TEXT_MAX,
@@ -255,6 +256,31 @@ function searchReq(value: unknown): SearchRequest {
 }
 /* ---- end "After the meeting" ---- */
 
+/* ---- M4-A ---- */
+function onboardingProgress(value: unknown): OnboardingProgressPatch {
+  const obj = asObject(value, 'request');
+  const patch: OnboardingProgressPatch = {};
+  if (obj.step !== undefined) {
+    if (!isOnboardingStepId(obj.step)) fail('unknown onboarding step');
+    patch.step = obj.step;
+  }
+  for (const key of ['finished', 'closed', 'restart'] as const) {
+    if (obj[key] === undefined) continue;
+    if (typeof obj[key] !== 'boolean') fail(`${key} must be true or false`);
+    if (obj[key]) patch[key] = true;
+  }
+  return patch;
+}
+function captureTest(value: unknown): CaptureTestRequest {
+  const obj = asObject(value, 'request');
+  if (typeof obj.systemAudio !== 'boolean') fail('systemAudio must be true or false');
+  return { systemAudio: obj.systemAudio };
+}
+function soundCheckAction(value: unknown): SoundCheckAction {
+  if (!(SOUND_CHECK_ACTIONS as readonly unknown[]).includes(value)) fail('unknown sound-check action');
+  return value as SoundCheckAction;
+}
+/* ---- end M4-A ---- */
 /* ---- M4 glossary and "this is me" ---- */
 // Lengths are generous here; the glossary service trims and cuts to its own limits.
 function glossaryText(value: unknown, what: string, max = 1000): string {
@@ -354,6 +380,15 @@ export const validators: { [K in CommandName]: (raw: unknown) => CommandReq<K> }
   'notes.copy': exportReq,
   'notes.export': exportReq,
   'meetings.search': searchReq,
+  /* ---- M4-A ---- */
+  'setup.getStatus': none,
+  'setup.setProgress': onboardingProgress,
+  'setup.testCapture': captureTest,
+  'setup.verifySpeech': none,
+  'setup.soundCheck': soundCheckAction,
+  'setup.copySignInCommand': none,
+  'audio.getState': none,
+  /* ---- end M4-A ---- */
   /* ---- end "After the meeting" ---- */
   /* ---- M4 glossary and "this is me" ---- */
   'glossary.get': getGlossary,

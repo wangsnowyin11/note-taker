@@ -1,3 +1,4 @@
+import { claudeBinaryPath, posixShellCommand } from './onboarding'; // M4-A
 import { createPaths } from './paths';
 import { SafeStorageStore } from './safeStorageStore';
 import type { Platform } from './types';
@@ -20,5 +21,14 @@ export function createGenericPlatform(): Platform {
       // Windows: SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)
       setCaptureExcluded: (win, excluded) => win.setContentProtection(excluded),
     },
+    /* ---- M4-A: nothing can be read or played here yet; docs/m4/onboarding-notes.md lists the Windows counterparts ---- */
+    permissions: { microphone: () => 'unknown', systemAudio: async () => 'unknown' },
+    sound: {
+      play: () => ({ done: Promise.resolve(), stop: () => {} }),
+      synthesizeSpeech: async () => false,
+    },
+    claudeBinary: () => claudeBinaryPath(process.platform === 'win32' ? 'claude.exe' : 'claude'),
+    shellCommand: posixShellCommand,
+    /* ---- end M4-A ---- */
   };
 }

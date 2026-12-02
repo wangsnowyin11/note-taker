@@ -22,6 +22,7 @@ import { CatchUpCard } from './CatchUp';
 import { agoText, KeyPointsPanel } from './KeyPointsPanel';
 import { MeetingTranscript } from './MeetingTranscript';
 import { SettingsView } from './SettingsView';
+import { fakeSetupApi } from './onboarding/testSupport'; // M4-A
 
 const M = 'm1';
 const ZH = 'zh-Hans';
@@ -145,6 +146,7 @@ function fakeApi(options: { session?: SessionSnapshot; detail?: MeetingDetail | 
       copy: vi.fn(async () => undefined),
       export: vi.fn(async () => ({ saved: false })),
     },
+    ...fakeSetupApi(), // M4-A
     search: { meetings: vi.fn(async (req: { query: string }) => ({ query: req.query, groups: [], truncated: false })) },
     insights: {
       openKeyPoints: vi.fn(async (_id: string) => options.snapshot ?? null),
