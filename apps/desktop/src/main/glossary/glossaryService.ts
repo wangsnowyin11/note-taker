@@ -23,6 +23,7 @@ import {
   parseGlossaryText,
   soundsLikeOf,
   type AddGlossaryRequest,
+  type AddGlossaryResult,
   type GlossaryView,
   type ImportGlossaryRequest,
   type ImportGlossaryResult,
@@ -68,7 +69,7 @@ export class GlossaryService {
     return { entries, meetingEntries, suggestions };
   }
 
-  add(req: AddGlossaryRequest): GlossaryEntry {
+  add(req: AddGlossaryRequest): AddGlossaryResult {
     const clean = cleanGlossaryInput(req);
     if (!clean) throw new Error('A glossary term cannot be empty.');
     const meetingId = req.meetingId ?? null;
@@ -76,10 +77,12 @@ export class GlossaryService {
     const scope = meetingId ? this.store.listMeetingGlossary(meetingId) : this.store.listGlossary();
     const existing = scope.find((e) => glossaryKey(e.term) === glossaryKey(clean.term));
     if (existing) {
-      // Adding a term again is how its note is changed from a quick-add field.
-      const next = { ...existing, term: clean.term, note: req.note === undefined ? existing.note : clean.note };
+      // Adding a term again is how its note is changed from a quick-add field. Its spelling is another matter
+      // (M4-D-05): it is what speech recognition is given, so the saved one stays unless the user confirmed the new one.
+      const term = req.replaceSpelling ? clean.term : existing.term;
+      const next = { ...existing, term, note: req.note === undefined ? existing.note : clean.note };
       this.store.updateGlossaryEntry(next);
-      return next;
+      return { ...next, updatedExisting: true, ...(clean.term !== term ? { typedSpelling: clean.term } : {}) };
     }
     const max = meetingId ? MEETING_GLOSSARY_MAX_ENTRIES : GLOSSARY_MAX_ENTRIES;
     if (scope.length >= max) {

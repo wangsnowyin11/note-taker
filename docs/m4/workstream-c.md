@@ -171,3 +171,28 @@ On the English sample meeting with the Simplified Chinese key points the real su
   (search rows), `assistant/prompts.ts` and `assistantService.ts` (the optional wording block),
   `Assistant.tsx` (explain-now for the keyboard, popover labels), `lib/assistantContext.tsx`,
   `MeetingsView.tsx` (grouped results), `notes/meetingActions.ts`, `shell.ts` (one method).
+
+## Fixes from the M4 test pass (2026-12-01)
+
+- **M4-D-04, the language switch missing until the tab is reopened.** A panel opened before any key
+  points exist gets no snapshot (there is nothing stored), and the update that then arrives did not
+  say what the meeting's language is. Fixed in the data path: every `keypoints.updated` event now
+  carries `meetingLang` (the language, or null for "none"), for both views, and the panel's state
+  takes it from any update of its meeting. `KeyPointsPanel` itself was not touched.
+- **M4-D-05, a glossary term that differs only in capitals.** `glossary.add` on a term that is
+  already saved edits that entry and says so (`updatedExisting`); the saved spelling is kept,
+  because it is what speech recognition is given, and the response carries the spelling that was
+  typed (`typedSpelling`) so the UI can offer it: "Updated the existing term “Zanzibar”. Its
+  spelling was kept: it is what speech recognition is given. [Use “zanzibar” instead]". The
+  button repeats the request with `replaceSpelling: true`. Same in Settings > Glossary and in a
+  meeting's Terms. Also: adding a term again without a note no longer blanks the saved note.
+- **M4-D-08, Explain in the third person about the reader, and straight quotes.** Explain now
+  gets the `<reader>` line from the shared prompt-context helper (the "This is me" speaker, or the
+  microphone speaker Online), as Ask, catch-up and notes do, and a `<said_by_reader>` line when the
+  sentence being explained is the reader's own; the system prompt says to address that person as
+  "you". Explanations for a language with full-width punctuation go through the shared normaliser
+  as they stream, plus straight double quotes become “ ” in opening and closing order. Real model
+  (4 Haiku requests): before the `<said_by_reader>` line the reader's own sentence still came
+  back as "说话的人是在确认时间…"; with it: "你刚才问对方，“Thursday”是指这个星期四还是下周四。…你是
+  在确认具体日期…". A phrase in a request addressed to the reader: "…说话人要求你在对外宣布之前通知
+  销售团队…". Stored explanations from before the fix keep their old text.

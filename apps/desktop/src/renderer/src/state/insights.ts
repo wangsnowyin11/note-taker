@@ -202,16 +202,20 @@ function applyEvent(state: InsightsState, event: AppEvent): InsightsState {
 
   switch (event.type) {
     case 'keypoints.updated': {
+      // M4-D-04: every update says whether there is a meeting language to switch to, whichever view it is for.
+      const meetingLang = event.meetingLang !== undefined ? (event.meetingLang ?? null) : (kp.meetingLang ?? null);
+      const told: InsightsState = meetingLang === (kp.meetingLang ?? null) ? state : { ...state, keyPoints: { ...kp, meetingLang } };
       // M4: only the language this panel shows.
-      if ((event.view ?? 'preferred') !== (kp.showing ?? 'preferred')) return state;
+      if ((event.view ?? 'preferred') !== (kp.showing ?? 'preferred')) return told;
       if (kp.switching) {
-        return { ...state, keyPoints: { ...kp, lang: event.lang, state: event.state, updatedAt: event.updatedAt, behind: 0, error: null, fresh: [], switching: false } };
+        return { ...state, keyPoints: { ...kp, lang: event.lang, state: event.state, updatedAt: event.updatedAt, behind: 0, error: null, fresh: [], switching: false, meetingLang } };
       }
-      if (kp.updatedAt !== null && event.updatedAt <= kp.updatedAt) return state;
+      if (kp.updatedAt !== null && event.updatedAt <= kp.updatedAt) return told;
       return {
         ...state,
         keyPoints: {
           ...kp,
+          meetingLang,
           lang: event.lang,
           state: keepIdentity(kp.state, event.state),
           updatedAt: event.updatedAt,
