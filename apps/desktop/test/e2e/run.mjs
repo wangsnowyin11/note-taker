@@ -2050,6 +2050,28 @@ try {
     assert(loud.state.hint === null && loud.state.levels?.[0]?.peak > 0.1, `audio.getState: ${JSON.stringify(loud.state)}`);
     await stop();
   });
+
+  /* ---- M4 test pass (docs/m4/test-report.md): run alone with --only "m4 pass". ---- */
+
+  // M4-D-01. The stylesheet has an unclosed rule in front of the "This is me" styles, so they never
+  // apply: the button is meant to be invisible until its row is hovered or it has the keyboard focus,
+  // and the selected key-points language is meant to look selected.
+  await check('m4 pass: "This is me" stays out of sight until the row is hovered or focused; the stylesheet rules for it and for the key-points language switch are in effect', async () => {
+    await relaunch();
+    await page(`await ${api}.settings.set({ sttProvider: 'mock' });`);
+    await startLive({ scenario: 'room', title: 'e2e this is me' });
+    try {
+      await until(`return !!document.querySelector('.speaker-me-button');`, 'a speaker label with its "This is me" button', 30000);
+      const seen = await page(`const b = document.querySelector('.speaker-me-button');
+        const rules = [...document.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } });
+        return { opacity: getComputedStyle(b).opacity, ownRule: rules.some((r) => r.selectorText === '.speaker-me-button'),
+          nested: rules.some((r) => (r.selectorText ?? '').includes('kp-lang-option[aria-pressed') && r.cssText.includes('speaker-me-button')) };`);
+      const nested = seen.nested;
+      assert(seen.opacity === '0' && seen.ownRule && !nested, `button opacity ${seen.opacity} without hover; own rule present: ${seen.ownRule}; swallowed by the rule before it: ${nested}`);
+    } finally {
+      await stop();
+    }
+  }, 'M4-D-01');
 } finally {
   full.close();
   main.close();
