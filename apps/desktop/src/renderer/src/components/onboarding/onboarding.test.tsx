@@ -642,7 +642,7 @@ describe('App: when setup shows', () => {
     const hint = screen.getByTestId('audio-hint');
     expect(hint.textContent).toMatch(/not allowed to record system audio/);
     // In the side region's notice strip: not in the caption column, not over it.
-    expect(hint.closest('.side-region-notice')).not.toBeNull();
+    expect(hint.closest('.top-notice')).not.toBeNull(); // the top bar's notice slot (M4-D-07: the side region is not there until asked for)
     expect(hint.closest('.live-captions')).toBeNull();
     fake.emitUi({ type: 'audio.hint', hint: null });
     expect(screen.queryByTestId('audio-hint')).toBeNull();

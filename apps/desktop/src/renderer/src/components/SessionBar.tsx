@@ -3,6 +3,7 @@ import { MEETING_TITLE_MAX, SCENARIOS, type Scenario, type SessionSnapshot } fro
 import { formatElapsed } from '../lib/format';
 import { isSessionActive } from '../state/app';
 import { MeetingTerms } from './MeetingTerms';
+import { OverflowMenu, type MenuItem } from './OverflowMenu';
 
 export const SCENARIO_LABELS: Record<Scenario, { label: string; hint: string }> = {
   online: { label: 'Online', hint: 'A call on this Mac: captions the other people (system audio) and you (microphone).' },
@@ -18,8 +19,17 @@ type Props = {
   busy: boolean;
   onStart: (options: { scenario: Scenario; title: string; /** M4: terms typed for this meeting, `term` or `term = note`. */ keyterms?: string[] }) => void;
   onStop: () => void;
-  /** M3: what goes next to the session controls while the live meeting is on screen ("Catch me up", "Ask"). */
+  /** The ways into the side region while the live meeting is on screen, as buttons ("Key points", "Catch me up", "Ask"). */
   assist?: React.ReactNode;
+  /** The same as items of the "More" menu, when the window is too narrow for the buttons. */
+  menuItems?: readonly MenuItem[];
+  /**
+   * M4 glossary, during a session: the running meeting's Terms panel. It is opened from the
+   * "More" menu ("Terms"), so it gets the open state and renders no button of its own.
+   */
+  sessionTerms?: (control: { open: boolean; onOpenChange: (open: boolean) => void }) => React.ReactNode;
+  /** The window is narrow (see NARROW_WINDOW): secondary items go to the "More" menu. */
+  narrow?: boolean;
   /**
    * False on a saved meeting's page: nothing there starts a meeting, so the bar
    * shows no session controls unless a session is running (then Stop stays).
@@ -33,18 +43,24 @@ type Props = {
 
 /**
  * The bottom bar (PRD 6.3 sketch), always one row (M3-D-10):
- *  - no session: only what starts a meeting (Start, the meeting type, and on a
- *    wide window the optional title), nothing on a saved meeting's page;
- *  - in session: Stop, Bookmark, then "Catch me up" and "Ask" (on a narrow
- *    window those two are the tabs of the strip right above the bar instead);
+ *  - no session: only what starts a meeting. Start, the meeting type, and one
+ *    field group for what the meeting is about: its optional title with its
+ *    "Terms" (on a narrow window the title is left out and Terms is in the
+ *    "More" menu). Nothing on a saved meeting's page;
+ *  - in session: Stop, Bookmark, the ways into the side region ("Key points",
+ *    "Catch me up", "Ask") and a "More" menu with the meeting's Terms. On a
+ *    narrow window the three are items of that menu too. Each has one place;
  *  - always, on the right: the listening indicator and the privacy note.
  */
-export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist, whileRunning, levels, showStart = true }: Props): React.JSX.Element {
+export function SessionBar({ session, defaultScenario, busy, onStart, onStop, assist, menuItems, sessionTerms, narrow = false, whileRunning, levels, showStart = true }: Props): React.JSX.Element {
   const [scenario, setScenario] = useState<Scenario | null>(null);
   const [title, setTitle] = useState('');
   const [terms, setTerms] = useState<string[]>([]); // M4: this meeting's terms, collected before Start
+  const [termsOpen, setTermsOpen] = useState(false);
   const active = isSessionActive(session);
   const chosen = scenario ?? defaultScenario;
+  // The panel belongs to one state of the bar: it does not stay open across Start or Stop.
+  useEffect(() => setTermsOpen(false), [active]);
 
   // Stop is replaced by Start when the session ends. If Stop had the focus,
   // Start gets it, so a keyboard user is not dropped onto the page body.
@@ -103,6 +119,8 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
               </label>
             ))}
           </fieldset>
+          {/* What the meeting is about: its title and its terms, one group. */}
+          <span className="title-group">
           <input
             className="text-input title-input"
             type="text"
@@ -112,14 +130,29 @@ export function SessionBar({ session, defaultScenario, busy, onStart, onStop, as
             aria-label="Meeting title (optional)"
             maxLength={MEETING_TITLE_MAX}
           />
-          <MeetingTerms mode="draft" terms={terms} onChange={setTerms} />
+          {!narrow && <MeetingTerms mode="draft" terms={terms} onChange={setTerms} />}
+          </span>
+          {narrow && (
+            <>
+              <OverflowMenu items={[{ id: 'terms', label: 'Terms for this meeting', detail: terms.length > 0 ? String(terms.length) : undefined, onSelect: () => setTermsOpen(true) }]} />
+              <MeetingTerms mode="draft" terms={terms} onChange={setTerms} open={termsOpen} onOpenChange={setTermsOpen} />
+            </>
+          )}
         </form>
       )}
 
-      {assist && (
+      {assist && !narrow && (
         <div className="session-bar-slot" data-slot="assist">
           {assist}
         </div>
+      )}
+      {active && (
+        <>
+          <OverflowMenu
+            items={[...(narrow ? (menuItems ?? []) : []), ...(sessionTerms ? [{ id: 'terms', label: 'Terms for this meeting', onSelect: () => setTermsOpen(true) }] : [])]}
+          />
+          {sessionTerms?.({ open: termsOpen, onOpenChange: setTermsOpen })}
+        </>
       )}
 
       <div className="indicator-group">

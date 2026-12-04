@@ -329,19 +329,19 @@ describe('App: key points and catch-up', () => {
     expect(panel.getAttribute('data-open')).toBe('false');
     expect(api.insights.openKeyPoints).not.toHaveBeenCalled();
 
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     expect(panel.getAttribute('data-open')).toBe('true');
     expect(api.insights.openKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
     expect(api.insights.closeKeyPoints).not.toHaveBeenCalled();
 
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     expect(api.insights.closeKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
   });
 
   it('leaving the live view counts as closing the panel (no summaries for a panel nobody sees)', async () => {
     const { api } = fakeApi({ session: LISTENING, detail: DETAIL });
     await mount(api);
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Settings' })));
     expect(api.insights.closeKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Live' })));
@@ -351,7 +351,7 @@ describe('App: key points and catch-up', () => {
   it('shows the stored key points on opening, then updates as events arrive; a click on an item highlights its sentence', async () => {
     const { api, emit } = fakeApi({ session: LISTENING, detail: DETAIL, snapshot: { lang: ZH, state: STATE, updatedAt: Date.now() - 5_000, behind: 0 } });
     await mount(api);
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     expect(screen.getByText('发布推迟到第二季度')).toBeTruthy();
     expect(document.querySelectorAll('.kp-item[data-fresh=true]')).toHaveLength(0);
 
@@ -421,7 +421,7 @@ describe('App: key points and catch-up', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Ask a question about this meeting'));
     // Open on Ask is not open on Key points: nothing is summarized.
     expect(api.insights.openKeyPoints).not.toHaveBeenCalled();
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     expect(region.getAttribute('data-tab')).toBe('keyPoints');
     expect(api.insights.openKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
     await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Ask' })));
@@ -470,7 +470,7 @@ describe('MeetingTranscript: stored key points', () => {
     const { api } = fakeApi({ detail: { ...ended, keyPoints: { lang: ZH, state: STATE, updatedAt: MEETING.startedAt + 50_000, behind: 0 } } });
     await mount(api, <MeetingTranscript meetingId={M} preferredLang={ZH} onBack={() => {}} />);
     expect(screen.queryByText('发布推迟到第二季度')).toBeNull(); // collapsed by default
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     expect(screen.getByText('发布推迟到第二季度')).toBeTruthy();
     expect(screen.getByText('Sarah', { selector: 'h3' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Update' })).toBeNull();
@@ -484,7 +484,7 @@ describe('MeetingTranscript: stored key points', () => {
   it('a meeting without key points offers to make them, and makes none until asked', async () => {
     const { api } = fakeApi({ detail: { ...ended, keyPoints: null } });
     await mount(api, <MeetingTranscript meetingId={M} preferredLang={ZH} onBack={() => {}} />);
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     expect(api.insights.refreshKeyPoints).not.toHaveBeenCalled();
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: 'Make key points' })));
     expect(api.insights.refreshKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
@@ -602,7 +602,7 @@ describe('Key points in the meeting\'s language (M4)', () => {
   it('switching asks the main process for the other language, keeps the items in place meanwhile, and swaps their text when it arrives', async () => {
     const { api, emit } = fakeApi({ session: LISTENING, detail: DETAIL, snapshot: snapshot('en') });
     await mount(api);
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     expect(api.insights.setKeyPointsView).not.toHaveBeenCalled();
     const ids = (): (string | undefined)[] => [...document.querySelectorAll<HTMLElement>('.kp-item')].map((li) => li.dataset.itemId);
     const before = ids();
@@ -639,11 +639,11 @@ describe('Key points in the meeting\'s language (M4)', () => {
   it('a panel closed and reopened on the meeting\'s language says so again, so only then is it kept in step', async () => {
     const { api } = fakeApi({ session: LISTENING, detail: DETAIL, snapshot: snapshot('en') });
     await mount(api);
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: "English (the meeting's language)" })));
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' }))); // close
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button'))); // close
     expect(api.insights.closeKeyPoints).toHaveBeenCalledTimes(1);
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' }))); // open again
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button'))); // open again
     await settle();
     expect(api.insights.openKeyPoints).toHaveBeenCalledTimes(2);
     expect(api.insights.setKeyPointsView.mock.calls).toEqual([[{ meetingId: M, view: 'meeting' }], [{ meetingId: M, view: 'meeting' }]]);
@@ -653,7 +653,7 @@ describe('Key points in the meeting\'s language (M4)', () => {
     const ended = { ...DETAIL, meeting: { ...MEETING, endedAt: MEETING.startedAt + 60_000 }, keyPoints: { lang: ZH, state: STATE, updatedAt: 5, behind: 0, meetingLang: 'en', view: 'preferred' as const } };
     const { api } = fakeApi({ detail: ended, snapshot: { ...ended.keyPoints } });
     await mount(api, <MeetingTranscript meetingId={M} preferredLang={ZH} onBack={() => {}} />);
-    await act(async () => void fireEvent.click(screen.getByRole('tab', { name: 'Key points' })));
+    await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     api.insights.setKeyPointsView.mockResolvedValueOnce({ lang: 'en', state: EN_STATE, updatedAt: 9, behind: 0, meetingLang: 'en', view: 'meeting' } as never);
     await act(async () => void fireEvent.click(screen.getByRole('button', { name: "English (the meeting's language)" })));
     expect(screen.getByText('Launch moves to Q2')).toBeTruthy();

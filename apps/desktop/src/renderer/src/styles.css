@@ -1827,13 +1827,13 @@ mark {
  * M3 layout (test pass M3-D-02 to D-10). One rule: nothing is inserted into
  * the caption flow and nothing is drawn over the line being spoken.
  *
- * Wide window (800 px and up):   captions | side region (a column whose width
- *   is reserved whether it is open or not, so opening it re-wraps nothing).
- *   Captions are at most 760 px wide anyway, so the column mostly uses room
- *   that was empty.
- * Narrow window:                 captions, then the side region as a strip of
- *   tabs that opens upward into a sheet of limited height. The caption list
- *   ends above it and stays at its newest line.
+ * The side region (key points, catch-up, Ask) is not there until one of its
+ * views is asked for (M4-D-07), and closes back to nothing.
+ * Wide window (800 px and up):   open, it is a column beside the captions.
+ *   Opening or closing it re-wraps the captions once; the caption list keeps
+ *   the reading position through that (CaptionList.tsx).
+ * Narrow window:                 open, it is a sheet of fixed height under the
+ *   captions. The caption list ends above it and stays at its newest line.
  * ------------------------------------------------------------------------ */
 
 .live {
@@ -1922,12 +1922,6 @@ mark {
 
 .side-region-body[hidden] {
   display: none;
-}
-
-/* The way to the notes once the meeting has ended: under the tabs, in the column. */
-.side-region-notice {
-  flex: 1 1 100%;
-  min-width: 0;
 }
 
 .notes-bar {
@@ -2055,7 +2049,7 @@ mark {
     flex: none;
   }
 
-  /* One row of fixed height, open or closed, with or without the notes line: nothing above it moves. */
+  /* One row of fixed height. */
   .side-region-head {
     flex-wrap: nowrap;
     height: 36px;
@@ -2064,18 +2058,7 @@ mark {
     overflow: hidden;
   }
 
-  .side-region-notice {
-    flex: 1 1 0;
-    order: 1;
-    min-width: 0;
-  }
-
   .side-close {
-    order: 2;
-    margin-left: 4px;
-  }
-
-  .side-region-head:not(:has(.side-region-notice)) .side-close {
     margin-left: auto;
   }
 
@@ -2179,7 +2162,7 @@ mark {
 }
 
 @media (max-width: 799px) {
-  /* "Catch me up" and "Ask" are the tabs of the strip right above the bar. */
+  /* "Key points", "Catch me up" and "Ask" are items of the bar's "More" menu at this width. */
   .session-bar-slot {
     display: none;
   }
@@ -2288,7 +2271,7 @@ mark {
   }
 }
 
-/* ---- the silent-input hint: in the side region's notice strip, never in the caption column ---- */
+/* ---- the silent-input hint: in the top bar's notice slot, never in the caption column ---- */
 .audio-hint {
   display: flex;
   flex-wrap: wrap;
@@ -2887,3 +2870,179 @@ mark {
   min-width: 0;
 }
 /* ---- end M4 glossary ---- */
+
+/* ------------------------------------------------------------------------
+ * M4-D-07: the side region is hidden until asked for; one way into each of
+ * its views (the bottom bar, or its "More" menu on a narrow window); the
+ * one-line notices live in the top bar; "Terms" is with the meeting's title
+ * before Start and in the "More" menu during a session.
+ * ------------------------------------------------------------------------ */
+
+.side-region[hidden] {
+  display: none;
+}
+
+.side-region {
+  background: var(--bg-raised);
+}
+
+/* The notice slot of the top bar: one line in a bar of fixed height, so it moves nothing. */
+.top-notice {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+}
+
+.top-notice .notes-bar,
+.top-notice .audio-hint {
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin: 0;
+  padding: 1px 2px 1px 8px;
+  border-radius: 6px;
+}
+
+.top-notice .notes-bar > span,
+.top-notice .audio-hint-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The short wording shows; the full sentence is still there for a screen reader and in the tooltip. */
+.top-notice .notes-long,
+.top-notice .audio-hint-long {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.top-notice .notes-short,
+.top-notice .audio-hint-short {
+  display: inline;
+}
+
+.top-notice .button {
+  flex: none;
+  padding: 2px 10px;
+}
+
+@media (max-width: 639px) {
+  /* No room for both: the notice takes the title's place while it is there. */
+  .top-bar:has(.top-notice) .top-title {
+    display: none;
+  }
+
+  .top-notice {
+    flex: 1 1 0;
+    max-width: none;
+  }
+}
+
+/* What the meeting is about, before Start: its title and its terms, one group. */
+.title-group {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.title-group .title-input {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.title-group .terms-button {
+  height: 100%;
+  margin-left: -1px;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  color: var(--text-muted);
+}
+
+/* The bar's "More" menu. It opens upward, on a press, and closes with the choice. */
+.bar-menu {
+  position: relative;
+  flex: none;
+}
+
+.bar-menu-button {
+  padding: 5px 9px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.bar-menu-list {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 8px);
+  z-index: 6;
+  min-width: 200px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 4px 18px rgb(0 0 0 / 22%);
+}
+
+.bar-menu-list[hidden] {
+  display: none;
+}
+
+.bar-menu-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.bar-menu-item:hover:not(:disabled),
+.bar-menu-item:focus-visible {
+  background: var(--bg-hover);
+}
+
+.bar-menu-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.bar-menu-item[aria-checked='true'] {
+  font-weight: 600;
+}
+
+.bar-menu-detail {
+  color: var(--text-muted);
+}
+
+/* A saved meeting's page: the way into its key points and its questions, at the end of the tab row. */
+.meeting-tools {
+  display: flex;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.meeting-tools .button {
+  padding: 3px 10px;
+}
+
+@media (max-width: 559px) {
+  .segment span {
+    padding: 3px 7px;
+  }
+}

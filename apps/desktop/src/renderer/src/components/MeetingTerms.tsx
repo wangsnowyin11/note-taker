@@ -7,14 +7,32 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { GLOSSARY_NOTE_MAX, GLOSSARY_TERM_MAX, MEETING_GLOSSARY_MAX_ENTRIES, glossaryKey, parseGlossaryLine, type GlossaryEntry, type MeetingId, type NoteTakerApi } from '@shared/index';
 import { failureMessage } from '../lib/failures';
 
-type Props =
-  | { mode: 'draft'; terms: readonly string[]; onChange: (terms: string[]) => void }
-  | { mode: 'meeting'; meetingId: MeetingId; api: NoteTakerApi['glossary'] };
+/**
+ * `open` + `onOpenChange`: the panel is opened from somewhere else (the bottom bar's
+ * "More" menu) and this renders no button of its own.
+ */
+type Controlled = { open?: boolean; onOpenChange?: (open: boolean) => void };
+type Props = Controlled &
+  (
+    | { mode: 'draft'; terms: readonly string[]; onChange: (terms: string[]) => void }
+    | { mode: 'meeting'; meetingId: MeetingId; api: NoteTakerApi['glossary'] }
+  );
 
 type Row = { key: string; term: string; note: string; id?: string };
 
 export function MeetingTerms(props: Props): React.JSX.Element {
-  const [open, setOpen] = useState(false);
+  const [ownOpen, setOwnOpen] = useState(false);
+  const controlled = props.open !== undefined;
+  const open = controlled ? props.open === true : ownOpen;
+  const { onOpenChange } = props;
+  const setOpen = useCallback(
+    (next: boolean | ((value: boolean) => boolean)) => {
+      const value = typeof next === 'function' ? next(open) : next;
+      if (controlled) onOpenChange?.(value);
+      else setOwnOpen(value);
+    },
+    [controlled, onOpenChange, open],
+  );
   const [line, setLine] = useState('');
   const [saved, setSaved] = useState<GlossaryEntry[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -40,7 +58,11 @@ export function MeetingTerms(props: Props): React.JSX.Element {
     };
     window.addEventListener('pointerdown', onPointer);
     return () => window.removeEventListener('pointerdown', onPointer);
-  }, [open]);
+  }, [open, setOpen]);
+  // Opened from a menu: the field to type a term into has the focus.
+  useEffect(() => {
+    if (controlled && open) rootRef.current?.querySelector<HTMLInputElement>('.terms-add input')?.focus({ preventScroll: true });
+  }, [controlled, open]);
 
   const rows: Row[] =
     props.mode === 'draft'
@@ -89,9 +111,10 @@ export function MeetingTerms(props: Props): React.JSX.Element {
         }
       }}
     >
+      {!controlled && (
       <button
         type="button"
-        className="button"
+        className="button terms-button"
         data-testid="terms-button"
         aria-expanded={open}
         aria-controls={panelId}
@@ -100,6 +123,7 @@ export function MeetingTerms(props: Props): React.JSX.Element {
       >
         Terms{rows.length > 0 ? ` (${rows.length})` : ''}
       </button>
+      )}
       <div id={panelId} className="terms-popover" role="group" aria-label="Terms for this meeting" hidden={!open} data-testid="terms-popover">
         <p className="field-help">
           Names and jargon that will come up in this meeting.{' '}

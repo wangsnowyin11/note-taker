@@ -28,6 +28,7 @@ import { MeetingTranscript, type MeetingTab } from './components/MeetingTranscri
 import { PRIVACY_REMINDER, SessionBar } from './components/SessionBar';
 import { SettingsView } from './components/SettingsView';
 import { SideRegion, type SideTab } from './components/SideRegion';
+import { NARROW_WINDOW, useMediaQuery } from './lib/useMediaQuery';
 import { AudioHintNotice, LevelMeter } from './components/LevelMeter'; // M4-A
 import { Onboarding } from './components/onboarding/Onboarding'; // M4-A
 import { useAudioLevels, useSetup } from './state/useSetup'; // M4-A
@@ -62,8 +63,10 @@ function isTypingTarget(target: EventTarget | null): boolean {
 /**
  * The full window. Layout, top to bottom:
  *   top bar     Live / Meetings, the meeting title, Settings
- *   main        captions (always the largest thing) + the side region: key points, catch-up, Ask
- *   bottom bar  Start / Stop, the ways into the side region, the listening indicator
+ *   top bar     ... and, next to the title, the one-line notices (the meeting has ended, an input is silent)
+ *   main        captions (always the largest thing); the side region (key points, catch-up, Ask)
+ *               only while one of them has been asked for
+ *   bottom bar  Start / Stop, the one way into each view of the side region, the listening indicator
  *
  * The rule of the live view: nothing is ever inserted into the caption flow and nothing
  * is drawn over the line being spoken. Everything on demand opens in the side region.
@@ -80,6 +83,7 @@ export function App(): React.JSX.Element {
   const [commandError, setCommandError] = useState<SessionError | null>(null);
   const [dismissed, setDismissed] = useState<SessionError | null>(null);
   const [side, setSide] = useState<LiveTab | null>(null);
+  const narrow = useMediaQuery(NARROW_WINDOW);
   const [askFocus, setAskFocus] = useState(0);
   const lastStart = useRef<StartOptions | null>(null);
 
@@ -300,7 +304,10 @@ export function App(): React.JSX.Element {
     if (tab === 'catchUp' && !insights.state.catchUp && canCatchUp) insights.catchUp();
     setSide(tab);
   };
-  const openAsk = (): void => {
+  // The bar's buttons: a second press on the view that shows closes the region again.
+  const toggleKeyPoints = (): void => setSide((current) => (current === 'keyPoints' ? null : 'keyPoints'));
+  const toggleAsk = (): void => {
+    if (side === 'ask') return setSide(null);
     go({ name: 'live' });
     setSide('ask');
     setAskFocus((n) => n + 1);
@@ -388,8 +395,8 @@ export function App(): React.JSX.Element {
       ),
     },
   ];
-  // M3: once the meeting has ended, the way to its notes. In the side region's strip, not in
-  // the caption column: the last thing said stays where it is (M3-D-02).
+  // M3: once the meeting has ended, the way to its notes. In the top bar, not in the caption
+  // column: the last thing said stays where it is (M3-D-02).
   const notesNotice =
     !active && live.meetingId && hasCaptions ? (
       <div className="notes-bar" data-testid="notes-bar" data-state={notesWriting ? 'generating' : notesFailed ? 'failed' : notesReady ? 'done' : 'none'}>
@@ -439,6 +446,8 @@ export function App(): React.JSX.Element {
             />
           )}
         </p>
+        {/* One line, in a bar whose height never changes: it moves nothing and covers nothing. */}
+        {view.name === 'live' && (audioNotice ?? notesNotice) && <div className="top-notice">{audioNotice ?? notesNotice}</div>}
         {/* Workstream G: the compact always-on-top caption strip. */}
         <button
           type="button"
@@ -497,7 +506,7 @@ export function App(): React.JSX.Element {
                 empty={<EmptyLive active={active} setupUnfinished={setupView !== null && !setupView.status.canStart} onOpenSetup={() => openSetup()} />}
               />
             </div>
-            <SideRegion<LiveTab> label="Key points, catch-up and questions" tabs={sideTabs} active={side} onSelect={selectSide} notice={audioNotice ?? notesNotice} />
+            <SideRegion<LiveTab> label="Key points, catch-up and questions" tabs={sideTabs} active={side} onSelect={selectSide} />
           </div>
         )}
         {view.name === 'meetings' && <MeetingsView activeMeetingId={session.meetingId} activeMode={session.mode} onOpen={openMeeting} />}
@@ -546,24 +555,38 @@ export function App(): React.JSX.Element {
         onStop={stop}
         showStart={view.name !== 'meeting'}
         levels={sessionAudio ? <LevelMeter channels={audio.channels} /> : null}
-        whileRunning={
-          <>
-            <BookmarkButton count={liveBookmarks.length} onAdd={addBookmark} shortcut={bookmarkShortcut ? formatAccelerator(bookmarkShortcut, IS_MAC) : null} />
-            {/* M4 glossary: this meeting's own terms (saved meetings only: a replay that is not saved has none). */}
-            {liveMeetingId && session.mode === 'live' && <MeetingTerms key={liveMeetingId} mode="meeting" meetingId={liveMeetingId} api={api.glossary} />}
-          </>
+        narrow={narrow}
+        whileRunning={<BookmarkButton count={liveBookmarks.length} onAdd={addBookmark} shortcut={bookmarkShortcut ? formatAccelerator(bookmarkShortcut, IS_MAC) : null} />}
+        // M4 glossary: this meeting's own terms (saved meetings only: a replay that is not saved has none), from the "More" menu.
+        sessionTerms={
+          liveMeetingId && session.mode === 'live'
+            ? (control) => <MeetingTerms key={liveMeetingId} mode="meeting" meetingId={liveMeetingId} api={api.glossary} open={control.open} onOpenChange={control.onOpenChange} />
+            : undefined
         }
+        // The one way into each view of the side region (M4-D-07): buttons, or the same as menu items on a narrow window.
         assist={
           active && view.name === 'live' ? (
             <>
+              <button type="button" className="button" data-testid="key-points-button" aria-pressed={side === 'keyPoints'} title="What each person said, decisions and action items" onClick={toggleKeyPoints}>
+                Key points
+              </button>
               {/* M3-H */}
               <CatchUpButton enabled={canCatchUp} minutes={catchUpMinutes} shortcut={catchUpShortcut ? formatAccelerator(catchUpShortcut, IS_MAC) : null} onClick={catchUp} />
-              {/* M3 assistant: opens the Ask tab of the side region with the question box ready. */}
-              <button type="button" className="button" data-testid="ask-button" aria-pressed={side === 'ask'} title="Ask a question about this meeting" onClick={openAsk}>
+              {/* M3 assistant: opens the Ask view of the side region with the question box ready. */}
+              <button type="button" className="button" data-testid="ask-button" aria-pressed={side === 'ask'} title="Ask a question about this meeting" onClick={toggleAsk}>
                 Ask
               </button>
             </>
           ) : null
+        }
+        menuItems={
+          active && view.name === 'live'
+            ? [
+                { id: 'keyPoints', label: 'Key points', checked: side === 'keyPoints', onSelect: toggleKeyPoints },
+                { id: 'catchUp', label: 'Catch me up', disabled: !canCatchUp, onSelect: catchUp },
+                { id: 'ask', label: 'Ask', checked: side === 'ask', onSelect: toggleAsk },
+              ]
+            : []
         }
       />
     </div>
