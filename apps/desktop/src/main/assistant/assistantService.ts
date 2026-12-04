@@ -16,6 +16,7 @@ import { dirname } from 'node:path';
 import type { AskEntry, AskRequest, ExplainRequest, ExplainStarted } from '@shared/assistant';
 import type { KeyPointsState, MeetingId } from '@shared/domain';
 import { promptSpeakers, promptTerms, readerLine, type PromptSpeakers } from '../llm/promptContext';
+import { StreamingPunctuation, usesFullWidthPunctuation } from '../translation/punctuation';
 import type { AppEvent } from '@shared/events';
 import { readKeyPoints } from '../insights/keyPointsState';
 import { LlmFailure, toLlmFailure, type LlmClient } from '../llm/types';
@@ -96,7 +97,8 @@ export class AssistantService {
 
     const transcript = store.listTranscript(req.meetingId);
     const at = transcript.findIndex((u) => u.id === req.utteranceId);
-    const labels = this.speakers(req.meetingId, req.targetLang).name;
+    const speakers = this.speakers(req.meetingId, req.targetLang);
+    const labels = speakers.name;
     const around = transcript.slice(Math.max(0, at - EXPLAIN_CONTEXT_BEFORE), at + 1 + EXPLAIN_CONTEXT_AFTER);
     const context = around.map((u) => ({ speaker: labels(u.speakerKey), text: u.text, target: u.id === req.utteranceId }));
     // One path for terms: the user's glossary where it occurs in these sentences, then how this meeting's key points
@@ -106,7 +108,15 @@ export class AssistantService {
       about: { texts: [...around.map((u) => u.text), selection], limit: 30 },
       wording: { lang: req.targetLang, focus: [sentence.text, selection] },
     });
-    const user = explainUserMessage({ context, terms, sentence: sentence.text, selection });
+    // M4-D-08: who the reader is (the "This is me" speaker, or the microphone Online), from the shared helper, as Ask, catch-up and notes get it.
+    const user = explainUserMessage({
+      context,
+      terms,
+      sentence: sentence.text,
+      selection,
+      reader: readerLine(speakers),
+      saidByReader: speakers.readerKey !== null && transcript[at]?.speakerKey === speakers.readerKey,
+    });
 
     this.run(req.requestId, req.meetingId, 'explain', req.targetLang, EXPLAIN_MODEL, user.length, async (signal, emit) => {
       const stream = this.deps.llm.stream({
@@ -117,16 +127,26 @@ export class AssistantService {
         reasoning: 'none',
         signal,
       });
+      // M4-D-08: an explanation in Chinese or Japanese is shown with that language's punctuation and quotation
+      // marks whatever the model wrote, as it streams (what was shown is never taken back).
+      const tidy = explanationTidier(req.targetLang);
       let offset = 0;
-      for await (const delta of stream) {
-        const piece = offset === 0 ? delta.replace(/^\s+/, '') : delta;
-        if (piece === '') continue;
+      const send = (piece: string): void => {
+        if (piece === '') return;
         emit();
         this.deps.broadcast({ type: 'explain.delta', meetingId: req.meetingId, requestId: req.requestId, delta: piece, offset, done: false });
         offset += piece.length;
+      };
+      let started = false;
+      for await (const delta of stream) {
+        const raw = started ? delta : delta.replace(/^\s+/, '');
+        if (raw === '') continue;
+        started = true;
+        send(tidy.push(raw));
       }
       const result = await stream.result;
-      const text = result.text.trim();
+      send(tidy.finish());
+      const text = tidy.text.trim();
       if (text === '') throw new LlmFailure('bad-output', 'Claude returned no explanation. Try again.');
       try {
         store.putExplanation({ utteranceId: req.utteranceId, selection, lang: req.targetLang, text, createdAt: this.now() });
@@ -295,4 +315,39 @@ export class AssistantService {
       })
       .catch((err: unknown) => log.warn('could not write the assistant latency file', err));
   }
+}
+
+/* ---- M4-D-08: punctuation of explanations ---- */
+
+/**
+ * Explanation text as it is shown. For a language written with full-width punctuation: the shared
+ * conservative normaliser (a half-width `, ; : ? ! .` that punctuates text in that script), and
+ * straight double quotes turned into the pair “ ” in the order they open and close. Any other
+ * language passes through unchanged. Streaming-safe: the pieces returned add up to `text`.
+ */
+export function explanationTidier(lang: string): { push(delta: string): string; finish(): string; readonly text: string } {
+  if (!usesFullWidthPunctuation(lang)) {
+    let text = '';
+    return {
+      push: (delta) => ((text += delta), delta),
+      finish: () => '',
+      get text() {
+        return text;
+      },
+    };
+  }
+  const punctuation = new StreamingPunctuation();
+  let open = false;
+  const quotes = (delta: string): string =>
+    delta.replace(/"/g, () => {
+      open = !open;
+      return open ? '“' : '”';
+    });
+  return {
+    push: (delta) => punctuation.push(quotes(delta)),
+    finish: () => punctuation.finish(),
+    get text() {
+      return punctuation.text;
+    },
+  };
 }
