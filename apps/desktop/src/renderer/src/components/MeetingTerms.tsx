@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { GLOSSARY_NOTE_MAX, GLOSSARY_TERM_MAX, MEETING_GLOSSARY_MAX_ENTRIES, glossaryKey, parseGlossaryLine, type GlossaryEntry, type MeetingId, type NoteTakerApi } from '@shared/index';
 import { failureMessage } from '../lib/failures';
+import { addNoticeFor, GlossaryAddNotice, type AddNotice } from './GlossarySettings';
 
 type Props =
   | { mode: 'draft'; terms: readonly string[]; onChange: (terms: string[]) => void }
@@ -51,6 +52,20 @@ export function MeetingTerms(props: Props): React.JSX.Element {
       : saved.map((entry) => ({ key: entry.id, id: entry.id, term: entry.term, note: entry.note }));
   const full = rows.length >= MEETING_GLOSSARY_MAX_ENTRIES;
 
+  // M4-D-05: a term already saved for this meeting is edited, and the user is told.
+  const [addNotice, setAddNotice] = useState<AddNotice | null>(null);
+  const addSaved = (request: { term: string; note?: string; replaceSpelling?: boolean }): void => {
+    if (props.mode === 'draft') return;
+    props.api.add({ ...request, meetingId: props.meetingId }).then(
+      (result) => {
+        setError(null);
+        setLine('');
+        setAddNotice(addNoticeFor(result, request));
+        reload();
+      },
+      (err: unknown) => setError(failureMessage('Could not add the term.', err)),
+    );
+  };
   const add = (): void => {
     const entry = parseGlossaryLine(line);
     if (!entry) return;
@@ -59,14 +74,8 @@ export function MeetingTerms(props: Props): React.JSX.Element {
       props.onChange([...others, entry.note ? `${entry.term} = ${entry.note}` : entry.term]);
       setLine('');
     } else {
-      props.api.add({ ...entry, meetingId: props.meetingId }).then(
-        () => {
-          setError(null);
-          setLine('');
-          reload();
-        },
-        (err: unknown) => setError(failureMessage('Could not add the term.', err)),
-      );
+      // Without a note the saved note stays: adding a term again must not wipe what the user wrote about it.
+      addSaved(entry.note ? entry : { term: entry.term });
     }
   };
   const remove = (row: Row): void => {
@@ -113,6 +122,7 @@ export function MeetingTerms(props: Props): React.JSX.Element {
             {error}
           </p>
         )}
+        <GlossaryAddNotice notice={addNotice} onUseTyped={(request) => addSaved({ ...request, replaceSpelling: true })} />
         {rows.length > 0 && (
           <ul className="terms-list" aria-label="Terms of this meeting">
             {rows.map((row) => (

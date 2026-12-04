@@ -298,6 +298,10 @@ function addGlossary(value: unknown): AddGlossaryRequest {
   const req: AddGlossaryRequest = { term: glossaryText(obj.term, 'term') };
   if (obj.note !== undefined) req.note = glossaryText(obj.note, 'note');
   if (obj.meetingId !== undefined && obj.meetingId !== null) req.meetingId = asId(obj.meetingId, 'meetingId');
+  if (obj.replaceSpelling !== undefined) {
+    if (typeof obj.replaceSpelling !== 'boolean') fail('replaceSpelling must be true or false');
+    if (obj.replaceSpelling) req.replaceSpelling = true;
+  }
   return req;
 }
 function updateGlossary(value: unknown): UpdateGlossaryRequest {

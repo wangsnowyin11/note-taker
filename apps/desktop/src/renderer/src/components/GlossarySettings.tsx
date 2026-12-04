@@ -16,6 +16,7 @@ import {
   type GlossaryEntry,
   type GlossaryView,
   type NoteTakerApi,
+  type AddGlossaryResult,
 } from '@shared/index';
 import { failureMessage } from '../lib/failures';
 
@@ -71,12 +72,24 @@ export function GlossarySettings({ api, provider }: Props): React.JSX.Element {
 
   const entries = view?.entries ?? [];
   const limitNote = keytermLimitNote(provider, entries);
+  /* ---- M4-D-05: a term that is already saved is edited, and the user is told; its spelling changes only on request ---- */
+  const [addNotice, setAddNotice] = useState<AddNotice | null>(null);
+  const addTerm = (request: { term: string; note?: string; replaceSpelling?: boolean }): void => {
+    api.add(request).then(
+      (result) => {
+        setError(null);
+        setTerm('');
+        setNote('');
+        setAddNotice(addNoticeFor(result, request));
+        reload();
+      },
+      (err: unknown) => setError(failureMessage('Could not change the glossary.', err)),
+    );
+  };
   const add = (): void => {
     if (!term.trim()) return;
-    change(api.add({ term, note }), () => {
-      setTerm('');
-      setNote('');
-    });
+    // Without a note the saved note stays: adding a term again must not wipe what the user wrote about it.
+    addTerm(note.trim() ? { term, note } : { term });
   };
   const runImport = (mode: 'add' | 'replace'): void => {
     if (text === null) return;
@@ -130,6 +143,8 @@ export function GlossarySettings({ api, provider }: Props): React.JSX.Element {
           Add
         </button>
       </form>
+
+      <GlossaryAddNotice notice={addNotice} onUseTyped={(request) => addTerm({ ...request, replaceSpelling: true })} />
 
       {view && view.suggestions.length > 0 && (
         <p className="glossary-suggestions" data-testid="glossary-suggestions">
@@ -258,5 +273,45 @@ export function GlossarySettings({ api, provider }: Props): React.JSX.Element {
         )}
       </details>
     </>
+  );
+}
+
+/* ---- M4-D-05: what the user is told when the term they added was already there ---- */
+
+export type AddNotice = {
+  /** The spelling that is saved now. */
+  saved: string;
+  /** What was typed, when it differs from the saved spelling: offered as a replacement. */
+  typed: string | null;
+  /** The request to repeat with `replaceSpelling` if the user chooses the typed spelling. */
+  request: { term: string; note?: string };
+};
+
+/** A notice only when an existing term was edited instead of a new one added. */
+export function addNoticeFor(result: AddGlossaryResult, request: { term: string; note?: string; replaceSpelling?: boolean }): AddNotice | null {
+  if (!result.updatedExisting) return null;
+  return { saved: result.term, typed: result.typedSpelling ?? null, request: { term: request.term, ...(request.note !== undefined ? { note: request.note } : {}) } };
+}
+
+/**
+ * "Updated the existing term": adding a term that is already saved (it differs at most in
+ * capitals) edits that entry. The saved spelling stays, because it is what speech recognition is
+ * given; the spelling just typed replaces it only when the user says so here.
+ */
+export function GlossaryAddNotice({ notice, onUseTyped }: { notice: AddNotice | null; onUseTyped: (request: AddNotice['request']) => void }): React.JSX.Element | null {
+  if (!notice) return null;
+  return (
+    <p className="field-help glossary-add-notice" role="status" data-testid="glossary-add-notice">
+      Updated the existing term “{notice.saved}”.
+      {notice.typed !== null && (
+        <>
+          {' '}
+          Its spelling was kept: it is what speech recognition is given.{' '}
+          <button type="button" className="button button-quiet" onClick={() => onUseTyped(notice.request)}>
+            Use “{notice.typed}” instead
+          </button>
+        </>
+      )}
+    </p>
   );
 }

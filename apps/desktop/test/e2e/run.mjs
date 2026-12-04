@@ -2125,6 +2125,39 @@ try {
       await stop();
     }
   });
+
+  /* ------------------------------------------------ fixes from the M4 test pass */
+  await check('M4-D-04 key points: a panel opened before any key points exist offers the language switch as soon as the first update arrives, during the session, without reopening the tab', async () => {
+    await startInsightsRun(4);
+    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
+    const empty = await page(`return { items: document.querySelectorAll('.kp-item').length, hasSwitch: !!document.querySelector('[data-testid=key-points-language]') };`);
+    assert(empty.items === 0 && !empty.hasSwitch, `the panel was not empty when opened: ${JSON.stringify(empty)}`);
+    await until(`return document.querySelectorAll('.kp-item').length > 0;`, 'the first key points', 60000);
+    const first = await page(`return { status: (await ${api}.session.getState()).status, options: [...document.querySelectorAll('[data-testid=key-points-language] button')].map((b) => b.textContent),
+      open: document.querySelector('[data-testid=key-points-panel]').dataset.open };`);
+    assert(first.status === 'listening', `the session had ended before the first update (${first.status}); the check needs it to be running`);
+    assert(JSON.stringify(first.options) === JSON.stringify(['中', 'EN']) && first.open === 'true', `no switch after the first update: ${JSON.stringify(first)}`);
+    await stop();
+  });
+
+  await check('M4-D-05 glossary: adding a term that differs only in capitals updates the saved one and says so; its spelling changes only when the user chooses', async () => {
+    await relaunch({});
+    await page(`await ${api}.glossary.import({ text: 'Zanzibar = our billing platform', mode: 'replace' });`);
+    await openSettings();
+    const fill = (term, note) => page(`${TYPE} const form = document.querySelector('form.glossary-add'); const inputs = form.querySelectorAll('input');
+      type(inputs[0], ${JSON.stringify(term)}); type(inputs[1], ${JSON.stringify(note)}); await new Promise((r) => setTimeout(r, 50)); form.querySelector('button[type=submit]').click(); return true;`);
+    await fill('zanzibar', 'the new billing platform');
+    await until(`return !!document.querySelector('[data-testid=glossary-add-notice]');`, 'the notice');
+    const kept = await page(`return { notice: document.querySelector('[data-testid=glossary-add-notice]').textContent, stored: (await ${api}.glossary.get({})).entries.map((e) => [e.term, e.note]),
+      shown: document.querySelector('[data-testid=glossary-list]').textContent };`);
+    assert(/Updated the existing term “Zanzibar”\./.test(kept.notice) && /Its spelling was kept/.test(kept.notice), kept.notice);
+    assert(JSON.stringify(kept.stored) === JSON.stringify([['Zanzibar', 'the new billing platform']]) && kept.shown.includes('Zanzibar') && !kept.shown.includes('zanzibar'), JSON.stringify(kept));
+    await page(`[...document.querySelectorAll('[data-testid=glossary-add-notice] button')].find((b) => b.textContent.includes('zanzibar')).click(); return true;`);
+    await until(`return (await ${api}.glossary.get({})).entries[0].term === 'zanzibar';`, 'the chosen spelling to be saved');
+    const chosen = await page(`return { notice: document.querySelector('[data-testid=glossary-add-notice]').textContent, stored: (await ${api}.glossary.get({})).entries.map((e) => [e.term, e.note]) };`);
+    assert(chosen.notice === 'Updated the existing term “zanzibar”.' && JSON.stringify(chosen.stored) === JSON.stringify([['zanzibar', 'the new billing platform']]), JSON.stringify(chosen));
+    await page(`await ${api}.glossary.import({ text: '', mode: 'replace' });`);
+  });
 } finally {
   full.close();
   main.close();
