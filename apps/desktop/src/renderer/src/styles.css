@@ -2656,6 +2656,27 @@ mark {
     width: 96px;
   }
 }
+/* "Other services" in the speech step: closed unless one of them is chosen. */
+.choice-more {
+  margin: 2px 0;
+  padding: 0 8px;
+}
+
+.choice-more > summary {
+  padding: 6px 0;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+/* A link that opens the browser, looking like the button it acts as. */
+a.button {
+  display: inline-block;
+  text-decoration: none;
+}
+
+.onboarding-step-extra {
+  font-style: italic;
+}
 /* ---- end M4-A ---- */
 =======
 /* ---- M4: search results grouped by where they were found ---- */

@@ -200,7 +200,8 @@ export class SetupService {
           now: this.now,
           sleep: this.sleep,
         },
-        { ...this.deps.captureTest, systemAudio: req.systemAudio, expectPrompt: before === 'undetermined' },
+        // With a recording as input there is nobody to speak: the plain "not silence" test applies.
+        { ...this.deps.captureTest, systemAudio: req.systemAudio, expectPrompt: before === 'undetermined', requireSpeech: req.speak === true && !recording },
       ).catch((err: unknown) => ({ microphone: { outcome: 'failed' as const, peak: 0 }, systemAudio: null, error: toSessionError(err, 'audio-failed') }));
       log.info(`capture test: microphone ${outcome.microphone.outcome}, system audio ${outcome.systemAudio?.outcome ?? 'not tested'}`);
       if (outcome.systemAudio?.outcome === 'captured' && !recording) this.systemAudioHeard(false);
@@ -256,6 +257,16 @@ export class SetupService {
     if (announce && before === null) void this.changed().catch(() => undefined);
   }
 
+  /** True while a sound check's session is being created: its speech provider is built in this time. */
+  get startingSoundCheck(): boolean {
+    return this.checkStarting;
+  }
+
+  /** The speech provider a session would really use (the setting, or the development override). */
+  speechProvider(): SttProviderId {
+    return this.provider();
+  }
+
   /** True for the throwaway session of a sound check: it gets no meeting notes. */
   isSoundCheck(session: Pick<SessionSnapshot, 'meetingId'>): boolean {
     if (this.checkStarting) return true;
@@ -285,7 +296,8 @@ export class SetupService {
     this.checkStarting = true;
     try {
       const sample = recording
-        ? { file: '', kind: 'tone' as const, durationMs: 3000 }
+        ? // A recording is the input: nothing is played, but the check runs as long as the spoken sample would.
+          { file: '', kind: 'speech' as const, durationMs: 7500 }
         : await ensureSpeechSample({ dir: this.deps.soundDir, synthesizeSpeech: (text, file) => this.deps.platform.sound.synthesizeSpeech(text, file) });
       // Online: system audio is what a remote meeting sounds like to the app, and the sample comes out of the speakers.
       const session = await this.deps.controller.startLive({ title: SOUND_CHECK_TITLE, scenario: 'online' });

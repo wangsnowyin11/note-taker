@@ -39,7 +39,49 @@ export type CaptureTestOptions = {
   minRunMs?: number;
   /** Pause between two tones. Default 900 ms. */
   toneGapMs?: number;
+  /**
+   * The user was asked to say a few words: the microphone passes only when its level rises clearly
+   * above the room's own noise (see `SpeechDetector`). Otherwise the outcome is `unheard`.
+   */
+  requireSpeech?: boolean;
+  /** How long the user has to speak. Default 8 s. */
+  speechTimeoutMs?: number;
 };
+
+/**
+ * Tells a voice from a room. The room's noise floor is the level most frames stay near (the 20th
+ * percentile of the frame peaks so far); a voice is several frames within a second that are well
+ * above it AND loud enough in absolute terms. So a quiet room does not pass on its hiss, and a
+ * steady hum, however loud, does not pass either: only a rise does.
+ */
+export class SpeechDetector {
+  private readonly peaks: number[] = [];
+  /** A frame counts when it is this many times the floor (about 12 dB) ... */
+  static readonly RISE = 4;
+  /** ... and at least this loud (about -36 dBFS), 0 to 1. */
+  static readonly MIN_PEAK = 0.015;
+  /** Frames (20 ms each) that must count within the last second. */
+  static readonly NEEDED = 8;
+  /** Frames to hear before judging: the floor needs something to stand on. */
+  static readonly WARM_UP = 25;
+
+  /** Adds the peak (0 to 1) of one 20 ms frame. */
+  add(peak: number): void {
+    this.peaks.push(peak);
+  }
+
+  floor(): number {
+    if (this.peaks.length === 0) return 0;
+    const sorted = [...this.peaks].sort((a, b) => a - b);
+    return sorted[Math.floor(sorted.length * 0.2)]!;
+  }
+
+  heard(): boolean {
+    if (this.peaks.length < SpeechDetector.WARM_UP) return false;
+    const threshold = Math.max(this.floor() * SpeechDetector.RISE, SpeechDetector.MIN_PEAK);
+    return this.peaks.slice(-50).filter((peak) => peak >= threshold).length >= SpeechDetector.NEEDED;
+  }
+}
 
 export type CaptureTestOutcome = {
   microphone: { outcome: CaptureOutcome; peak: number };
@@ -57,15 +99,19 @@ export async function runCaptureTest(deps: CaptureTestDeps, options: CaptureTest
   /** Capture ended by itself after it had started. In an object: it is set from a callback. */
   const run: { died: PipelineError | null } = { died: null };
 
+  const speech = new SpeechDetector();
   const source = deps.createSource(options.systemAudio ? 'online' : 'room');
   source.onFrame((frame: AudioFrame) => {
     if (frame.channel !== 0 && frame.channel !== 1) return;
     frames[frame.channel]!++;
     const pcm = frame.pcm;
+    let framePeak = 0;
     for (let i = 0; i + 1 < pcm.length; i += 2) {
       const v = Math.abs(pcm.readInt16LE(i));
-      if (v > peaks[frame.channel]!) peaks[frame.channel] = v;
+      if (v > framePeak) framePeak = v;
     }
+    if (framePeak > peaks[frame.channel]!) peaks[frame.channel] = framePeak;
+    if (frame.channel === 0) speech.add(framePeak / 32768);
   });
   source.onError((err) => {
     run.died = err;
@@ -100,13 +146,16 @@ export async function runCaptureTest(deps: CaptureTestDeps, options: CaptureTest
 
     const begun = now();
     const minRunMs = options.minRunMs ?? 800;
-    const listenMs = options.systemAudio ? (options.expectPrompt ? (options.promptListenMs ?? 30_000) : (options.listenMs ?? 4_000)) : minRunMs;
+    const speechMs = options.requireSpeech ? (options.speechTimeoutMs ?? 8_000) : 0;
+    const listenMs = Math.max(speechMs, options.systemAudio ? (options.expectPrompt ? (options.promptListenMs ?? 30_000) : (options.listenMs ?? 4_000)) : minRunMs);
     const toneGapMs = options.toneGapMs ?? 900;
     let nextToneAt = begun + 300; // let the tap settle before the first tone
     let playing = false;
     while (now() - begun < listenMs && !run.died) {
+      const systemDone = !options.systemAudio || peaks[1]! > 0;
+      const speechDone = !options.requireSpeech || speech.heard();
+      if (systemDone && speechDone && now() - begun >= minRunMs && (options.systemAudio || options.requireSpeech)) break;
       if (options.systemAudio) {
-        if (peaks[1]! > 0 && now() - begun >= minRunMs) break;
         if (!playing && now() >= nextToneAt) {
           playing = true;
           tone = deps.playTone();
@@ -120,7 +169,7 @@ export async function runCaptureTest(deps: CaptureTestDeps, options: CaptureTest
     }
     if (run.died) return fromError(toSessionError(run.died, 'audio-failed'));
 
-    const mic: CaptureOutcome = peaks[0]! > 0 ? 'captured' : frames[0]! > 0 ? 'silent' : 'failed';
+    const mic: CaptureOutcome = peaks[0]! > 0 ? (options.requireSpeech && !speech.heard() ? 'unheard' : 'captured') : frames[0]! > 0 ? 'silent' : 'failed';
     const system: CaptureOutcome = peaks[1]! > 0 ? 'captured' : frames[1]! > 0 ? 'silent' : 'failed';
     return result(mic, system, null);
   } finally {

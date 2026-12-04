@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IDLE_SESSION, type SessionSnapshot } from '@shared/domain';
 import type { LlmStatus } from '@shared/llm';
-import { STT_PROVIDER_IDS } from '@shared/settings';
+import { STT_PROVIDER_IDS, STT_PROVIDERS } from '@shared/settings';
 import { PERMISSION_STATES, setupStepForError, type PermissionState, type SetupItem, type SetupUiEvent } from '@shared/setup';
 import { FRAME_BYTES } from '../src/main/audio/protocol';
 import { parseWav } from '../src/main/audio/wav';
@@ -16,6 +16,10 @@ import {
   ensureSpeechSample,
   ensureToneFile,
   runCaptureTest,
+  SOUND_CHECK_LINES,
+  SOUND_CHECK_TEXT,
+  SpeechDetector,
+  withSoundCheckDemo,
   sanitizeSetupState,
   SetupService,
   SetupStateFile,
@@ -96,7 +100,7 @@ describe('buildSetupStatus', () => {
   });
 
   it('system audio is ready only when sound was actually captured: "allowed" reported by macOS is not proof', () => {
-    expect(item({ systemAudioPermission: 'granted', systemAudioHeardAt: null }, 'system-audio')).toMatchObject({ state: 'unverified', text: expect.stringMatching(/Not confirmed yet/) });
+    expect(item({ systemAudioPermission: 'granted', systemAudioHeardAt: null }, 'system-audio')).toMatchObject({ state: 'unverified', text: expect.stringMatching(/Allowed, but not tested yet/) });
     expect(item({ systemAudioPermission: 'unknown', systemAudioHeardAt: null }, 'system-audio').state).toBe('unverified');
     expect(item({ systemAudioPermission: 'undetermined', systemAudioHeardAt: null }, 'system-audio').state).toBe('not-set-up');
     expect(item({ systemAudioPermission: 'unknown', systemAudioHeardAt: 5 }, 'system-audio').state).toBe('ready');
@@ -113,7 +117,7 @@ describe('buildSetupStatus', () => {
   });
 
   it('speech: no key is "not set up", not an error; a stored key is unverified until checked', () => {
-    expect(item({ keyStored: false, speechVerification: null }, 'speech')).toMatchObject({ state: 'not-set-up', text: 'No key is saved for Deepgram.' });
+    expect(item({ keyStored: false, speechVerification: null }, 'speech')).toMatchObject({ state: 'not-set-up', text: 'No Deepgram key is saved yet. Captions need one.' });
     expect(item({ speechVerification: null }, 'speech').state).toBe('unverified');
     expect(status({ speechVerification: null }).canStart).toBe(true);
     expect(item({}, 'speech').state).toBe('ready');
@@ -137,7 +141,7 @@ describe('buildSetupStatus', () => {
     const s = status({ provider: 'mock', keyStored: false, speechVerification: null });
     const speech = s.items.find((i) => i.id === 'speech')!;
     expect(speech.state).toBe('demo');
-    expect(speech.text).toMatch(/not what is actually said/);
+    expect(speech.text).toMatch(/^Demo mode: prepared sample text, not what is really said/);
     expect(s.canStart).toBe(true);
     expect(s.complete).toBe(false);
   });
@@ -150,7 +154,7 @@ describe('buildSetupStatus', () => {
 
   it('Claude: not signed in and no API key are "not set up"; other errors are problems with the message Claude gave', () => {
     expect(item({ llm: llm('error', 'not-logged-in') }, 'claude')).toMatchObject({ state: 'not-set-up', text: expect.stringMatching(/not signed in/) });
-    expect(item({ llm: llm('error', 'no-api-key', 'anthropic-api') }, 'claude')).toMatchObject({ state: 'not-set-up', text: 'No Claude API key is saved.' });
+    expect(item({ llm: llm('error', 'no-api-key', 'anthropic-api') }, 'claude')).toMatchObject({ state: 'not-set-up', text: expect.stringMatching(/no Claude API key is saved/) });
     expect(item({ llm: llm('error', 'invalid-api-key', 'anthropic-api') }, 'claude')).toMatchObject({ state: 'problem', text: 'Claude said: invalid-api-key.' });
     expect(item({ llm: llm('error', 'usage-limit') }, 'claude').state).toBe('problem');
   });
@@ -172,6 +176,25 @@ describe('buildSetupStatus', () => {
     expect(s.microphone).toBe('not-needed');
     expect(s.canStart).toBe(true);
     expect(s.complete).toBe(false);
+  });
+
+  it('says nothing a reader cannot use: no model names, no "stand-in", no "mock"', () => {
+    const variants: Partial<SetupInputs>[] = [
+      {},
+      { provider: 'mock', keyStored: false, speechVerification: null },
+      { keyStored: false, speechVerification: null, llm: llm('unknown'), systemAudioHeardAt: null },
+      { llm: llm('error', 'not-logged-in'), microphone: 'undetermined', systemAudioPermission: 'undetermined', systemAudioHeardAt: null },
+      { llmFake: true, recording: true },
+      ...STT_PROVIDER_IDS.map((provider) => ({ provider, speechVerification: null })),
+    ];
+    for (const variant of variants) {
+      const text = status(variant).items.map((i) => `${i.label}: ${i.text}`).join(' ');
+      expect(text).not.toMatch(/nova|stt-rt|realtime|enhanced|stand-in|mock|claude code/i);
+    }
+    for (const id of STT_PROVIDER_IDS) expect(`${STT_PROVIDERS[id].label} ${STT_PROVIDERS[id].description}`).not.toMatch(/nova|stt-rt|3\.7|enhanced|mock|beta/i);
+    // Translation is named by what it does for the reader.
+    expect(item({}, 'claude').label).toBe('Translation and summaries');
+    expect(item({ llm: llm('unknown') }, 'claude').text).toMatch(/^Not turned on yet\. Captions work without it/);
   });
 
   it('every item names the onboarding step that fixes it', () => {
@@ -416,6 +439,48 @@ describe('runCaptureTest', () => {
     expect(result.microphone.outcome).toBe('waiting');
     expect(result.systemAudio!.outcome).toBe('waiting');
     expect(rig.stopped()).toBe(1);
+  });
+
+  it('M4-D-09: asked to speak, a quiet room does not pass; a voice above the room\'s noise does', async () => {
+    // Room noise only, for the whole time given to speak.
+    const quietRoom = captureRig({ values: { 0: 60 } });
+    const unheard = await runCaptureTest(quietRoom.deps, { ...quick, systemAudio: false, expectPrompt: false, requireSpeech: true, speechTimeoutMs: 3_000 });
+    expect(unheard.microphone.outcome).toBe('unheard');
+    expect(quietRoom.elapsed()).toBeGreaterThanOrEqual(3_000);
+
+    // The same room, and the user speaks after a second: passes at once, well before the timeout.
+    const spoken = captureRig({ values: { 0: (ms) => (ms >= 1_000 && ms < 1_800 ? 3000 : 60) } });
+    const heard = await runCaptureTest(spoken.deps, { ...quick, systemAudio: false, expectPrompt: false, requireSpeech: true, speechTimeoutMs: 8_000 });
+    expect(heard.microphone.outcome).toBe('captured');
+    expect(spoken.elapsed()).toBeLessThan(2_000);
+
+    // A loud but steady hum is the room, not a voice.
+    const hum = captureRig({ values: { 0: 5000 } });
+    expect((await runCaptureTest(hum.deps, { ...quick, systemAudio: false, expectPrompt: false, requireSpeech: true, speechTimeoutMs: 2_000 })).microphone.outcome).toBe('unheard');
+
+    // Without the request to speak, anything that is not silence still passes (the system-audio tone test).
+    const plain = captureRig({ values: { 0: 60 } });
+    expect((await runCaptureTest(plain.deps, { ...quick, systemAudio: false, expectPrompt: false })).microphone.outcome).toBe('captured');
+  });
+
+  it('SpeechDetector: needs a rise of about 12 dB over the floor, a minimum loudness, and several frames', () => {
+    const feed = (peaks: number[]): boolean => {
+      const d = new SpeechDetector();
+      peaks.forEach((p) => d.add(p));
+      return d.heard();
+    };
+    const room = (n: number, level = 0.002): number[] => Array.from({ length: n }, () => level);
+    expect(feed(room(100))).toBe(false);
+    expect(feed([...room(60), ...Array.from({ length: 10 }, () => 0.1)])).toBe(true);
+    // One click or cough of two frames is not a voice.
+    expect(feed([...room(60), 0.5, 0.5, ...room(20)])).toBe(false);
+    // Louder than the floor, but too faint to be someone speaking to the microphone.
+    expect(feed([...room(60, 0.0005), ...Array.from({ length: 20 }, () => 0.008)])).toBe(false);
+    // In a noisy room the bar rises with the room.
+    expect(feed([...room(60, 0.02), ...Array.from({ length: 20 }, () => 0.05)])).toBe(false);
+    expect(feed([...room(60, 0.02), ...Array.from({ length: 20 }, () => 0.2)])).toBe(true);
+    // Too little heard to know the floor yet.
+    expect(feed(Array.from({ length: 10 }, () => 0.3))).toBe(false);
   });
 
   it('a microphone that delivers only zeros is silent (muted or wrong input)', async () => {
@@ -716,6 +781,16 @@ describe('SetupService', () => {
     expect(result.error?.code).toBe('mic-permission');
   });
 
+  it('capture test: "say a few words" is passed on, except when the input is a recording', async () => {
+    rig = serviceRig();
+    rig.setCapture({ values: { 0: 60 } });
+    expect((await rig.service.testCapture({ systemAudio: false, speak: true })).microphone.outcome).toBe('unheard');
+    rig.cleanup();
+    rig = serviceRig({ recording: true });
+    rig.setCapture({ values: { 0: 60 } });
+    expect((await rig.service.testCapture({ systemAudio: false, speak: true })).microphone.outcome).toBe('captured');
+  });
+
   it('capture test: refused while a session runs', async () => {
     rig = serviceRig();
     rig.setSession({ ...IDLE_SESSION, status: 'listening', meetingId: 'm1' });
@@ -796,5 +871,42 @@ describe('SetupService', () => {
     });
     // A packaged app never uses the fake Claude or another Claude executable.
     expect(setupOptionsFromEnv({ NOTE_TAKER_LLM_BACKEND: 'fake', NOTE_TAKER_CLAUDE_PATH: '/x' }, true)).toMatchObject({ llmFake: false, claudePath: null, autoShowOff: false });
+  });
+});
+
+describe('sound check in demo mode (M4-D-03)', () => {
+  it('the prepared text is the sample\'s own sentences, in order, on the system-audio channel', () => {
+    expect(SOUND_CHECK_LINES.map((line) => line.text).join(' ')).toBe(SOUND_CHECK_TEXT);
+    expect(SOUND_CHECK_LINES.length).toBe(3);
+    expect(SOUND_CHECK_LINES.every((line) => line.channel === 1 && line.language === 'en')).toBe(true);
+    const starts = SOUND_CHECK_LINES.map((line) => line.startMs);
+    expect([...starts].sort((a, b) => a - b)).toEqual(starts);
+    expect(starts.at(-1)!).toBeLessThan(8_000); // inside the spoken sample
+  });
+
+  it('only the demo service, and only while a sound check starts, gets that text; every other session is untouched', async () => {
+    const real = { marker: 'the pipeline\'s own provider' } as never;
+    const factory = { createSttProvider: () => real, createAudioSource: () => ({}) as never, createAssembler: () => ({}) as never };
+    let starting = false;
+    let provider = 'mock';
+    const wrapped = withSoundCheckDemo(factory, { starting: () => starting, provider: () => provider });
+    const ctx = {} as never;
+    expect(wrapped.createSttProvider(ctx)).toBe(real); // an ordinary demo meeting keeps its long sample conversation
+    starting = true;
+    provider = 'deepgram';
+    expect(wrapped.createSttProvider(ctx)).toBe(real); // a real service hears the sample itself
+    provider = 'mock';
+    const demo = wrapped.createSttProvider(ctx);
+    expect(demo).not.toBe(real);
+    const finals: string[] = [];
+    demo.on('final', (segment) => finals.push(segment.text));
+    await demo.start({ channels: 2, language: 'en', keyterms: [] });
+    for (let i = 0; i < 600; i++) {
+      // 12 s of audio on both channels, as a session delivers it
+      demo.pushAudio(0, Buffer.alloc(FRAME_BYTES));
+      demo.pushAudio(1, Buffer.alloc(FRAME_BYTES));
+    }
+    await demo.stop();
+    expect(finals.join(' ')).toBe(SOUND_CHECK_TEXT);
   });
 });

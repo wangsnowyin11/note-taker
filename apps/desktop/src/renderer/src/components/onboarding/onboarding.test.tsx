@@ -6,6 +6,7 @@ import {
   DEFAULT_SETTINGS,
   IDLE_SESSION,
   type AppEvent,
+  type CaptureTestResult,
   type LlmTestResult,
   type MenuAction,
   type NoteTakerApi,
@@ -20,12 +21,13 @@ import { ApiProvider } from '../../api';
 import { App } from '../../App';
 import { appReducer, INITIAL_APP_STATE } from '../../state/app';
 import type { AudioLevels } from '../../state/useSetup';
+import { errorCopy, isMissingKey, MISSING_KEY_COPY } from '../../lib/errors';
 import { ErrorBanner } from '../ErrorBanner';
 import { AudioHintNotice, HINT_COPY, LevelMeter, levelFraction } from '../LevelMeter';
 import { SettingsView } from '../SettingsView';
 import { SetupSummary } from '../SetupSummary';
 import { Onboarding } from './Onboarding';
-import { PRIVACY_POINTS } from './steps';
+import { PRIVACY_POINTS, RECOMMENDED_LINKS } from './steps';
 import { fakeSetupApi, fakeSetupStatus, fakeSetupView } from './testSupport';
 
 beforeAll(() => {
@@ -122,56 +124,62 @@ function renderOnboarding(props: Partial<OnboardingProps> = {}, apiOverrides: Pa
 const step = (): string | undefined => screen.getByTestId('onboarding').dataset.step;
 
 describe('Onboarding: moving through it', () => {
-  it('starts with the privacy statement of PRD 7 in plain words', () => {
-    renderOnboarding();
-    expect(step()).toBe('welcome');
-    const statement = screen.getByTestId('privacy-statement').textContent!;
-    expect(PRIVACY_POINTS).toHaveLength(5);
-    expect(statement).toMatch(/audio is sent to the speech service you choose/);
-    expect(statement).toMatch(/text of the meeting is sent to Claude/);
-    expect(statement).toMatch(/stored on this Mac only/);
-    expect(statement).toMatch(/audio itself is not kept/);
-    expect(statement).toMatch(/tell the other people/);
-  });
-
-  it('lists the seven steps; every one can be opened directly and left without doing it', async () => {
+  it('four screens lead to a first caption; translation is offered beside them, not among them', async () => {
     const { api } = renderOnboarding({ view: fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'not-set-up' }, 'system-audio': { state: 'unverified' } } }) }) });
     const nav = screen.getByRole('navigation', { name: 'Setup steps' });
-    expect(within(nav).getAllByRole('button').map((b) => b.textContent!.replace(/^[\d✓!]+/, '').replace(/,.*$/, ''))).toEqual([
-      'Welcome', 'Languages', 'Microphone and sound', 'Speech service', 'Claude', 'Sound check', 'Ready',
-    ]);
-    const visited: string[] = [];
-    for (let i = 0; i < 6; i++) {
+    const titles = within(nav).getAllByRole('button').map((b) => b.querySelector('.onboarding-step-title')!.textContent);
+    expect(titles).toEqual(['Welcome', 'Speech service', 'Sound', 'Ready', 'Translation and summaries']);
+    expect(within(nav).getByRole('button', { name: /Translation and summaries, optional/ })).toBeTruthy();
+    const visited: string[] = [step()!];
+    for (let i = 0; i < 3; i++) {
       fireEvent.click(screen.getByTestId('onboarding-next'));
       visited.push(step()!);
     }
-    expect(visited).toEqual(['language', 'permissions', 'speech', 'claude', 'sound-check', 'done']);
-    // Each step visited is saved, so closing the window continues there.
+    // Three presses of the same button from the first screen to Ready: every screen can be left without doing it.
+    expect(visited).toEqual(['welcome', 'speech', 'permissions', 'done']);
+    expect(screen.queryByTestId('onboarding-next')).toBeNull();
     await waitFor(() => expect(api.setup.setProgress).toHaveBeenCalledWith({ step: 'done' }));
     fireEvent.click(within(nav).getByRole('button', { name: /Speech service/ }));
     expect(step()).toBe('speech');
   });
 
-  it('the button offers to skip a step that is not done, and says Continue when it is', () => {
-    renderOnboarding({ initialStep: 'speech', view: fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'not-set-up', text: 'No key is saved for Deepgram.' } } }) }) });
+  it('the first screen holds the welcome, both languages and the privacy statement of PRD 7', () => {
+    const { onChangeSettings } = renderOnboarding();
+    expect(step()).toBe('welcome');
+    const mine = screen.getByLabelText('My language') as HTMLSelectElement;
+    expect(mine.value).toBe('zh-Hans');
+    fireEvent.change(mine, { target: { value: 'ja' } });
+    expect(onChangeSettings).toHaveBeenCalledWith({ preferredLang: 'ja' });
+    expect((screen.getByLabelText('Meeting language') as HTMLSelectElement).value).toBe('en');
+    const statement = screen.getByTestId('privacy-statement').textContent!;
+    expect(PRIVACY_POINTS).toHaveLength(5);
+    expect(statement).toMatch(/goes to the speech service you choose/);
+    expect(statement).toMatch(/the text goes to Claude/);
+    expect(statement).toMatch(/stay on this Mac/);
+    expect(statement).toMatch(/sound itself is not kept/);
+    expect(statement).toMatch(/tell the other people/);
+  });
+
+  it('the button offers to skip a screen that is not done, and says Continue when it is', () => {
+    renderOnboarding({ initialStep: 'speech', view: fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'not-set-up', text: 'No Deepgram key is saved yet. Captions need one.' } } }) }) });
     expect(screen.getByTestId('onboarding-next').textContent).toBe('Skip for now');
     cleanup();
     renderOnboarding({ initialStep: 'speech' });
     expect(screen.getByTestId('onboarding-next').textContent).toBe('Continue');
   });
 
-  it('opens on the step it is sent to (a failed Start), otherwise where the user left off', () => {
+  it('opens on the screen it is sent to (a failed Start), otherwise where the user left off', () => {
     renderOnboarding({ initialStep: 'permissions' });
     expect(step()).toBe('permissions');
     cleanup();
-    renderOnboarding({ view: fakeSetupView({ onboarding: { step: 'claude', finishedAt: null, closedAt: null } }) });
-    expect(step()).toBe('claude');
+    renderOnboarding({ view: fakeSetupView({ onboarding: { step: 'speech', finishedAt: null, closedAt: null } }) });
+    expect(step()).toBe('speech');
   });
 
-  it('marks steps from the status: done, needs attention, to do', () => {
+  it('marks screens from the status: done, needs attention, to do', () => {
     renderOnboarding({ view: fakeSetupView({ status: fakeSetupStatus({ items: { microphone: { state: 'problem' }, claude: { state: 'not-set-up' } } }) }) });
     const marks = Object.fromEntries(screen.getAllByRole('button').filter((b) => b.classList.contains('onboarding-step')).map((b) => [b.querySelector('.onboarding-step-title')!.textContent, b.dataset.mark]));
-    expect(marks).toMatchObject({ 'Microphone and sound': 'problem', 'Speech service': 'ok', Claude: 'todo', Welcome: 'none', Ready: 'none' });
+    expect(marks).toMatchObject({ Sound: 'problem', 'Speech service': 'ok', 'Translation and summaries': 'todo', Welcome: 'none', Ready: 'none' });
   });
 
   it('"Close setup" leaves without finishing', () => {
@@ -185,131 +193,75 @@ describe('Onboarding: moving through it', () => {
     renderOnboarding({ view: null, initialStep: 'permissions' });
     expect(screen.getByTestId('onboarding-permissions').textContent).toBe('Checking…');
   });
-});
 
-describe('Onboarding: languages', () => {
-  it('"My language" defaults to Simplified Chinese; both choices are saved as settings', () => {
-    const { onChangeSettings } = renderOnboarding({ initialStep: 'language' });
-    const mine = screen.getByLabelText('My language') as HTMLSelectElement;
-    expect(mine.value).toBe('zh-Hans');
-    fireEvent.change(mine, { target: { value: 'ja' } });
-    expect(onChangeSettings).toHaveBeenCalledWith({ preferredLang: 'ja' });
-    expect((screen.getByLabelText('Meeting language') as HTMLSelectElement).value).toBe('en');
+  it('uses four badge words, and never "stand-in", a model name or "Claude Code"', () => {
+    const view = fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'demo', text: 'Demo mode: prepared sample text.' }, claude: { state: 'unverified', text: 'Not turned on yet.' }, microphone: { state: 'not-set-up', text: 'Not asked yet.' }, 'system-audio': { state: 'problem', text: 'Not allowed.' } } }) });
+    const seen: string[] = [];
+    for (const at of ['welcome', 'speech', 'permissions', 'done', 'claude'] as const) {
+      renderOnboarding({ initialStep: at, view });
+      seen.push(screen.getByTestId('onboarding').textContent!);
+      cleanup();
+    }
+    const all = seen.join(' ');
+    expect(all).not.toMatch(/stand-in|nova|stt-rt|realtime|claude code|\bmock\b/i);
+    renderOnboarding({ initialStep: 'done', view });
+    const badges = new Set([...document.querySelectorAll('.badge')].map((b) => b.textContent));
+    expect([...badges].every((b) => ['Ready', 'Demo', 'To do', 'Needs attention'].includes(b!))).toBe(true);
   });
 });
 
-describe('Onboarding: microphone and sound', () => {
-  const undecided = fakeSetupView({
-    status: fakeSetupStatus({
-      microphone: 'undetermined',
-      systemAudio: { permission: 'undetermined', heardAt: null },
-      items: {
-        microphone: { state: 'not-set-up', text: 'Not asked yet. Your Mac asks the first time Note Taker listens.' },
-        'system-audio': { state: 'not-set-up', text: 'Not asked yet.' },
-      },
-    }),
-  });
-
-  it('undetermined: explains why, and "Allow and test" runs a real capture test', async () => {
-    const view = fakeSetupView();
-    const testCapture = vi.fn(async () => ({ microphone: { outcome: 'captured' as const, peak: 0.2 }, systemAudio: { outcome: 'captured' as const, peak: 0.3 }, error: null, view }));
-    renderOnboarding({ initialStep: 'permissions', view: undecided }, { setup: { testCapture } });
-    expect(screen.getByTestId('onboarding-permissions').textContent).toMatch(/other people's voices come out of this Mac/);
-    expect(screen.getByTestId('setup-item-microphone').dataset.state).toBe('not-set-up');
-    const button = screen.getByTestId('test-system-audio');
-    expect(button.textContent).toBe('Allow and test');
-    fireEvent.click(button);
-    expect(button.textContent).toMatch(/Testing… a short tone plays/);
-    expect(testCapture).toHaveBeenCalledWith({ systemAudio: true });
-    await waitFor(() => expect(screen.getByTestId('capture-result-system-audio').textContent).toMatch(/test tone played on this Mac was captured/));
-    expect(screen.getByTestId('capture-result-microphone').dataset.tone).toBe('ok');
-  });
-
-  it('the status shown is the one from the main process, also after a test', async () => {
-    const { rerender } = renderOnboarding({ initialStep: 'permissions', view: undecided });
-    fireEvent.click(screen.getByTestId('test-microphone'));
-    await waitFor(() => expect(screen.getByTestId('capture-result-microphone')).toBeTruthy());
-    // The test said "captured", but the item only changes when the status does.
-    expect(screen.getByTestId('setup-item-microphone').dataset.state).toBe('not-set-up');
-    rerender({ view: fakeSetupView() });
-    expect(screen.getByTestId('setup-item-microphone').dataset.state).toBe('ready');
-  });
-
-  it('denied: says where to allow it and opens exactly that System Settings pane', async () => {
-    const denied = fakeSetupView({
-      status: fakeSetupStatus({
-        microphone: 'denied',
-        systemAudio: { permission: 'denied', heardAt: null },
-        items: { microphone: { state: 'problem', text: 'Note Taker is not allowed to use the microphone.' }, 'system-audio': { state: 'problem', text: 'Note Taker is not allowed to record system audio.' } },
-      }),
-    });
-    const { api } = renderOnboarding({ initialStep: 'permissions', view: denied });
-    const mic = screen.getByTestId('setup-item-microphone').closest('section')!;
-    fireEvent.click(within(mic).getByRole('button', { name: 'Open System Settings' }));
-    expect(api.system.openPrivacySettings).toHaveBeenCalledWith('microphone');
-    const system = screen.getByTestId('setup-item-system-audio').closest('section')!;
-    fireEvent.click(within(system).getByRole('button', { name: 'Open System Settings' }));
-    expect(api.system.openPrivacySettings).toHaveBeenLastCalledWith('system-audio');
-  });
-
-  it('a tone that was played but not captured is never shown as working: likely cause, and the way to the pane', async () => {
-    const view = fakeSetupView({ status: fakeSetupStatus({ systemAudio: { permission: 'granted', heardAt: null }, items: { 'system-audio': { state: 'unverified', text: 'Your Mac reports it as allowed. Not confirmed yet.' } } }) });
-    const testCapture = vi.fn(async () => ({ microphone: { outcome: 'captured' as const, peak: 0.2 }, systemAudio: { outcome: 'silent' as const, peak: 0 }, error: null, view }));
-    renderOnboarding({ initialStep: 'permissions', view }, { setup: { testCapture } });
-    fireEvent.click(screen.getByTestId('test-system-audio'));
-    const result = await screen.findByTestId('capture-result-system-audio');
-    expect(result.dataset.tone).toBe('warn');
-    expect(result.textContent).toMatch(/no sound arrived/);
-    expect(result.textContent).toMatch(/System Audio Recording Only/);
-    expect(screen.getByTestId('setup-item-system-audio').dataset.state).toBe('unverified');
-    expect(within(result.closest('section')!).getByRole('button', { name: 'Open System Settings' })).toBeTruthy();
-    expect(screen.getByTestId('onboarding-next').textContent).toBe('Skip for now');
-  });
-
-  it('shows the levels of the running test, and "Check again" re-reads the status', () => {
-    const { onRefresh, rerender } = renderOnboarding({ initialStep: 'permissions' }, { setup: { testCapture: vi.fn(() => new Promise<never>(() => {})) } });
-    expect(screen.queryByTestId('level-meter')).toBeNull();
-    fireEvent.click(screen.getByTestId('test-microphone'));
-    rerender({ levels: { meetingId: null, hint: null, channels: [{ channel: 0, peak: 0.3, flat: false }] } });
-    expect(screen.getByTestId('level-meter').textContent).toMatch(/Microphone.*sound/);
-    // While a test runs the other test and the step buttons wait.
-    expect((screen.getByTestId('test-system-audio') as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
-    expect(onRefresh).toHaveBeenCalled();
-  });
-
-  it('a meeting in progress switches the tests off and says why', () => {
-    renderOnboarding({ initialStep: 'permissions', session: { ...IDLE_SESSION, status: 'listening', meetingId: 'm1' } });
-    expect((screen.getByTestId('test-microphone') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('onboarding-permissions').textContent).toMatch(/A meeting is running/);
-  });
-
-  it('a refused test command is said in words', async () => {
-    renderOnboarding({ initialStep: 'permissions' }, { setup: { testCapture: vi.fn(async () => Promise.reject(new Error('A session is already running. Stop it first.'))) } });
-    fireEvent.click(screen.getByTestId('test-microphone'));
-    expect((await screen.findByRole('alert')).textContent).toMatch(/The test could not run\. A session is already running/);
-  });
-});
-
-describe('Onboarding: speech service', () => {
+describe('Onboarding: speech service (M4-D-02)', () => {
   const noKey = fakeSetupView({
     status: fakeSetupStatus({
       speech: { provider: 'deepgram', label: 'Deepgram', needsKey: true, keyStored: false, verification: null },
-      items: { speech: { state: 'not-set-up', text: 'No key is saved for Deepgram.' } },
+      items: { speech: { state: 'not-set-up', text: 'No Deepgram key is saved yet. Captions need one.' } },
     }),
   });
 
-  it('a provider without a key is "not set up", not an error; the mock is offered as "Try without an account"', () => {
+  it('recommends one service, links to its sign-up page, explains what an API key is, and is honest about cost without quoting a price', () => {
+    renderOnboarding({ initialStep: 'speech', view: noKey });
+    const recommended = screen.getByTestId('speech-choice-deepgram');
+    expect(recommended.textContent).toMatch(/Deepgram \(recommended\)/);
+    expect((within(recommended).getByRole('radio') as HTMLInputElement).checked).toBe(true);
+    const card = screen.getByTestId('speech-recommended');
+    const signUp = within(card).getByTestId('speech-sign-up') as HTMLAnchorElement;
+    expect(signUp.href).toBe(RECOMMENDED_LINKS.signUp);
+    expect(signUp.target).toBe('_blank'); // opens in the browser (the app never navigates)
+    expect(card.textContent).toMatch(/an "API key": a long code, like a password, that lets Note Taker use your account/);
+    expect(card.textContent).toMatch(/Paste it below/);
+    const cost = screen.getByTestId('speech-cost');
+    expect(cost.textContent).toMatch(/offers free starting credit/);
+    expect(cost.textContent).not.toMatch(/[$€¥£]|\d/); // no number that will go stale
+    expect((within(cost).getByRole('link') as HTMLAnchorElement).href).toBe(RECOMMENDED_LINKS.pricing);
+  });
+
+  it('the other services are behind "Other services", closed until one of them is chosen', () => {
+    const { onChangeSettings } = renderOnboarding({ initialStep: 'speech', view: noKey });
+    const more = screen.getByTestId('speech-other-services') as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    expect(within(more).getAllByRole('radio', { hidden: true })).toHaveLength(3);
+    fireEvent.click(within(screen.getByTestId('speech-choice-soniox')).getByRole('radio', { hidden: true }));
+    expect(onChangeSettings).toHaveBeenCalledWith({ sttProvider: 'soniox' });
+    cleanup();
+    const soniox = fakeSetupView({ status: fakeSetupStatus({ speech: { provider: 'soniox', label: 'Soniox', needsKey: true, keyStored: false, verification: null }, items: { speech: { state: 'not-set-up', text: 'No Soniox key is saved yet. Captions need one.' } } }) });
+    renderOnboarding({ initialStep: 'speech', view: soniox, settings: settings({ sttProvider: 'soniox' }) });
+    expect((screen.getByTestId('speech-other-services') as HTMLDetailsElement).open).toBe(true);
+    expect(screen.queryByTestId('speech-recommended')).toBeNull();
+    expect(within(screen.getByTestId('speech-key')).getByLabelText('Soniox API key')).toBeTruthy();
+  });
+
+  it('a service without a key is "to do", not an error; the demo is offered, clearly as a demo with sample text', () => {
     const { onChangeSettings } = renderOnboarding({ initialStep: 'speech', view: noKey });
     const item = screen.getByTestId('setup-item-speech');
     expect(item.dataset.state).toBe('not-set-up');
-    expect(item.textContent).toBe('Not set up No key is saved for Deepgram.');
+    expect(item.textContent).toBe('To do No Deepgram key is saved yet. Captions need one.');
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.queryByTestId('verify-speech')).toBeNull(); // nothing to check yet
-    const mock = screen.getByTestId('speech-choice-mock');
-    expect(mock.textContent).toMatch(/Try without an account/);
-    expect(mock.textContent).toMatch(/Sends no audio anywhere/);
-    fireEvent.click(within(mock).getByRole('radio'));
+    const demo = screen.getByTestId('speech-choice-mock');
+    expect(demo.textContent).toMatch(/Try without an account \(demo\)/);
+    expect(demo.textContent).toMatch(/prepared sample text, not what is really said/);
+    expect(demo.textContent).toMatch(/For a first look only/);
+    fireEvent.click(within(demo).getByRole('radio'));
     expect(onChangeSettings).toHaveBeenCalledWith({ sttProvider: 'mock' });
   });
 
@@ -329,42 +281,216 @@ describe('Onboarding: speech service', () => {
     const refused = fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'problem', text: 'Deepgram did not accept this key. Check that it was copied completely and is still active.' } } }) });
     let resolve: (view: SetupView) => void = () => {};
     const verifySpeech = vi.fn(() => new Promise<SetupView>((r) => (resolve = r)));
-    const { rerender } = renderOnboarding({ initialStep: 'speech', view: fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'unverified', text: 'A key is saved for Deepgram. It has not been checked yet.' } } }) }) }, { setup: { verifySpeech } });
+    const { rerender } = renderOnboarding({ initialStep: 'speech', view: fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'unverified', text: 'A Deepgram key is saved. Press "Check the key" to see that it works.' } } }) }) }, { setup: { verifySpeech } });
     fireEvent.click(screen.getByTestId('verify-speech'));
     expect(screen.getByTestId('setup-item-speech').dataset.state).toBe('checking');
     await act(async () => resolve(refused));
     rerender({ view: refused });
-    expect(screen.getByTestId('setup-item-speech')).toMatchObject({ dataset: { state: 'problem' } });
-    expect(screen.getByTestId('setup-item-speech').textContent).toMatch(/did not accept this key/);
+    expect(screen.getByTestId('setup-item-speech').dataset.state).toBe('problem');
+    expect(screen.getByTestId('setup-item-speech').textContent).toMatch(/^Needs attention Deepgram did not accept this key/);
   });
 
-  it('the mock is labelled as a stand-in and needs no key field', () => {
-    const mock = fakeSetupView({
-      status: fakeSetupStatus({ speech: { provider: 'mock', label: 'Mock', needsKey: false, keyStored: false, verification: null }, items: { speech: { state: 'demo', text: 'Mock: scripted sample captions, not what is actually said.' } } }),
+  it('the demo is labelled "Demo" and needs no key field', () => {
+    const demo = fakeSetupView({
+      status: fakeSetupStatus({ speech: { provider: 'mock', label: 'Demo (no account)', needsKey: false, keyStored: false, verification: null }, items: { speech: { state: 'demo', text: 'Demo mode: prepared sample text, not what is really said.' } } }),
     });
-    renderOnboarding({ initialStep: 'speech', view: mock, settings: settings({ sttProvider: 'mock' }) });
-    expect(screen.getByTestId('setup-item-speech').textContent).toMatch(/^Stand-in Mock: scripted sample captions/);
+    renderOnboarding({ initialStep: 'speech', view: demo, settings: settings({ sttProvider: 'mock' }) });
+    expect(screen.getByTestId('setup-item-speech').textContent).toMatch(/^Demo Demo mode: prepared sample text/);
     expect(screen.queryByTestId('speech-key')).toBeNull();
+    expect(screen.queryByTestId('speech-recommended')).toBeNull();
     expect(screen.getByTestId('onboarding-next').textContent).toBe('Continue');
   });
 });
 
-describe('Onboarding: Claude', () => {
+describe('Onboarding: sound (one test for sound in and out)', () => {
+  const check: SoundCheckState = { running: true, meetingId: 'check', sample: 'speech', sampleText: 'Welcome to Note Taker.', durationMs: 5000, error: null };
+  const running: SessionSnapshot = { ...IDLE_SESSION, status: 'listening', mode: 'live', meetingId: 'check', scenario: 'online', startedAt: 1 };
+  const unproven = fakeSetupView({
+    status: fakeSetupStatus({ systemAudio: { permission: 'granted', heardAt: null }, items: { 'system-audio': { state: 'unverified', text: 'Allowed, but not tested yet. Press "Test sound" to see that sound really arrives.' } } }),
+  });
+  const micResult = (outcome: CaptureTestResult['microphone']['outcome'], view: SetupView = unproven): CaptureTestResult => ({ microphone: { outcome, peak: 0.2 }, systemAudio: null, error: null, view });
+  /** The live state after the check's session produced one English turn. */
+  function liveWithCaption() {
+    const events: AppEvent[] = [
+      { type: 'session.state', session: running },
+      { type: 'turn.started', meetingId: 'check', turn: { id: 't1', meetingId: 'check', speakerKey: 'ch1:0', sourceLang: 'en', startMs: 0, endMs: null, displayLang: 'source' }, speaker: { speakerKey: 'ch1:0', displayName: null, isSelf: false, ordinal: 1 } },
+      { type: 'utterance.final', meetingId: 'check', turnId: 't1', utterance: { id: 'u1', turnId: 't1', startMs: 0, endMs: 900, text: 'Welcome to Note Taker.' } },
+    ];
+    return events.reduce((state, event) => appReducer(state, { kind: 'event', event }), INITIAL_APP_STATE).live;
+  }
+
+  it('one press: asks for a few words, then plays the sentence; the microphone passes only when the user was heard (M4-D-09)', async () => {
+    let finishMic: (result: CaptureTestResult) => void = () => {};
+    const testCapture = vi.fn(() => new Promise<CaptureTestResult>((r) => (finishMic = r)));
+    const soundCheck = vi.fn(async (action: 'start' | 'stop') => (action === 'start' ? check : { ...check, running: false, meetingId: null }));
+    const { rerender, onForgetMeeting } = renderOnboarding({ initialStep: 'permissions', view: unproven }, { setup: { testCapture, soundCheck } });
+    expect(screen.getByTestId('onboarding-permissions').textContent).toMatch(/other people in an online meeting/);
+    const button = screen.getByTestId('test-sound');
+    expect(button.textContent).toBe('Test sound');
+    fireEvent.click(button);
+    expect(testCapture).toHaveBeenCalledWith({ systemAudio: false, speak: true });
+    expect(button.textContent).toBe('Say a few words now…');
+    expect(screen.getByTestId('speak-now').textContent).toMatch(/Please say a few words now/);
+    rerender({ levels: { meetingId: null, hint: null, channels: [{ channel: 0, peak: 0.3, flat: false }] } });
+    expect(screen.getByTestId('level-meter').textContent).toMatch(/Microphone.*sound/);
+
+    await act(async () => finishMic(micResult('captured')));
+    expect(screen.getByTestId('capture-result-microphone').textContent).toBe('Working: Note Taker heard you.');
+    await waitFor(() => expect(soundCheck).toHaveBeenCalledWith('start'));
+    await waitFor(() => expect(button.textContent).toBe('Playing a sentence…'));
+
+    const live = liveWithCaption();
+    rerender({ session: running, live, levels: { meetingId: 'check', hint: null, channels: [{ channel: 0, peak: 0.02, flat: false }, { channel: 1, peak: 0.4, flat: false }] } });
+    expect(screen.getByTestId('level-meter').textContent).toMatch(/This Mac's sound.*sound/);
+    expect(screen.getByTestId('onboarding-permissions').textContent).toMatch(/The sentence that is played: Welcome to Note Taker\./);
+    expect(screen.getByTestId('sound-check-captions').dataset.count).toBe('1');
+
+    // The session ends by itself; the main process has heard the Mac's sound, so the status says ready.
+    rerender({ session: IDLE_SESSION, live, view: fakeSetupView() });
+    expect((await screen.findByTestId('sound-check-result')).textContent).toBe('Captions are working: the sentence was heard and written as text.');
+    expect(screen.getByTestId('setup-item-system-audio').dataset.state).toBe('ready');
+    expect(screen.queryByTestId('capture-result-system-audio')).toBeNull();
+    expect(button.textContent).toBe('Test again');
+    expect(screen.getByTestId('onboarding-next').textContent).toBe('Continue');
+
+    // Leaving the screen throws the check's meeting away.
+    fireEvent.click(screen.getByTestId('onboarding-next'));
+    await waitFor(() => expect(soundCheck).toHaveBeenCalledWith('stop'));
+    await waitFor(() => expect(onForgetMeeting).toHaveBeenCalledWith('check'));
+  });
+
+  it('not heard: says what to check and never "working"; the played sentence is still tested', async () => {
+    const soundCheck = vi.fn(async () => check);
+    renderOnboarding({ initialStep: 'permissions', view: unproven }, { setup: { testCapture: vi.fn(async () => micResult('unheard')), soundCheck } });
+    fireEvent.click(screen.getByTestId('test-sound'));
+    const result = await screen.findByTestId('capture-result-microphone');
+    expect(result.dataset.tone).toBe('warn');
+    expect(result.textContent).toMatch(/did not hear you/);
+    expect(result.textContent).toMatch(/Sound > Input/);
+    expect(result.textContent).not.toMatch(/Working/);
+    await waitFor(() => expect(soundCheck).toHaveBeenCalledWith('start'));
+  });
+
+  it('a refused microphone stops the test there, says where to allow it and opens exactly that pane', async () => {
+    const denied = fakeSetupView({
+      status: fakeSetupStatus({ microphone: 'denied', items: { microphone: { state: 'problem', text: 'Note Taker is not allowed to use the microphone.' } } }),
+    });
+    const soundCheck = vi.fn(async () => check);
+    const { api } = renderOnboarding({ initialStep: 'permissions', view: denied }, { setup: { testCapture: vi.fn(async () => micResult('denied', denied)), soundCheck } });
+    fireEvent.click(screen.getByTestId('test-sound'));
+    const result = await screen.findByTestId('capture-result-microphone');
+    expect(result.textContent).toMatch(/Privacy & Security > Microphone/);
+    expect(soundCheck).not.toHaveBeenCalledWith('start');
+    fireEvent.click(within(result.closest('section')!).getByRole('button', { name: 'Open System Settings' }));
+    expect(api.system.openPrivacySettings).toHaveBeenCalledWith('microphone');
+    expect(screen.getByTestId('test-sound').textContent).toBe('Test sound');
+  });
+
+  it('the sentence was played but no sound of this Mac arrived: never shown as working; likely cause and the way to the pane', async () => {
+    const { api, rerender } = renderOnboarding({ initialStep: 'permissions', view: unproven }, { setup: { testCapture: vi.fn(async () => micResult('captured')), soundCheck: vi.fn(async () => check) } });
+    fireEvent.click(screen.getByTestId('test-sound'));
+    await waitFor(() => expect(screen.getByTestId('test-sound').textContent).toBe('Playing a sentence…'));
+    rerender({ session: running });
+    rerender({ session: IDLE_SESSION });
+    const system = await screen.findByTestId('capture-result-system-audio');
+    expect(system.dataset.tone).toBe('warn');
+    expect(system.textContent).toMatch(/it did not arrive/);
+    expect(system.textContent).toMatch(/System Audio Recording Only/);
+    expect(screen.getByTestId('setup-item-system-audio').dataset.state).toBe('unverified');
+    expect(screen.getByTestId('sound-check-result').textContent).toMatch(/No text appeared/);
+    fireEvent.click(within(system.closest('section')!).getByRole('button', { name: 'Open System Settings' }));
+    expect(api.system.openPrivacySettings).toHaveBeenCalledWith('system-audio');
+    expect(screen.getByTestId('onboarding-next').textContent).toBe('Skip for now');
+  });
+
+  it('M4-D-03: in demo mode nothing claims that live captioning works', async () => {
+    const view = fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'demo', text: 'Demo mode: prepared sample text.' }, claude: { state: 'not-set-up', text: 'Not turned on yet.' } } }) });
+    const { rerender } = renderOnboarding({ initialStep: 'permissions', view }, { setup: { testCapture: vi.fn(async () => micResult('captured', view)), soundCheck: vi.fn(async () => check) } });
+    expect(screen.getByTestId('sound-check-mock').textContent).toMatch(/prepared in advance.*not written from the sound/);
+    fireEvent.click(screen.getByTestId('test-sound'));
+    await waitFor(() => expect(screen.getByTestId('test-sound').textContent).toBe('Playing a sentence…'));
+    const live = liveWithCaption();
+    rerender({ session: running, live });
+    rerender({ session: IDLE_SESSION, live });
+    const result = await screen.findByTestId('sound-check-result');
+    expect(result.textContent).toBe('The sound of this Mac arrives, and text appears. In a real meeting, a speech service writes the text from the sound.');
+    expect(result.textContent).not.toMatch(/captions are working/i);
+    // The text on screen is the sentence that is played, not another conversation.
+    expect(screen.getByTestId('sound-check-captions').textContent).toMatch(/Welcome to Note Taker\./);
+    // Translation is not offered here while it is not turned on.
+    expect(screen.queryByTestId('sound-check-translate')).toBeNull();
+  });
+
+  it('translates the caption with one click when translation is on', async () => {
+    const { api, rerender } = renderOnboarding({ initialStep: 'permissions' }, { setup: { testCapture: vi.fn(async () => micResult('captured', fakeSetupView())), soundCheck: vi.fn(async () => check) } });
+    fireEvent.click(screen.getByTestId('test-sound'));
+    await waitFor(() => expect(screen.getByTestId('test-sound').textContent).toBe('Playing a sentence…'));
+    rerender({ session: running, live: liveWithCaption() });
+    fireEvent.click(screen.getByTestId('sound-check-translate'));
+    expect(api.translation.setDisplayLang).toHaveBeenCalledWith({ meetingId: 'check', turnIds: ['t1'], displayLang: 'preferred', targetLang: 'zh-Hans' });
+  });
+
+  it('with no speech service the sentence cannot become text: says so in plain words and leads to that screen', async () => {
+    const failed: SoundCheckState = { ...check, running: false, meetingId: null, error: { code: 'stt-auth', message: 'No API key is stored for Deepgram Nova-3. Add one in Settings.' } };
+    renderOnboarding({ initialStep: 'permissions' }, { setup: { testCapture: vi.fn(async () => micResult('captured', fakeSetupView())), soundCheck: vi.fn(async () => failed) } });
+    fireEvent.click(screen.getByTestId('test-sound'));
+    const error = await screen.findByTestId('sound-check-error');
+    expect(error.textContent).toMatch(/only appear as text when a speech service is set up/);
+    expect(error.textContent).not.toMatch(/Nova|API key is stored/);
+    fireEvent.click(within(error).getByRole('button', { name: 'Go to Speech service' }));
+    expect(step()).toBe('speech');
+  });
+
+  it('a refused system-audio permission says where to allow it', async () => {
+    const failed: SoundCheckState = { ...check, running: false, meetingId: null, error: { code: 'system-audio-permission', message: 'System audio recording permission is missing.' } };
+    const { api } = renderOnboarding({ initialStep: 'permissions' }, { setup: { testCapture: vi.fn(async () => micResult('captured', fakeSetupView())), soundCheck: vi.fn(async () => failed) } });
+    fireEvent.click(screen.getByTestId('test-sound'));
+    const error = await screen.findByTestId('sound-check-error');
+    expect(error.textContent).toMatch(/Screen & System Audio Recording/);
+    fireEvent.click(within(error).getByRole('button', { name: 'Open System Settings' }));
+    expect(api.system.openPrivacySettings).toHaveBeenCalledWith('system-audio');
+  });
+
+  it('a meeting in progress switches the test off and says why; a refused test command is said in words', async () => {
+    renderOnboarding({ initialStep: 'permissions', session: { ...IDLE_SESSION, status: 'listening', meetingId: 'real' } });
+    expect((screen.getByTestId('test-sound') as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByTestId('onboarding-permissions').textContent).toMatch(/A meeting is running\. Stop it first, then test\./);
+    cleanup();
+    renderOnboarding({ initialStep: 'permissions' }, { setup: { testCapture: vi.fn(async () => Promise.reject(new Error('A session is already running. Stop it first.'))) } });
+    fireEvent.click(screen.getByTestId('test-sound'));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/The test could not run\. A session is already running/);
+  });
+
+  it('"Check again" re-reads the status after a change in System Settings', () => {
+    const { onRefresh } = renderOnboarding({ initialStep: 'permissions' });
+    fireEvent.click(screen.getByRole('button', { name: 'Check again' }));
+    expect(onRefresh).toHaveBeenCalled();
+  });
+});
+
+describe('Onboarding: translation and summaries (the Claude screen)', () => {
   const claudeView = (state: 'ready' | 'unknown' | 'error', code?: 'not-logged-in' | 'no-api-key' | 'invalid-api-key', backend: 'claude-subscription' | 'anthropic-api' = 'claude-subscription'): SetupView =>
     fakeSetupView({
       claudeSignInCommand: "'/Applications/Note Taker.app/Contents/Resources/claude' auth login",
       status: fakeSetupStatus({
         claude: { status: { backend, state, error: code ? { code, message: `Claude: ${code}` } : null, model: 'm' }, lastOkAt: null, fake: false },
-        items: { claude: state === 'ready' ? {} : { state: code === 'invalid-api-key' ? 'problem' : state === 'unknown' ? 'unverified' : 'not-set-up', text: code ? `Claude: ${code}` : 'Not checked yet.' } },
+        items: { claude: state === 'ready' ? {} : { state: code === 'invalid-api-key' ? 'problem' : state === 'unknown' ? 'unverified' : 'not-set-up', text: code ? `Claude: ${code}` : 'Not turned on yet.' } },
       }),
     });
 
-  it('shows which connection is selected and its status', () => {
+  it('says what it is for, what the reader needs and that captions work without it', () => {
     const { api } = renderOnboarding({ initialStep: 'claude', view: claudeView('ready') });
+    const text = screen.getByTestId('onboarding-claude').textContent!;
+    expect(text).toMatch(/Claude, an AI assistant, to translate captions into your language and to write summaries/);
+    expect(text).toMatch(/Captions\s+work without it/);
+    expect(text).toMatch(/a paid Claude plan, or an API key for Claude/);
+    expect(text).not.toMatch(/Claude Code/);
+    expect(screen.getByTestId('claude-choice-claude-subscription').textContent).toMatch(/^Use my Claude subscription/);
     expect((within(screen.getByTestId('claude-choice-claude-subscription')).getByRole('radio') as HTMLInputElement).checked).toBe(true);
-    expect(screen.getByTestId('setup-item-claude').textContent).toBe('Ready Working (Claude subscription).');
     expect(screen.queryByTestId('claude-sign-in')).toBeNull();
     expect(api.llm.test).not.toHaveBeenCalled(); // known to work: no request is spent
+    expect(screen.getByTestId('onboarding-back').textContent).toBe('Back to Ready');
+    expect(screen.queryByTestId('onboarding-next')).toBeNull();
   });
 
   it('a connection not checked in this run is checked once, with one tiny request', async () => {
@@ -374,11 +500,13 @@ describe('Onboarding: Claude', () => {
     expect(api.llm.test).toHaveBeenCalledTimes(1);
   });
 
-  it('not signed in: the exact one-time command for the bundled binary, a copy button and "Check again"; the app runs nothing itself', async () => {
+  it('not signed in: numbered steps a non-technical reader can follow, the exact command with Copy, and "Check again"; the app runs nothing itself', async () => {
     const { api } = renderOnboarding({ initialStep: 'claude', view: claudeView('error', 'not-logged-in') });
     const box = screen.getByTestId('claude-sign-in');
     expect(screen.getByTestId('claude-command').textContent).toBe("'/Applications/Note Taker.app/Contents/Resources/claude' auth login");
-    expect(box.textContent).toMatch(/never sees your password/);
+    expect(within(box).getAllByRole('listitem')).toHaveLength(5);
+    expect(box.textContent).toMatch(/Terminal, an app that is already on every Mac/);
+    expect(box.textContent).toMatch(/never sees your\s+password/);
     expect(api.llm.test).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('copy-claude-command'));
     await waitFor(() => expect(screen.getByTestId('copy-claude-command').textContent).toBe('Copied'));
@@ -408,117 +536,40 @@ describe('Onboarding: Claude', () => {
   });
 });
 
-describe('Onboarding: sound check', () => {
-  const check: SoundCheckState = { running: true, meetingId: 'check', sample: 'speech', sampleText: 'Welcome to Note Taker.', durationMs: 5000, error: null };
-  const running: SessionSnapshot = { ...IDLE_SESSION, status: 'listening', mode: 'live', meetingId: 'check', scenario: 'online', startedAt: 1 };
-  /** The live state after the check's session produced one English turn. */
-  function liveWithCaption() {
-    const events: AppEvent[] = [
-      { type: 'session.state', session: running },
-      { type: 'turn.started', meetingId: 'check', turn: { id: 't1', meetingId: 'check', speakerKey: 'ch1:0', sourceLang: 'en', startMs: 0, endMs: null, displayLang: 'source' }, speaker: { speakerKey: 'ch1:0', displayName: null, isSelf: false, ordinal: 1 } },
-      { type: 'utterance.final', meetingId: 'check', turnId: 't1', utterance: { id: 'u1', turnId: 't1', startMs: 0, endMs: 900, text: 'Welcome to Note Taker.' } },
-    ];
-    return events.reduce((state, event) => appReducer(state, { kind: 'event', event }), INITIAL_APP_STATE).live;
-  }
-
-  it('plays the sample through a real session, shows it captured and captioned, and translates with one click', async () => {
-    const soundCheck = vi.fn(async (action: 'start' | 'stop') => (action === 'start' ? check : { ...check, running: false, meetingId: null }));
-    const { api, rerender, onForgetMeeting } = renderOnboarding({ initialStep: 'sound-check' }, { setup: { soundCheck } });
-    fireEvent.click(screen.getByTestId('sound-check-start'));
-    expect(soundCheck).toHaveBeenCalledWith('start');
-    await waitFor(() => expect(screen.getByTestId('sound-check-start').textContent).toBe('Playing…'));
-
-    const live = liveWithCaption();
-    rerender({ session: running, live, levels: { meetingId: 'check', hint: null, channels: [{ channel: 0, peak: 0.02, flat: false }, { channel: 1, peak: 0.4, flat: false }] } });
-    expect(screen.getByTestId('level-meter').textContent).toMatch(/This Mac's sound.*sound/);
-    expect(screen.getByTestId('onboarding-sound-check').textContent).toMatch(/The sample says: Welcome to Note Taker\./);
-    const captions = screen.getByTestId('sound-check-captions');
-    expect(captions.dataset.count).toBe('1');
-    expect(captions.textContent).toMatch(/Welcome to Note Taker\./);
-
-    fireEvent.click(screen.getByTestId('sound-check-translate'));
-    expect(api.translation.setDisplayLang).toHaveBeenCalledWith({ meetingId: 'check', turnIds: ['t1'], displayLang: 'preferred', targetLang: 'zh-Hans' });
-
-    // The session ends by itself: the captions stay, the result is said, the step counts as done.
-    rerender({ session: IDLE_SESSION, live });
-    expect((await screen.findByTestId('sound-check-result')).textContent).toBe('Captions are working.');
-    expect(screen.getByTestId('onboarding-next').textContent).toBe('Continue');
-    expect(screen.getByTestId('sound-check-start').textContent).toBe('Play it again');
-
-    // Leaving the step throws the check's meeting away.
-    fireEvent.click(screen.getByTestId('onboarding-next'));
-    await waitFor(() => expect(soundCheck).toHaveBeenCalledWith('stop'));
-    await waitFor(() => expect(onForgetMeeting).toHaveBeenCalledWith('check'));
-  });
-
-  it('mock speech and a missing Claude are valid outcomes, clearly labelled', async () => {
+describe('Onboarding: ready', () => {
+  it('says what is ready, what is in demo mode and what is still to do; translation is offered apart, not listed as missing', () => {
     const view = fakeSetupView({
-      status: fakeSetupStatus({ items: { speech: { state: 'demo', text: 'Mock: scripted sample captions.' }, claude: { state: 'not-set-up', text: 'Claude is not signed in on this Mac.' } } }),
-    });
-    const { rerender } = renderOnboarding({ initialStep: 'sound-check', view }, { setup: { soundCheck: vi.fn(async () => check) } });
-    expect(screen.getByTestId('sound-check-mock').textContent).toMatch(/sample text, not the sentence you hear/);
-    expect(screen.getByTestId('onboarding-sound-check').textContent).toMatch(/Claude is not set up or not checked yet/);
-    fireEvent.click(screen.getByTestId('sound-check-start'));
-    await waitFor(() => expect(screen.getByTestId('sound-check-start').textContent).toBe('Playing…'));
-    const live = liveWithCaption();
-    rerender({ session: running, live });
-    rerender({ session: IDLE_SESSION, live });
-    expect((await screen.findByTestId('sound-check-result')).textContent).toMatch(/With a real speech service they will be the words that are spoken/);
-  });
-
-  it('no captions: says so and points at the two steps that decide it', async () => {
-    const { rerender } = renderOnboarding({ initialStep: 'sound-check' }, { setup: { soundCheck: vi.fn(async () => check) } });
-    fireEvent.click(screen.getByTestId('sound-check-start'));
-    await waitFor(() => expect(screen.getByTestId('sound-check-start').textContent).toBe('Playing…'));
-    rerender({ session: running, levels: { meetingId: 'check', hint: null, channels: [{ channel: 0, peak: 0.02, flat: false }, { channel: 1, peak: 0, flat: true }] } });
-    expect(screen.getByTestId('onboarding-sound-check').textContent).toMatch(/No sound from this Mac is arriving/);
-    rerender({ session: IDLE_SESSION });
-    const result = await screen.findByTestId('sound-check-result');
-    expect(result.dataset.tone).toBe('warn');
-    expect(result.textContent).toMatch(/No captions arrived/);
-    expect(screen.getByTestId('onboarding-next').textContent).toBe('Skip for now');
-  });
-
-  it('a start that fails on a permission says why and leads to the step that fixes it', async () => {
-    const failed: SoundCheckState = { ...check, running: false, meetingId: null, error: { code: 'system-audio-permission', message: 'System audio recording permission is missing.' } };
-    renderOnboarding({ initialStep: 'sound-check' }, { setup: { soundCheck: vi.fn(async () => failed) } });
-    fireEvent.click(screen.getByTestId('sound-check-start'));
-    const error = await screen.findByTestId('sound-check-error');
-    expect(error.textContent).toMatch(/System audio recording permission is missing/);
-    fireEvent.click(within(error).getByRole('button', { name: 'Go to Microphone and sound' }));
-    expect(step()).toBe('permissions');
-  });
-
-  it('cannot start while a meeting runs', () => {
-    renderOnboarding({ initialStep: 'sound-check', session: { ...IDLE_SESSION, status: 'listening', meetingId: 'real' } });
-    expect((screen.getByTestId('sound-check-start') as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByTestId('onboarding-sound-check').textContent).toMatch(/A meeting is running\. Stop it first\./);
-  });
-});
-
-describe('Onboarding: done', () => {
-  it('says what is ready, what runs on a stand-in and what is not ready, with the way to each', () => {
-    const view = fakeSetupView({
-      status: fakeSetupStatus({ items: { speech: { state: 'demo', text: 'Mock captions.' }, claude: { state: 'not-set-up', text: 'Claude is not signed in on this Mac.' } } }),
+      status: fakeSetupStatus({ items: { speech: { state: 'demo', text: 'Demo mode: prepared sample text.' }, claude: { state: 'not-set-up', text: 'Not turned on yet: this Mac is not signed in to Claude.' }, 'system-audio': { state: 'unverified', text: 'Not tested yet.' } } }),
     });
     const { onFinish } = renderOnboarding({ initialStep: 'done', view });
     expect(screen.getByTestId('done-title').textContent).toBe('Ready to start');
-    expect(within(screen.getByTestId('done-ready')).getAllByRole('listitem').map((li) => li.querySelector('strong')!.textContent)).toEqual(['Audio capture', 'Microphone', 'System audio']);
-    expect(screen.getByTestId('done-stand-ins').textContent).toMatch(/Speech service.*Mock captions/);
-    const missing = screen.getByTestId('done-not-ready');
-    expect(missing.textContent).toMatch(/Claude.*not signed in/);
+    // "Audio capture" is not something a user can act on: it is not listed.
+    expect(within(screen.getByTestId('done-ready')).getAllByRole('listitem').map((li) => li.querySelector('strong')!.textContent)).toEqual(['Microphone']);
+    expect(screen.getByTestId('done-stand-ins').textContent).toMatch(/Speech service.*Demo.*Demo mode/);
+    const todo = screen.getByTestId('done-not-ready');
+    expect(within(todo).getAllByRole('listitem').map((li) => li.querySelector('strong')!.textContent)).toEqual(['Sound from this Mac']);
     fireEvent.click(screen.getByTestId('onboarding-start'));
     expect(onFinish).toHaveBeenCalledWith(true);
     fireEvent.click(screen.getByTestId('onboarding-finish'));
     expect(onFinish).toHaveBeenLastCalledWith(false);
-    fireEvent.click(within(missing).getByRole('button', { name: 'Set up' }));
+    const translation = screen.getByTestId('done-translation');
+    expect(translation.textContent).toMatch(/Not turned on yet/);
+    fireEvent.click(within(translation).getByRole('button', { name: 'Turn on translation and summaries' }));
     expect(step()).toBe('claude');
+    fireEvent.click(screen.getByTestId('onboarding-back'));
+    expect(step()).toBe('done');
+  });
+
+  it('with translation on, nothing more is asked about it', () => {
+    renderOnboarding({ initialStep: 'done' });
+    expect(screen.getByTestId('done-title').textContent).toBe('You are ready');
+    expect(screen.getByTestId('done-translation').dataset.state).toBe('ready');
+    expect(screen.queryByTestId('open-translation')).toBeNull();
   });
 
   it('mentions the glossary as something optional for later, with a link, not as a step', () => {
     const onOpenGlossary = vi.fn();
     renderOnboarding({ initialStep: 'done', onOpenGlossary });
-    expect(within(screen.getByRole('navigation', { name: 'Setup steps' })).getAllByRole('button')).toHaveLength(7);
     expect(screen.getByRole('navigation', { name: 'Setup steps' }).textContent).not.toMatch(/glossary/i);
     const note = screen.getByTestId('onboarding-glossary');
     expect(note.textContent).toMatch(/^Optional, for later/);
@@ -529,11 +580,8 @@ describe('Onboarding: done', () => {
     expect(screen.queryByTestId('onboarding-glossary')).toBeNull();
   });
 
-  it('"Everything is ready" only when every item is proven; Start is offered even when something blocks it', () => {
-    renderOnboarding({ initialStep: 'done' });
-    expect(screen.getByTestId('done-title').textContent).toBe('Everything is ready');
-    cleanup();
-    renderOnboarding({ initialStep: 'done', view: fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'not-set-up', text: 'No key is saved for Deepgram.' } } }) }) });
+  it('Start is offered even when something blocks it', () => {
+    renderOnboarding({ initialStep: 'done', view: fakeSetupView({ status: fakeSetupStatus({ items: { speech: { state: 'not-set-up', text: 'No Deepgram key is saved yet. Captions need one.' } } }) }) });
     expect(screen.getByTestId('done-title').textContent).toBe('Almost there');
     expect(screen.getByTestId('onboarding-done').textContent).toMatch(/You can press Start anyway/);
     expect((screen.getByTestId('onboarding-start') as HTMLButtonElement).disabled).toBe(false);
@@ -544,7 +592,7 @@ describe('App: when setup shows', () => {
   const fresh = fakeSetupView({
     autoShow: true,
     onboarding: { step: 'welcome', finishedAt: null, closedAt: null },
-    status: fakeSetupStatus({ items: { speech: { state: 'not-set-up', text: 'No key is saved for Deepgram.' } } }),
+    status: fakeSetupStatus({ items: { speech: { state: 'not-set-up', text: 'No Deepgram key is saved yet. Captions need one.' } } }),
   });
   const mount = (view: SetupView, overrides: Parameters<typeof fakeApi>[0] = {}) => {
     const fake = fakeApi(overrides, view);
@@ -611,16 +659,41 @@ describe('App: when setup shows', () => {
     expect(screen.queryByTestId('onboarding')).toBeNull();
   });
 
-  it('a failed Start links to the setup step that fixes it', async () => {
-    const error: SessionSnapshot = { ...IDLE_SESSION, status: 'error', mode: 'live', error: { code: 'stt-auth', message: 'No API key is stored for Deepgram Nova-3.' } };
+  it('M4-D-06: a Start with no key says a key is needed and leads to the speech screen; it never says a key was refused', async () => {
+    const error: SessionSnapshot = { ...IDLE_SESSION, status: 'error', mode: 'live', error: { code: 'stt-auth', message: 'No API key is stored for Deepgram Nova-3. Add one in Settings.' } };
     const fake = fakeApi({}, fakeSetupView(), error);
     render(
       <ApiProvider value={fake.api}>
         <App />
       </ApiProvider>,
     );
-    fireEvent.click(await screen.findByTestId('error-open-setup'));
+    const banner = await screen.findByTestId('session-error');
+    expect(within(banner).getByRole('heading').textContent).toBe('Captions need a speech service');
+    expect(banner.textContent).toMatch(/no key for one is saved yet/);
+    expect(banner.textContent).not.toMatch(/did not accept|Nova/);
+    const button = within(banner).getByTestId('error-open-setup');
+    expect(button.textContent).toBe('Set up a speech service');
+    fireEvent.click(button);
     expect(screen.getByTestId('onboarding').dataset.step).toBe('speech');
+  });
+
+  it('a key that the service refused is still said as refused', () => {
+    const props = { onRetry: () => {}, onOpenSettings: () => {}, onOpenPrivacy: () => {}, onDismiss: () => {}, onOpenSetup: () => {} };
+    render(<ErrorBanner error={{ code: 'stt-auth', message: 'Deepgram: connection rejected with HTTP 401 (the API key was not accepted)' }} setupStep="speech" {...props} />);
+    expect(screen.getByRole('heading').textContent).toBe('The speech service did not accept the API key');
+    expect(screen.getByTestId('error-open-setup').textContent).toBe('Check setup');
+    expect(isMissingKey({ code: 'stt-auth', message: 'No API key is stored for Soniox. Add one in Settings.' })).toBe(true);
+    expect(isMissingKey({ code: 'stt-failed', message: 'No API key is stored' })).toBe(false);
+    expect(errorCopy({ code: 'stt-auth', message: 'No API key is stored for X.' })).toBe(MISSING_KEY_COPY);
+  });
+
+  it('after setup, with captions possible, the start screen quietly offers to turn on translation and summaries', async () => {
+    const view = fakeSetupView({ status: fakeSetupStatus({ items: { claude: { state: 'not-set-up', text: 'Not turned on yet.' } } }) });
+    mount(view);
+    const offer = await screen.findByTestId('translation-off');
+    expect(offer.textContent).toMatch(/Translation and summaries are not turned on yet/);
+    fireEvent.click(within(offer).getByRole('button', { name: 'Turn on' }));
+    expect(screen.getByTestId('onboarding').dataset.step).toBe('claude');
   });
 
   it('during a session: the level meter sits next to the listening indicator, and a silent input shows a hint outside the captions', async () => {
@@ -659,11 +732,13 @@ describe('SetupSummary (Settings)', () => {
     const view = fakeSetupView({ status: fakeSetupStatus({ items: { 'system-audio': { state: 'unverified', text: 'Not confirmed yet.' }, speech: { state: 'demo', text: 'Mock captions.' } } }) });
     render(<SetupSummary view={view} onOpenSetup={onOpenSetup} />);
     const rows = within(screen.getByTestId('setup-summary')).getAllByRole('listitem');
-    expect(rows.map((li) => li.dataset.state)).toEqual(['ready', 'ready', 'unverified', 'demo', 'ready']);
+    // "Audio capture" is not listed while it works.
+    expect(rows.map((li) => li.querySelector('strong')!.textContent)).toEqual(['Microphone', 'Sound from this Mac', 'Speech service', 'Translation and summaries']);
+    expect(rows.map((li) => li.dataset.state)).toEqual(['ready', 'unverified', 'demo', 'ready']);
     expect(within(rows[0]!).queryByRole('button')).toBeNull();
-    fireEvent.click(within(rows[2]!).getByRole('button', { name: 'Set up' }));
+    fireEvent.click(within(rows[1]!).getByRole('button', { name: 'Set up' }));
     expect(onOpenSetup).toHaveBeenCalledWith('permissions');
-    fireEvent.click(within(rows[3]!).getByRole('button', { name: 'Change' }));
+    fireEvent.click(within(rows[2]!).getByRole('button', { name: 'Change' }));
     expect(onOpenSetup).toHaveBeenLastCalledWith('speech');
     fireEvent.click(screen.getByTestId('setup-again'));
     expect(onOpenSetup).toHaveBeenLastCalledWith('restart');

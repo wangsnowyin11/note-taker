@@ -3,6 +3,7 @@
  * line per item, with the way back into guided setup.
  */
 import type { OnboardingStepId, SetupView } from '@shared/index';
+import { visibleItems } from '../state/onboarding';
 import { ItemStatus } from './onboarding/steps';
 
 type Props = {
@@ -21,13 +22,13 @@ export function SetupSummary({ view, onOpenSetup }: Props): React.JSX.Element {
       ) : (
         <>
           <ul className="setup-summary-list">
-            {view.status.items.map((item) => (
+            {visibleItems(view.status).map((item) => (
               <li key={item.id} data-state={item.state}>
                 <strong>{item.label}</strong>
                 <ItemStatus item={item} />
                 {item.state !== 'ready' && (
                   <button type="button" className="link-button" onClick={() => onOpenSetup(item.step)}>
-                    {item.state === 'demo' ? 'Change' : 'Set up'}
+                    {item.state === 'demo' ? 'Change' : item.id === 'claude' ? 'Turn on' : 'Set up'}
                   </button>
                 )}
               </li>

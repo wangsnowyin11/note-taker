@@ -1,5 +1,5 @@
 import type { OnboardingStepId, PrivacyPaneId, SessionError } from '@shared/index';
-import { errorCopy, type ErrorAction } from '../lib/errors';
+import { errorCopy, isMissingKey, type ErrorAction } from '../lib/errors';
 import { stripTransport } from '../lib/failures';
 
 type Props = {
@@ -30,7 +30,9 @@ export function ErrorBanner({ error, onRetry, onOpenSettings, onOpenPrivacy, onD
     'open-microphone-privacy': () => onOpenPrivacy('microphone'),
     'open-system-audio-privacy': () => onOpenPrivacy('system-audio'),
   };
-  const detail = stripTransport(error.message);
+  // A missing key is fully said by the text above; the raw message would only repeat it in technical words.
+  const missingKey = isMissingKey(error);
+  const detail = missingKey ? '' : stripTransport(error.message);
   return (
     <section className="error-banner" role="alert" data-testid="session-error" data-error-code={error.code}>
       <div className="error-body">
@@ -50,13 +52,19 @@ export function ErrorBanner({ error, onRetry, onOpenSettings, onOpenPrivacy, onD
         )}
       </div>
       <div className="error-actions">
+        {/* M4-D-06: with no key at all, the way forward is the setup step that gets one: it comes first. */}
+        {missingKey && setupStep && onOpenSetup && (
+          <button type="button" className="button button-primary" data-testid="error-open-setup" onClick={() => onOpenSetup(setupStep)}>
+            Set up a speech service
+          </button>
+        )}
         {copy.actions.map((action, i) => (
-          <button key={action} type="button" className={`button ${i === 0 ? 'button-primary' : ''}`} onClick={run[action]}>
+          <button key={action} type="button" className={`button ${i === 0 && !(missingKey && setupStep && onOpenSetup) ? 'button-primary' : ''}`} onClick={run[action]}>
             {ACTION_LABEL[action]}
           </button>
         ))}
         {/* M4-A: guided setup shows what is missing and tests it. */}
-        {setupStep && onOpenSetup && (
+        {!missingKey && setupStep && onOpenSetup && (
           <button type="button" className="button" data-testid="error-open-setup" onClick={() => onOpenSetup(setupStep)}>
             Check setup
           </button>

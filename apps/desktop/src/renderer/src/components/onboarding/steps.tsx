@@ -1,14 +1,21 @@
-/** The steps of guided setup (M4-A). Each renders what `SetupStatus` says and offers the one action that moves it forward. */
+/**
+ * The screens of guided setup (M4-A). Each shows what `SetupStatus` says and
+ * offers the one action that moves it forward.
+ *
+ * The words are written for a reader who is not technical and whose first
+ * language is not English: short sentences, everyday words, no product or model
+ * names that the reader does not need to act.
+ */
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   LLM_BACKEND_IDS,
-  LLM_BACKENDS,
   PROVIDER_KEY_ANTHROPIC,
   sameLang,
   STT_PROVIDER_IDS,
   STT_PROVIDERS,
   sttProviderKeyId,
   type ChannelLevel,
+  type LlmBackendId,
   type OnboardingStepId,
   type PrivacyPaneId,
   type ProviderKeyId,
@@ -19,6 +26,7 @@ import {
   type SetupView,
   type Speaker,
   type SpeakerKey,
+  type SttProviderId,
 } from '@shared/index';
 import { useApi } from '../../api';
 import { AssistantContext } from '../../lib/assistantContext';
@@ -31,7 +39,7 @@ import { TurnRow } from '../TurnRow';
 const BADGE_CLASS: Record<SetupItem['state'], string> = {
   ready: 'badge badge-ok',
   demo: 'badge',
-  unverified: 'badge',
+  unverified: 'badge badge-warn',
   'not-set-up': 'badge badge-warn',
   problem: 'badge badge-warn',
 };
@@ -44,7 +52,7 @@ export function StateBadge({ state }: { state: SetupItem['state'] }): React.JSX.
   );
 }
 
-/** One line of the status: what it is, its state, and the sentence the main process wrote about it. */
+/** One line of the status: its state, and the sentence the main process wrote about it. */
 export function ItemStatus({ item }: { item: SetupItem }): React.JSX.Element {
   return (
     <p className="setup-status" data-testid={`setup-item-${item.id}`} data-state={item.state} role="status">
@@ -57,176 +65,58 @@ function Loading(): React.JSX.Element {
   return <p className="muted">Checking…</p>;
 }
 
-/* ---------------------------------------------------------------- welcome */
+/* ------------------------------------------------- welcome and languages */
 
-/** PRD 7, in plain words: where audio and text go, what stays here, and who may need to be told. */
+/** PRD 7, in plain words: where sound and text go, what stays here, and who may need to be told. */
 export const PRIVACY_POINTS: readonly string[] = [
-  'While you listen to a meeting, its audio is sent to the speech service you choose, which turns it into text.',
-  'When you ask for a translation, a summary, an explanation or notes, the text of the meeting is sent to Claude.',
-  'Transcripts and notes are stored on this Mac only. You can delete a meeting and everything that belongs to it in one step.',
-  'The audio itself is not kept. It is saved on this Mac only if you turn on "Keep raw audio" in Settings.',
-  "Depending on your company's policy and the law where you are, you may need to tell the other people that the meeting is being transcribed.",
+  'Meeting sound goes to the speech service you choose, which turns it into text.',
+  'When you ask for a translation or a summary, the text goes to Claude.',
+  'Your meeting texts and notes stay on this Mac.',
+  'The sound itself is not kept, unless you turn that on in Settings.',
+  'You may need to tell the other people that the meeting is being written down.',
 ];
 
-export function WelcomeStep(): React.JSX.Element {
+export function WelcomeStep({ settings, onChange }: { settings: SettingsData | null; onChange: (patch: SettingsPatch) => Promise<void> }): React.JSX.Element {
+  const ids = { preferred: useId(), source: useId() };
+  const apply = (patch: SettingsPatch): void => void onChange(patch).catch(() => undefined);
   return (
     <>
       <h2>Welcome</h2>
       <p className="onboarding-lead">
-        Note Taker shows live captions of a meeting, translates them into your language when you ask, and keeps notes. Setting it up takes about two
-        minutes. You can skip any step and come back to it later from Settings.
+        Note Taker writes down what is said in a meeting while people speak, and translates it when you ask. Setup takes about two minutes.
       </p>
+      {settings && (
+        <>
+          <div className="field">
+            <label htmlFor={ids.preferred}>My language</label>
+            <select id={ids.preferred} value={settings.settings.preferredLang} onChange={(e) => apply({ preferredLang: e.target.value })}>
+              {withCurrent(PREFERRED_LANG_CHOICES, settings.settings.preferredLang).map((code) => (
+                <option key={code} value={code} lang={code}>
+                  {langLabel(code)}
+                </option>
+              ))}
+            </select>
+            <p className="field-help">Translations and summaries are written in this language.</p>
+          </div>
+          <div className="field">
+            <label htmlFor={ids.source}>Meeting language</label>
+            <select id={ids.source} value={settings.settings.meetingSourceLang} onChange={(e) => apply({ meetingSourceLang: e.target.value })}>
+              {withCurrent(SOURCE_LANG_CHOICES, settings.settings.meetingSourceLang).map((code) => (
+                <option key={code} value={code}>
+                  {langLabel(code)}
+                </option>
+              ))}
+            </select>
+            <p className="field-help">The language spoken in your meetings.</p>
+          </div>
+        </>
+      )}
       <h3>What happens to what is said</h3>
       <ul className="onboarding-list" data-testid="privacy-statement">
         {PRIVACY_POINTS.map((point) => (
           <li key={point}>{point}</li>
         ))}
       </ul>
-    </>
-  );
-}
-
-/* --------------------------------------------------------------- language */
-
-export function LanguageStep({ settings, onChange }: { settings: SettingsData | null; onChange: (patch: SettingsPatch) => Promise<void> }): React.JSX.Element {
-  const ids = { preferred: useId(), source: useId() };
-  if (!settings) return <Loading />;
-  const apply = (patch: SettingsPatch): void => void onChange(patch).catch(() => undefined);
-  return (
-    <>
-      <h2>Languages</h2>
-      <div className="field">
-        <label htmlFor={ids.preferred}>My language</label>
-        <select id={ids.preferred} value={settings.settings.preferredLang} onChange={(e) => apply({ preferredLang: e.target.value })}>
-          {withCurrent(PREFERRED_LANG_CHOICES, settings.settings.preferredLang).map((code) => (
-            <option key={code} value={code} lang={code}>
-              {langLabel(code)}
-            </option>
-          ))}
-        </select>
-        <p className="field-help">The language you read most easily. Translations, summaries and notes are written in it.</p>
-      </div>
-      <div className="field">
-        <label htmlFor={ids.source}>Meeting language</label>
-        <select id={ids.source} value={settings.settings.meetingSourceLang} onChange={(e) => apply({ meetingSourceLang: e.target.value })}>
-          {withCurrent(SOURCE_LANG_CHOICES, settings.settings.meetingSourceLang).map((code) => (
-            <option key={code} value={code}>
-              {langLabel(code)}
-            </option>
-          ))}
-        </select>
-        <p className="field-help">The language spoken in your meetings. More languages will be added later.</p>
-      </div>
-    </>
-  );
-}
-
-/* ------------------------------------------------------------ permissions */
-
-type PermissionsProps = {
-  status: SetupStatus | null;
-  capture: OnboardingUi['capture'];
-  /** Levels of the running test; null otherwise. */
-  levels: ChannelLevel[] | null;
-  sessionActive: boolean;
-  onTest: (what: 'microphone' | 'system-audio') => void;
-  onRecheck: () => void;
-};
-
-export function PermissionsStep({ status, capture, levels, sessionActive, onTest, onRecheck }: PermissionsProps): React.JSX.Element {
-  const api = useApi();
-  const [settingsError, setSettingsError] = useState<string | null>(null);
-  if (!status) return <Loading />;
-  const openPane = (pane: PrivacyPaneId): void => {
-    setSettingsError(null);
-    api.system.openPrivacySettings(pane).catch(() => setSettingsError('System Settings could not be opened from here. Open it yourself and go to Privacy & Security.'));
-  };
-  const captureItem = itemOf(status, 'capture');
-  const mic = itemOf(status, 'microphone');
-  const system = itemOf(status, 'system-audio');
-  const result = capture.result;
-  const micCopy = result ? captureCopy('microphone', result.microphone.outcome, status.microphone, result.error?.message) : null;
-  const systemCopy = result?.systemAudio ? captureCopy('system-audio', result.systemAudio.outcome, status.systemAudio.permission, result.error?.message) : null;
-  const cannotTest = capture.running !== null || sessionActive || captureItem.state === 'problem';
-  const testLabel = (state: SetupItem['state'], running: boolean, tone: boolean): string =>
-    running ? (tone ? 'Testing… a short tone plays' : 'Testing…') : state === 'not-set-up' ? 'Allow and test' : 'Test';
-
-  return (
-    <>
-      <h2>Microphone and sound</h2>
-      <p className="onboarding-lead">
-        Note Taker needs to hear the meeting. Your Mac asks for permission the first time; choose Allow. Each test below listens for a moment and shows
-        what actually arrived.
-      </p>
-      {captureItem.state !== 'ready' && <ItemStatus item={captureItem} />}
-      {sessionActive && <p className="muted">A meeting is running, so the tests are switched off until it is stopped.</p>}
-
-      <section className="setup-card" data-item="microphone" data-state={mic.state}>
-        <h3>Microphone</h3>
-        <p>Captions of what you say, and of everyone in the room with you, come from the microphone.</p>
-        <ItemStatus item={mic} />
-        {micCopy && (
-          <p className="setup-result" data-tone={micCopy.tone} data-testid="capture-result-microphone" role="status">
-            {micCopy.text}
-          </p>
-        )}
-        <div className="setup-actions">
-          <button type="button" className="button" data-testid="test-microphone" disabled={cannotTest} onClick={() => onTest('microphone')}>
-            {testLabel(mic.state, capture.running === 'microphone', false)}
-          </button>
-          {(mic.state === 'problem' || micCopy?.openSettings) && (
-            <button type="button" className="button" onClick={() => openPane('microphone')}>
-              Open System Settings
-            </button>
-          )}
-        </div>
-      </section>
-
-      <section className="setup-card" data-item="system-audio" data-state={system.state}>
-        <h3>Sound from this Mac</h3>
-        <p>
-          In an online meeting the other people's voices come out of this Mac. Note Taker listens to that sound directly, so it also works when you wear
-          headphones. Your Mac calls this "System Audio Recording"; your screen is not recorded.
-        </p>
-        <ItemStatus item={system} />
-        {systemCopy && (
-          <p className="setup-result" data-tone={systemCopy.tone} data-testid="capture-result-system-audio" role="status">
-            {systemCopy.text}
-          </p>
-        )}
-        <div className="setup-actions">
-          <button type="button" className="button" data-testid="test-system-audio" disabled={cannotTest} onClick={() => onTest('system-audio')}>
-            {testLabel(system.state, capture.running === 'system-audio', true)}
-          </button>
-          {(system.state === 'problem' || systemCopy?.openSettings) && (
-            <button type="button" className="button" onClick={() => openPane('system-audio')}>
-              Open System Settings
-            </button>
-          )}
-        </div>
-        <p className="field-help">The test plays a short tone through your speakers or headphones and checks that it arrives.</p>
-      </section>
-
-      {/* Reserved height: the meter appearing during a test moves nothing. */}
-      <div className="setup-meter" aria-live="off">
-        {capture.running !== null && <LevelMeter channels={levels} variant="labelled" />}
-      </div>
-      {capture.error && (
-        <p className="form-error" role="alert">
-          {capture.error}
-        </p>
-      )}
-      {settingsError && (
-        <p className="form-error" role="alert">
-          {settingsError}
-        </p>
-      )}
-      <p className="field-help">
-        Changed something in System Settings?{' '}
-        <button type="button" className="link-button" onClick={onRecheck}>
-          Check again
-        </button>
-      </p>
     </>
   );
 }
@@ -266,7 +156,7 @@ function KeyForm(props: { label: string; isSet: boolean; disabled: boolean; subm
           type="password"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
-          placeholder={props.isSet ? 'Paste a new key to replace the saved one' : 'Paste the key'}
+          placeholder={props.isSet ? 'Paste a new key to replace the saved one' : 'Paste the key here'}
           autoComplete="off"
           spellCheck={false}
           disabled={props.disabled || busy}
@@ -280,12 +170,17 @@ function KeyForm(props: { label: string; isSet: boolean; disabled: boolean; subm
           {error}
         </p>
       )}
-      <p className="field-help">Stored encrypted on this Mac. A saved key is never shown again.</p>
+      <p className="field-help">Kept on this Mac. Never shown again after you save it.</p>
     </form>
   );
 }
 
 /* ----------------------------------------------------------------- speech */
+
+/** The one service setup recommends: the app's default, and the only one used in real meetings so far. */
+export const RECOMMENDED_PROVIDER: SttProviderId = 'deepgram';
+/** Where a new user gets an account and a key, and where the current prices are. Opened in the browser. */
+export const RECOMMENDED_LINKS = { signUp: 'https://console.deepgram.com/signup', pricing: 'https://deepgram.com/pricing' } as const;
 
 type SpeechProps = {
   status: SetupStatus | null;
@@ -299,34 +194,64 @@ export function SpeechStep({ status, settings, speech, onChange, onVerify }: Spe
   if (!status || !settings) return <Loading />;
   const current = settings.settings.sttProvider;
   // A development override can make the app use another service than the one chosen here; the status names the real one.
-  const overridden = status.speech.provider !== current;
+  const used = status.speech.provider;
   const item = itemOf(status, 'speech');
-  const info = STT_PROVIDERS[status.speech.provider];
-  const keyId: ProviderKeyId = sttProviderKeyId(status.speech.provider);
+  const info = STT_PROVIDERS[used];
+  const keyId: ProviderKeyId = sttProviderKeyId(used);
+  const others = STT_PROVIDER_IDS.filter((id) => STT_PROVIDERS[id].needsKey && id !== RECOMMENDED_PROVIDER);
+  const demo = STT_PROVIDER_IDS.find((id) => !STT_PROVIDERS[id].needsKey);
+  const choose = (id: SttProviderId): void => void onChange({ sttProvider: id }).catch(() => undefined);
+  const radio = (id: SttProviderId, title: string, help: string): React.JSX.Element => (
+    <label key={id} className="choice" data-testid={`speech-choice-${id}`}>
+      <input type="radio" name="stt-provider" value={id} checked={current === id} onChange={() => choose(id)} />
+      <span className="choice-text">
+        <strong>{title}</strong>
+        <span className="field-help">{help}</span>
+      </span>
+    </label>
+  );
+  const recommended = STT_PROVIDERS[RECOMMENDED_PROVIDER];
+
   return (
     <>
       <h2>Speech service</h2>
       <p className="onboarding-lead">
-        A speech service turns the meeting's audio into captions. It needs an account with that service and its API key. To look around first, choose
-        "Try without an account".
+        A speech service turns the sound of the meeting into captions. It is a separate company, and you need your own account with it.
       </p>
       <fieldset className="choice-list" aria-label="Speech service">
-        {STT_PROVIDER_IDS.map((id) => {
-          const provider = STT_PROVIDERS[id];
-          return (
-            <label key={id} className="choice" data-testid={`speech-choice-${id}`}>
-              <input type="radio" name="stt-provider" value={id} checked={current === id} onChange={() => void onChange({ sttProvider: id }).catch(() => undefined)} />
-              <span className="choice-text">
-                <strong>{provider.needsKey ? provider.label : 'Try without an account'}</strong>
-                <span className="field-help">
-                  {provider.needsKey ? provider.description : 'Shows scripted sample captions instead of what is really said. Sends no audio anywhere. Good for a first look; not for a real meeting.'}
-                </span>
-              </span>
-            </label>
-          );
-        })}
+        {radio(RECOMMENDED_PROVIDER, `${recommended.label} (recommended)`, 'The service Note Taker has been used with in real meetings.')}
+        {demo && radio(demo, 'Try without an account (demo)', 'Shows prepared sample text, not what is really said. For a first look only.')}
+        <details className="choice-more" open={others.includes(current)} data-testid="speech-other-services">
+          <summary>Other services</summary>
+          {others.map((id) => radio(id, STT_PROVIDERS[id].label, 'Not yet used with Note Taker in a real meeting. Needs an API key from this service.'))}
+        </details>
       </fieldset>
-      {overridden && <p className="muted">This run uses {info.label} whatever is chosen here (development setting).</p>}
+      {used !== current && <p className="muted">This run uses {info.label} whatever is chosen here (development setting).</p>}
+
+      {used === RECOMMENDED_PROVIDER && (
+        <section className="setup-card" data-testid="speech-recommended">
+          <h3>Get your {recommended.label} key</h3>
+          <ol className="onboarding-list">
+            <li>
+              Create an account:{' '}
+              <a className="button" href={RECOMMENDED_LINKS.signUp} target="_blank" rel="noreferrer" data-testid="speech-sign-up">
+                Open the {recommended.label} sign-up page
+              </a>
+            </li>
+            <li>
+              There, create an "API key": a long code, like a password, that lets Note Taker use your account. Copy it.
+            </li>
+            <li>Paste it below and press "Save and check".</li>
+          </ol>
+          <p className="field-help" data-testid="speech-cost">
+            Cost: {recommended.label} offers free starting credit. After that you pay {recommended.label} for what you use.{' '}
+            <a href={RECOMMENDED_LINKS.pricing} target="_blank" rel="noreferrer">
+              See their pricing page
+            </a>
+            .
+          </p>
+        </section>
+      )}
 
       {info.needsKey && (
         <KeyForm
@@ -343,13 +268,13 @@ export function SpeechStep({ status, settings, speech, onChange, onVerify }: Spe
       )}
       {!settings.secureStorageAvailable && (
         <p className="form-error" role="alert">
-          This system offers no secure storage, so keys cannot be saved.
+          This Mac offers no safe place to keep keys, so a key cannot be saved.
         </p>
       )}
       <div className="setup-line">
         {speech.checking ? (
           <p className="setup-status" role="status" data-testid="setup-item-speech" data-state="checking">
-            <span className="badge">Checking…</span> <span>Connecting to {info.label} with the saved key.</span>
+            <span className="badge">Checking…</span> <span>Asking {info.label} whether the key works.</span>
           </p>
         ) : (
           <ItemStatus item={item} />
@@ -369,7 +294,259 @@ export function SpeechStep({ status, settings, speech, onChange, onVerify }: Spe
   );
 }
 
-/* ----------------------------------------------------------------- claude */
+/* ------------------------------------------------------------------ sound */
+
+/** Where the one "Test sound" action is: asking for a few words, playing the sentence, or done. */
+export type SoundPhase = 'idle' | 'speak' | 'starting' | 'playing' | 'finished';
+
+type SoundProps = {
+  status: SetupStatus | null;
+  settings: SettingsData | null;
+  phase: SoundPhase;
+  capture: OnboardingUi['capture'];
+  soundCheck: OnboardingUi['soundCheck'];
+  /** Captions of the played sentence. */
+  turns: TurnView[];
+  speakers: Record<SpeakerKey, Speaker>;
+  /** Levels of whatever is being captured for the test right now; null otherwise. */
+  levels: ChannelLevel[] | null;
+  /** A meeting is running: the test waits. */
+  sessionActive: boolean;
+  onTest: () => void;
+  onRecheck: () => void;
+  onGoto: (step: OnboardingStepId) => void;
+};
+
+const TEST_LABEL: Record<SoundPhase, string> = {
+  idle: 'Test sound',
+  speak: 'Say a few words now…',
+  starting: 'Starting…',
+  playing: 'Playing a sentence…',
+  finished: 'Test again',
+};
+
+export function SoundStep({ status, settings, phase, capture, soundCheck, turns, speakers, levels, sessionActive, onTest, onRecheck, onGoto }: SoundProps): React.JSX.Element {
+  const api = useApi();
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  const [translateError, setTranslateError] = useState<string | null>(null);
+  if (!status || !settings) return <Loading />;
+  const openPane = (pane: PrivacyPaneId): void => {
+    setSettingsError(null);
+    api.system.openPrivacySettings(pane).catch(() => setSettingsError('System Settings could not be opened from here. Open it yourself and go to Privacy & Security.'));
+  };
+  const captureItem = itemOf(status, 'capture');
+  const mic = itemOf(status, 'microphone');
+  const system = itemOf(status, 'system-audio');
+  const speech = itemOf(status, 'speech');
+  const claude = itemOf(status, 'claude');
+  const demo = speech.state === 'demo';
+  const preferredLang = settings.settings.preferredLang;
+  const check = soundCheck.check;
+  const running = phase !== 'idle' && phase !== 'finished';
+  const micResult = capture.result ? captureCopy('microphone', capture.result.microphone.outcome, status.microphone, capture.result.error?.message) : null;
+  // "Sound from this Mac" is proven by the status (sound was captured), never by the test having run.
+  const systemHeard = system.state === 'ready' || system.state === 'demo';
+  const systemResult = phase !== 'finished' ? null : systemHeard ? captureCopy('system-audio', 'captured', status.systemAudio.permission) : captureCopy('system-audio', 'silent', status.systemAudio.permission);
+  const startError = check?.error ?? null;
+
+  const translatable = turns.filter((view) => view.utterances.length > 0 && !sameLang(view.turn.sourceLang, preferredLang));
+  const translated = translatable.length > 0 && translatable.every((view) => view.turn.displayLang === 'preferred');
+  const canTranslate = claude.state === 'ready' || claude.state === 'demo';
+  const setDisplay = (displayLang: 'preferred' | 'source'): void => {
+    if (!check?.meetingId || translatable.length === 0) return;
+    setTranslateError(null);
+    api.translation
+      .setDisplayLang({ meetingId: check.meetingId, turnIds: translatable.map((view) => view.turn.id), displayLang, targetLang: preferredLang })
+      .catch(() => setTranslateError('The translation could not be started.'));
+  };
+
+  return (
+    <>
+      <h2>Sound</h2>
+      <p className="onboarding-lead">
+        Note Taker needs to hear you (the microphone) and the other people in an online meeting (the sound of this Mac). Your Mac asks for permission
+        the first time: choose Allow.
+      </p>
+      {captureItem.state === 'problem' && <ItemStatus item={captureItem} />}
+
+      <div className="setup-actions">
+        <button type="button" className="button button-primary" data-testid="test-sound" data-phase={phase} disabled={running || sessionActive || captureItem.state === 'problem'} onClick={onTest}>
+          {TEST_LABEL[phase]}
+        </button>
+        <span className="field-help">Say a few words, then listen: a sentence is played and should appear below as text.</span>
+      </div>
+      {sessionActive && !running && <p className="muted">A meeting is running. Stop it first, then test.</p>}
+      {phase === 'speak' && (
+        <p className="setup-result" data-tone="warn" role="status" data-testid="speak-now">
+          Please say a few words now, in your normal voice. For example: "Hello, can you hear me?"
+        </p>
+      )}
+      {/* Reserved height: the meter coming and going moves nothing below it. */}
+      <div className="setup-meter" aria-live="off">
+        {running && <LevelMeter channels={levels} variant="labelled" />}
+      </div>
+      {capture.error && (
+        <p className="form-error" role="alert">
+          {capture.error}
+        </p>
+      )}
+
+      <section className="setup-card" data-item="microphone" data-state={mic.state}>
+        <h3>Microphone</h3>
+        <p>For what you and the people in the room say.</p>
+        <ItemStatus item={mic} />
+        {micResult && (
+          <p className="setup-result" data-tone={micResult.tone} data-testid="capture-result-microphone" role="status">
+            {micResult.text}
+          </p>
+        )}
+        {(mic.state === 'problem' || micResult?.openSettings) && (
+          <div className="setup-actions">
+            <button type="button" className="button" onClick={() => openPane('microphone')}>
+              Open System Settings
+            </button>
+          </div>
+        )}
+      </section>
+
+      <section className="setup-card" data-item="system-audio" data-state={system.state}>
+        <h3>Sound from this Mac</h3>
+        <p>
+          For the other people in an online meeting, also when you wear headphones. Your Mac calls this "System Audio Recording"; your screen is not
+          recorded.
+        </p>
+        <ItemStatus item={system} />
+        {demo && (
+          <p className="setup-result" data-tone="warn" data-testid="sound-check-mock">
+            Demo mode: the text below is prepared in advance, not written from the sound.
+          </p>
+        )}
+        {startError && (
+          <div className="form-error" role="alert" data-testid="sound-check-error">
+            {startError.code === 'stt-auth' ? (
+              <>
+                <p>The sentence can only appear as text when a speech service is set up. Choose one, or the demo, in the step before this one.</p>
+                <button type="button" className="button" onClick={() => onGoto('speech')}>
+                  Go to Speech service
+                </button>
+              </>
+            ) : startError.code === 'system-audio-permission' ? (
+              <>
+                <p>{captureCopy('system-audio', 'denied', 'denied').text}</p>
+                <button type="button" className="button" onClick={() => openPane('system-audio')}>
+                  Open System Settings
+                </button>
+              </>
+            ) : startError.code === 'mic-permission' ? (
+              <>
+                <p>{captureCopy('microphone', 'denied', 'denied').text}</p>
+                <button type="button" className="button" onClick={() => openPane('microphone')}>
+                  Open System Settings
+                </button>
+              </>
+            ) : (
+              <p>The sentence could not be played. {soundCheck.error}</p>
+            )}
+          </div>
+        )}
+        {soundCheck.error && !startError && (
+          <p className="form-error" role="alert" data-testid="sound-check-error">
+            {soundCheck.error}
+          </p>
+        )}
+        {check?.sampleText && (phase === 'playing' || phase === 'finished') && (
+          <p className="field-help">
+            The sentence that is played: <q>{check.sampleText}</q>
+          </p>
+        )}
+        {check?.sample === 'tone' && (phase === 'playing' || phase === 'finished') && !demo && (
+          <p className="field-help">This Mac has no English voice, so a few tones are played instead of a sentence. Tones do not become text.</p>
+        )}
+        {(phase === 'playing' || phase === 'finished') && check?.meetingId && (
+          <div className="sound-check-captions" role="region" aria-label="Captions of the played sentence" data-testid="sound-check-captions" data-count={turns.length}>
+            {turns.length === 0 ? (
+              <p className="muted">{phase === 'playing' ? 'Listening. The text appears here.' : 'No text appeared.'}</p>
+            ) : (
+              // No "explain on click" here: this is a test, not a meeting.
+              <AssistantContext.Provider value={null}>
+                {turns.map((view) => (
+                  <TurnRow key={view.turn.id} view={view} speaker={speakers[view.turn.speakerKey]} meetingStartedAt={null} preferredLang={preferredLang} />
+                ))}
+              </AssistantContext.Provider>
+            )}
+          </div>
+        )}
+        {turns.length > 0 && translatable.length > 0 && canTranslate && (
+          <div className="setup-actions">
+            <button type="button" className="button" data-testid="sound-check-translate" onClick={() => setDisplay(translated ? 'source' : 'preferred')}>
+              {translated ? 'Show the original' : `Translate into ${langName(preferredLang)}`}
+            </button>
+            <span className="field-help">In a meeting, each caption has its own button for this.</span>
+          </div>
+        )}
+        {translateError && (
+          <p className="form-error" role="alert">
+            {translateError}
+          </p>
+        )}
+        {phase === 'finished' && check?.meetingId && (
+          <p className="setup-result" data-tone={turns.length > 0 && (demo || systemHeard) ? 'ok' : 'warn'} data-testid="sound-check-result" role="status">
+            {turns.length === 0
+              ? 'No text appeared. Check the speech service in the step before this one, and that sound from this Mac arrives (see above).'
+              : demo
+                ? 'The sound of this Mac arrives, and text appears. In a real meeting, a speech service writes the text from the sound.'
+                : 'Captions are working: the sentence was heard and written as text.'}
+          </p>
+        )}
+        {systemResult && systemResult.tone !== 'ok' && !startError && (
+          <>
+            <p className="setup-result" data-tone={systemResult.tone} data-testid="capture-result-system-audio" role="status">
+              {systemResult.text}
+            </p>
+            <div className="setup-actions">
+              <button type="button" className="button" onClick={() => openPane('system-audio')}>
+                Open System Settings
+              </button>
+            </div>
+          </>
+        )}
+        {system.state === 'problem' && !systemResult && !startError && (
+          <div className="setup-actions">
+            <button type="button" className="button" onClick={() => openPane('system-audio')}>
+              Open System Settings
+            </button>
+          </div>
+        )}
+      </section>
+
+      {settingsError && (
+        <p className="form-error" role="alert">
+          {settingsError}
+        </p>
+      )}
+      <p className="field-help">
+        Changed something in System Settings?{' '}
+        <button type="button" className="link-button" onClick={onRecheck}>
+          Check again
+        </button>
+      </p>
+    </>
+  );
+}
+
+/* ----------------------------------------------- translation and summaries */
+
+/** How each connection is offered, in the reader's words (the Settings screen keeps its own, more technical wording). */
+const CLAUDE_CHOICES: Record<LlmBackendId, { title: string; help: string }> = {
+  'claude-subscription': {
+    title: 'Use my Claude subscription',
+    help: 'For people who pay for a Claude plan. You sign in once on this Mac. What Note Taker uses counts toward the limits of your plan.',
+  },
+  'anthropic-api': {
+    title: 'Use an API key',
+    help: 'For people who have an API key from Anthropic, the company that makes Claude. You pay Anthropic for what Note Taker uses.',
+  },
+};
 
 type ClaudeProps = {
   view: SetupView | null;
@@ -385,7 +562,7 @@ export function ClaudeStep({ view, settings, claude, onChange, onTest, onCopy }:
   const backend = settings?.settings.llmBackend ?? null;
   const state = status?.claude.status.state ?? null;
   const fake = status?.claude.fake ?? false;
-  // The status is only "live" after a request: make one tiny one the first time this step shows an unchecked connection.
+  // The status is only known after a request: make one tiny one the first time this screen shows an unchecked connection.
   const autoTested = useRef<string | null>(null);
   useEffect(() => {
     if (!backend || state !== 'unknown' || fake || claude.testing) return;
@@ -398,20 +575,22 @@ export function ClaudeStep({ view, settings, claude, onChange, onTest, onCopy }:
   const item = itemOf(status, 'claude');
   const errorCode = status.claude.status.error?.code ?? null;
   const keySaved = settings.providerKeys[PROVIDER_KEY_ANTHROPIC]?.isSet === true;
-  const tested = claude.result?.ok ? `First text after ${(claude.result.firstTextMs / 1000).toFixed(1)} s.` : null;
+  const tested = claude.result?.ok ? `It answered after ${(claude.result.firstTextMs / 1000).toFixed(1)} s.` : null;
   return (
     <>
-      <h2>Claude</h2>
+      <h2>Translation and summaries</h2>
       <p className="onboarding-lead">
-        Claude translates captions and writes summaries, explanations and notes. Captions themselves work without it, so this step can wait.
+        Note Taker uses Claude, an AI assistant, to translate captions into your language and to write summaries, explanations and meeting notes. Captions
+        work without it, so you can also do this later.
       </p>
-      <fieldset className="choice-list" aria-label="Claude connection">
+      <p className="onboarding-lead">You need one of two things: a paid Claude plan, or an API key for Claude.</p>
+      <fieldset className="choice-list" aria-label="How Note Taker reaches Claude">
         {LLM_BACKEND_IDS.map((id) => (
           <label key={id} className="choice" data-testid={`claude-choice-${id}`}>
             <input type="radio" name="llm-backend" value={id} checked={backend === id} onChange={() => void onChange({ llmBackend: id }).catch(() => undefined)} />
             <span className="choice-text">
-              <strong>{LLM_BACKENDS[id].label}</strong>
-              <span className="field-help">{LLM_BACKENDS[id].description}</span>
+              <strong>{CLAUDE_CHOICES[id].title}</strong>
+              <span className="field-help">{CLAUDE_CHOICES[id].help}</span>
             </span>
           </label>
         ))}
@@ -432,24 +611,26 @@ export function ClaudeStep({ view, settings, claude, onChange, onTest, onCopy }:
 
       {backend === 'claude-subscription' && !fake && errorCode === 'not-logged-in' && !claude.testing && (
         <section className="setup-card" data-testid="claude-sign-in">
-          <h3>Sign in once</h3>
+          <h3>Sign in once on this Mac</h3>
           <p>
-            Note Taker uses the Claude sign-in of this Mac and never sees your password. Signing in is done once, in the Terminal app, with the command
-            below. It opens your browser; choose your Claude subscription there.
+            Signing in happens in two other apps: Terminal, an app that is already on every Mac, and your web browser. Note Taker never sees your
+            password. You do this only once.
           </p>
           <ol className="onboarding-list">
-            <li>Open the Terminal app (press ⌘ Space, type Terminal, press Return).</li>
-            <li>Paste this command and press Return:</li>
+            <li>Press "Copy" below. It copies one line of text.</li>
+            <li>Open the Terminal app: press ⌘ and the space bar together, type Terminal, press Return.</li>
+            <li>Paste the line into the Terminal window (⌘ V) and press Return.</li>
+            <li>Your browser opens. Sign in to Claude there and allow the connection.</li>
+            <li>Come back here and press "Check again".</li>
           </ol>
           <div className="command-row">
             <code className="command" data-testid="claude-command">
               {view.claudeSignInCommand}
             </code>
-            <button type="button" className="button" data-testid="copy-claude-command" onClick={onCopy}>
+            <button type="button" className="button button-primary" data-testid="copy-claude-command" onClick={onCopy}>
               {claude.copied ? 'Copied' : 'Copy'}
             </button>
           </div>
-          <p className="field-help">When the Terminal says you are signed in, come back here and press Check again.</p>
         </section>
       )}
 
@@ -470,159 +651,23 @@ export function ClaudeStep({ view, settings, claude, onChange, onTest, onCopy }:
   );
 }
 
-/* ------------------------------------------------------------ sound check */
+/* ------------------------------------------------------------------ ready */
 
-type SoundCheckProps = {
-  status: SetupStatus | null;
-  settings: SettingsData | null;
-  soundCheck: OnboardingUi['soundCheck'];
-  /** Captions of the check's own meeting. */
-  turns: TurnView[];
-  speakers: Record<SpeakerKey, Speaker>;
-  levels: ChannelLevel[] | null;
-  sessionActive: boolean;
-  onStart: () => void;
-  onGoto: (step: OnboardingStepId) => void;
-};
-
-export function SoundCheckStep({ status, settings, soundCheck, turns, speakers, levels, sessionActive, onStart, onGoto }: SoundCheckProps): React.JSX.Element {
-  const api = useApi();
-  const [translateError, setTranslateError] = useState<string | null>(null);
-  if (!status || !settings) return <Loading />;
-  const preferredLang = settings.settings.preferredLang;
-  const { phase, check } = soundCheck;
-  const speech = itemOf(status, 'speech');
-  const claude = itemOf(status, 'claude');
-  const translatable = turns.filter((view) => view.utterances.length > 0 && !sameLang(view.turn.sourceLang, preferredLang));
-  const translated = translatable.length > 0 && translatable.every((view) => view.turn.displayLang === 'preferred');
-  const systemFlat = levels?.find((level) => level.channel === 1)?.flat === true;
-  const setDisplay = (displayLang: 'preferred' | 'source'): void => {
-    if (!check?.meetingId || translatable.length === 0) return;
-    setTranslateError(null);
-    api.translation
-      .setDisplayLang({ meetingId: check.meetingId, turnIds: translatable.map((view) => view.turn.id), displayLang, targetLang: preferredLang })
-      .catch(() => setTranslateError('The translation could not be started.'));
-  };
-  const blocked = sessionActive && phase !== 'running' && phase !== 'starting';
-
-  return (
-    <>
-      <h2>Sound check</h2>
-      <p className="onboarding-lead">
-        This plays a short English sentence through your speakers or headphones and shows it arriving as captions, the same way a meeting will. Nothing
-        of it is kept.
-      </p>
-      {speech.state === 'demo' && (
-        <p className="setup-result" data-tone="warn" data-testid="sound-check-mock">
-          Captions come from the stand-in speech service: they are sample text, not the sentence you hear. The check still shows that sound arrives and
-          captions appear.
-        </p>
-      )}
-      {speech.state !== 'demo' && speech.state !== 'ready' && <ItemStatus item={speech} />}
-      {claude.state === 'demo' && <p className="muted">Translation comes from a stand-in for Claude (development run).</p>}
-      {claude.state !== 'demo' && claude.state !== 'ready' && (
-        <p className="muted">Claude is not set up or not checked yet, so translating the captions may not work. The captions themselves do not need it.</p>
-      )}
-
-      <div className="setup-actions">
-        <button type="button" className="button button-primary" data-testid="sound-check-start" disabled={phase === 'starting' || phase === 'running' || blocked} onClick={onStart}>
-          {phase === 'starting' ? 'Starting…' : phase === 'running' ? 'Playing…' : phase === 'finished' ? 'Play it again' : 'Play the sample'}
-        </button>
-        {blocked && <span className="muted">A meeting is running. Stop it first.</span>}
-      </div>
-      {soundCheck.error && (
-        <div className="form-error" role="alert" data-testid="sound-check-error">
-          <p>{soundCheck.error}</p>
-          {check?.error && (check.error.code === 'mic-permission' || check.error.code === 'system-audio-permission') && (
-            <button type="button" className="button" onClick={() => onGoto('permissions')}>
-              Go to Microphone and sound
-            </button>
-          )}
-          {check?.error?.code === 'stt-auth' && (
-            <button type="button" className="button" onClick={() => onGoto('speech')}>
-              Go to Speech service
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Reserved height, so the captions below do not move when the meter comes and goes. */}
-      <div className="setup-meter">{phase === 'running' && <LevelMeter channels={levels} variant="labelled" />}</div>
-      {check?.sampleText && (phase === 'running' || phase === 'finished') && (
-        <p className="field-help">
-          The sample says: <q>{check.sampleText}</q>
-        </p>
-      )}
-      {check?.sample === 'tone' && (phase === 'running' || phase === 'finished') && speech.state !== 'demo' && (
-        <p className="field-help">This Mac has no English voice to speak a sentence, so a few tones are played instead. A speech service writes no captions for tones.</p>
-      )}
-
-      {(phase === 'running' || phase === 'finished') && (
-        <section className="sound-check-captions" aria-label="Captions of the sample" data-testid="sound-check-captions" data-count={turns.length}>
-          {turns.length === 0 ? (
-            <p className="muted">{phase === 'running' ? 'Listening. Captions appear here.' : 'No captions arrived.'}</p>
-          ) : (
-            // No "explain on click" here: this is a test, not a meeting.
-            <AssistantContext.Provider value={null}>
-              {turns.map((view) => (
-                <TurnRow key={view.turn.id} view={view} speaker={speakers[view.turn.speakerKey]} meetingStartedAt={null} preferredLang={preferredLang} />
-              ))}
-            </AssistantContext.Provider>
-          )}
-        </section>
-      )}
-
-      {turns.length > 0 && translatable.length > 0 && (
-        <div className="setup-actions">
-          <button type="button" className="button" data-testid="sound-check-translate" onClick={() => setDisplay(translated ? 'source' : 'preferred')}>
-            {translated ? 'Show the original' : `Translate into ${langName(preferredLang)}`}
-          </button>
-          <span className="field-help">In a meeting, each caption has its own button for this.</span>
-        </div>
-      )}
-      {translateError && (
-        <p className="form-error" role="alert">
-          {translateError}
-        </p>
-      )}
-
-      {phase === 'finished' && (
-        <p className="setup-result" data-tone={turns.length > 0 ? 'ok' : 'warn'} data-testid="sound-check-result" role="status">
-          {turns.length > 0
-            ? speech.state === 'demo'
-              ? 'Captions appear. With a real speech service they will be the words that are spoken.'
-              : 'Captions are working.'
-            : 'No captions arrived. Check the two steps before this one: whether sound from this Mac is captured, and whether the speech service accepted the key.'}
-        </p>
-      )}
-      {phase === 'running' && systemFlat && (
-        <p className="setup-result" data-tone="warn" role="status">
-          No sound from this Mac is arriving.{' '}
-          <button type="button" className="link-button" onClick={() => onGoto('permissions')}>
-            Check the microphone and sound step
-          </button>
-        </p>
-      )}
-    </>
-  );
-}
-
-/* ------------------------------------------------------------------- done */
-
-export function DoneStep({
-  status,
-  onGoto,
-  onFinish,
-  onOpenGlossary,
-}: {
+type DoneProps = {
   status: SetupStatus | null;
   onGoto: (step: OnboardingStepId) => void;
   onFinish: (start: boolean) => void;
   /** Finishes setup and opens Settings, where the glossary is. Without it the glossary is not mentioned. */
   onOpenGlossary?: () => void;
-}): React.JSX.Element {
+};
+
+export function DoneStep({ status, onGoto, onFinish, onOpenGlossary }: DoneProps): React.JSX.Element {
   if (!status) return <Loading />;
-  const { ready, standIns, notReady } = splitReady(status);
+  // Translation is not needed for a first caption: it is offered on its own line, not listed as missing.
+  const split = splitReady(status);
+  const claude = itemOf(status, 'claude');
+  const without = (items: SetupItem[]): SetupItem[] => items.filter((item) => item.id !== 'claude');
+  const [ready, demo, todo] = [without(split.ready), without(split.standIns), without(split.notReady)];
   const group = (title: string, items: SetupItem[], testId: string, fix: string | null): React.JSX.Element | null =>
     items.length === 0 ? null : (
       <>
@@ -644,14 +689,14 @@ export function DoneStep({
     );
   return (
     <>
-      <h2 data-testid="done-title">{status.complete ? 'Everything is ready' : status.canStart ? 'Ready to start' : 'Almost there'}</h2>
+      <h2 data-testid="done-title">{todo.length === 0 && demo.length === 0 ? 'You are ready' : status.canStart ? 'Ready to start' : 'Almost there'}</h2>
       {group('Ready', ready, 'done-ready', null)}
-      {group('Working with a stand-in', standIns, 'done-stand-ins', 'Change')}
-      {group('Not ready yet', notReady, 'done-not-ready', 'Set up')}
+      {group('Demo mode', demo, 'done-stand-ins', 'Change')}
+      {group('Still to do', todo, 'done-not-ready', 'Set up')}
       <p className="onboarding-lead">
         {status.canStart
           ? 'Press Start when your meeting begins. Captions appear as soon as someone speaks.'
-          : 'You can press Start anyway; Note Taker then says what is missing. Setup stays available under Settings.'}
+          : 'You can press Start anyway. Note Taker then tells you what is missing. Setup stays under Settings.'}
       </p>
       <div className="setup-actions">
         <button type="button" className="button button-primary" data-testid="onboarding-start" onClick={() => onFinish(true)}>
@@ -661,6 +706,21 @@ export function DoneStep({
           Finish
         </button>
       </div>
+
+      {/* After the first caption, not before it: captions do not need Claude. */}
+      <section className="setup-card" data-testid="done-translation" data-state={claude.state}>
+        <h3>Translation and summaries</h3>
+        <ItemStatus item={claude} />
+        {claude.state !== 'ready' && claude.state !== 'demo' && (
+          <div className="setup-actions">
+            <button type="button" className="button" data-testid="open-translation" onClick={() => onGoto('claude')}>
+              Turn on translation and summaries
+            </button>
+            <span className="field-help">Takes about a minute. You can also do it after your first meeting, from Settings.</span>
+          </div>
+        )}
+      </section>
+
       {/* Not a step: something for later, once the first meetings have shown which words matter. */}
       {onOpenGlossary && (
         <p className="field-help" data-testid="onboarding-glossary">
