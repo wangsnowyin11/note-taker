@@ -32,6 +32,7 @@ import type { AudioState, CaptureTestRequest, CaptureTestResult, OnboardingProgr
 import type { GlossaryEntry } from './domain'; // M4 glossary
 import type {
   AddGlossaryRequest,
+  AddGlossaryResult,
   GetGlossaryRequest,
   GlossaryView,
   ImportGlossaryRequest,
@@ -329,7 +330,7 @@ export type CommandMap = {
   /** The global glossary, the terms of one meeting when asked for, and suggested terms. */
   'glossary.get': { req: GetGlossaryRequest | undefined; res: GlossaryView };
   /** Adds a term (to a meeting when `meetingId` is given). A term that exists gets the new note instead. */
-  'glossary.add': { req: AddGlossaryRequest; res: GlossaryEntry };
+  'glossary.add': { req: AddGlossaryRequest; res: AddGlossaryResult };
   'glossary.update': { req: UpdateGlossaryRequest; res: GlossaryEntry };
   'glossary.remove': { req: string; res: void };
   /** Reads plain text, one `term = note` per line, into the global glossary. */
@@ -555,7 +556,7 @@ export type NoteTakerApi = {
   /* ---- M4 glossary ---- */
   glossary: {
     get(req?: GetGlossaryRequest): Promise<GlossaryView>;
-    add(req: AddGlossaryRequest): Promise<GlossaryEntry>;
+    add(req: AddGlossaryRequest): Promise<AddGlossaryResult>;
     update(req: UpdateGlossaryRequest): Promise<GlossaryEntry>;
     remove(id: string): Promise<void>;
     import(req: ImportGlossaryRequest): Promise<ImportGlossaryResult>;

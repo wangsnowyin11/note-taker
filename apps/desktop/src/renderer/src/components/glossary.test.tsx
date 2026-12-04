@@ -18,7 +18,16 @@ function fakeGlossary(initial: Partial<GlossaryView> = {}) {
   const view = (): GlossaryView => ({ entries: [...state.entries], meetingEntries: [...state.meetingEntries], suggestions: [...state.suggestions] });
   const api = {
     get: vi.fn(async () => view()),
-    add: vi.fn(async (req: { term: string; note?: string; meetingId?: string | null }) => {
+    add: vi.fn(async (req: { term: string; note?: string; meetingId?: string | null; replaceSpelling?: boolean }) => {
+      // As the main process does (M4-D-05): a term that differs only in case is the same entry; its spelling changes only on request.
+      const scope = req.meetingId ? state.meetingEntries : state.entries;
+      const existing = scope.find((e) => e.term.toLowerCase() === req.term.trim().toLowerCase());
+      if (existing) {
+        const typed = req.term.trim();
+        if (req.replaceSpelling) existing.term = typed;
+        if (req.note !== undefined) existing.note = req.note.trim();
+        return { ...existing, updatedExisting: true as const, ...(existing.term !== typed ? { typedSpelling: typed } : {}) };
+      }
       const entry: GlossaryEntry = { id: `g${++n}`, term: req.term.trim(), note: (req.note ?? '').trim(), ...(req.meetingId ? { meetingId: req.meetingId } : {}) };
       (req.meetingId ? state.meetingEntries : state.entries).push(entry);
       state.suggestions = state.suggestions.filter((name) => name !== entry.term);
@@ -152,6 +161,55 @@ describe('Settings > Glossary', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await settle();
     expect(screen.getByRole('alert').textContent).toContain('The glossary is full');
+  });
+});
+
+describe('M4-D-05: adding a term that is already saved', () => {
+  it('says that the existing term was updated, keeps its spelling, and changes the spelling only when asked', async () => {
+    const g = fakeGlossary({ entries: [{ id: 'a', term: 'Zanzibar', note: 'our billing platform' }] });
+    render(<GlossarySettings api={g.api} provider="deepgram" />);
+    await settle();
+    expect(screen.queryByTestId('glossary-add-notice')).toBeNull();
+
+    type(screen.getByLabelText('Term'), 'zanzibar');
+    type(screen.getByLabelText('Note (optional)'), 'the new billing platform');
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await settle();
+    await settle();
+    const notice = screen.getByTestId('glossary-add-notice');
+    expect(notice.textContent).toContain('Updated the existing term “Zanzibar”.');
+    expect(notice.textContent).toContain('Its spelling was kept: it is what speech recognition is given.');
+    expect(notice.getAttribute('role')).toBe('status');
+    const list = screen.getByRole('list', { name: 'Glossary terms' });
+    expect(within(list).getByText('Zanzibar')).toBeTruthy();
+    expect(within(list).getByText('the new billing platform')).toBeTruthy();
+    expect(g.state.entries).toHaveLength(1);
+
+    fireEvent.click(within(notice).getByRole('button', { name: 'Use “zanzibar” instead' }));
+    await settle();
+    await settle();
+    expect(g.api.add).toHaveBeenLastCalledWith({ term: 'zanzibar', note: 'the new billing platform', replaceSpelling: true });
+    expect(within(screen.getByRole('list', { name: 'Glossary terms' })).getByText('zanzibar')).toBeTruthy();
+    // Now the spelling is the typed one: updated, with nothing left to ask.
+    expect(screen.getByTestId('glossary-add-notice').textContent).toBe('Updated the existing term “zanzibar”.');
+  });
+
+  it('adding it again without a note leaves the saved note alone; a new term shows no notice', async () => {
+    const g = fakeGlossary({ entries: [{ id: 'a', term: 'Zanzibar', note: 'our billing platform' }] });
+    render(<GlossarySettings api={g.api} provider="deepgram" />);
+    await settle();
+    type(screen.getByLabelText('Term'), 'Zanzibar');
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await settle();
+    await settle();
+    expect(g.api.add).toHaveBeenLastCalledWith({ term: 'Zanzibar' });
+    expect(g.state.entries[0]!.note).toBe('our billing platform');
+    expect(screen.getByTestId('glossary-add-notice').textContent).toBe('Updated the existing term “Zanzibar”.');
+    type(screen.getByLabelText('Term'), 'Kestrel');
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await settle();
+    await settle();
+    expect(screen.queryByTestId('glossary-add-notice')).toBeNull();
   });
 });
 

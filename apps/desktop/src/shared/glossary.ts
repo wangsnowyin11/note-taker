@@ -167,7 +167,25 @@ export type GlossaryView = {
 };
 
 export type GetGlossaryRequest = { meetingId?: MeetingId | null };
-export type AddGlossaryRequest = { term: string; note?: string; /** Omit or null: the global glossary. */ meetingId?: MeetingId | null };
+export type AddGlossaryRequest = {
+  term: string;
+  note?: string;
+  /** Omit or null: the global glossary. */
+  meetingId?: MeetingId | null;
+  /**
+   * M4-D-05: the term is already saved in another spelling (it differs only in case or spacing) and the
+   * user confirmed that this spelling should replace it. Without it the saved spelling is kept: the
+   * spelling is what speech recognition is given, so it never changes as a side effect of adding.
+   */
+  replaceSpelling?: boolean;
+};
+
+/**
+ * M4-D-05: what `glossary.add` did. A term that was already saved is edited, not added twice:
+ * `updatedExisting` says so, and `typedSpelling` is what the user typed when it differs from the
+ * spelling that was kept (the UI then offers to use it instead).
+ */
+export type AddGlossaryResult = GlossaryEntry & { updatedExisting?: true; typedSpelling?: string };
 export type UpdateGlossaryRequest = { id: string; term: string; note: string };
 export type ImportGlossaryRequest = {
   text: string;

@@ -181,6 +181,11 @@ export type KeypointsUpdatedEvent = {
   updatedAt: number;
   /** M4: set when this is the rendering in the meeting's language. Absent: the key points in the reader's language. */
   view?: 'meeting';
+  /**
+   * M4-D-04: the language the panel's switch offers (null: none), as in `KeyPointsSnapshot`. Sent with
+   * every update, so a panel that was open before the first key points existed learns it from that update.
+   */
+  meetingLang?: LangCode | null;
 };
 
 /* ---- M3-H: rolling key points and "Catch me up". Emitted only by the insights service. ---- */

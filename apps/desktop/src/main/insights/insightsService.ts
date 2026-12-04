@@ -372,7 +372,7 @@ export class InsightsService {
       const state = plan.build(translated);
       const updatedAt = this.now();
       store.putKeyPoints({ meetingId, lang: to, state, updatedAt });
-      broadcast({ type: 'keypoints.updated', meetingId, lang: to, state, updatedAt, view: 'meeting' });
+      broadcast({ type: 'keypoints.updated', meetingId, lang: to, state, updatedAt, view: 'meeting', meetingLang: to });
     } catch (err) {
       const failure = toLlmFailure(err);
       outcome = failure.code === 'aborted' ? 'cancelled' : failure.code;
@@ -487,7 +487,7 @@ export class InsightsService {
         const next = applyKeyPointsPatch(state, patch, chunk.at(-1)!.position);
         const updatedAt = this.now();
         store.putKeyPoints({ meetingId, lang, state: next, updatedAt });
-        broadcast({ type: 'keypoints.updated', meetingId, lang, state: next, updatedAt });
+        broadcast({ type: 'keypoints.updated', meetingId, lang, state: next, updatedAt, meetingLang: this.meetingLanguage(meetingId) });
         this.considerRendering(meetingId); // M4: a window showing the meeting's language follows
         if (chunk.length === lines.length) break;
       }
