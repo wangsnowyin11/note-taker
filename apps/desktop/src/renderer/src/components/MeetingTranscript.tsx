@@ -41,6 +41,7 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial, s
   const [error, setError] = useState<string | null>(null);
   /* ---- M3-H: the stored key points, in the same panel as the live view ---- */
   const [side, setSide] = useState<'keyPoints' | 'ask' | null>(null);
+  const [askFocus, setAskFocus] = useState(0);
   const panelOpen = side === 'keyPoints';
   const insights = useInsights(api, meetingId, panelOpen);
   const insightsDispatch = insights.dispatch;
@@ -227,6 +228,28 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial, s
               {text}
             </button>
           ))}
+          {/* The one way into the side region of this page (M4-D-07); it is not there until asked for. */}
+          {tab === 'transcript' && (
+            <span className="meeting-tools">
+              <button type="button" className="button" data-testid="key-points-button" aria-pressed={side === 'keyPoints'} onClick={() => setSide((current) => (current === 'keyPoints' ? null : 'keyPoints'))}>
+                Key points
+              </button>
+              <button
+                type="button"
+                className="button"
+                data-testid="ask-button"
+                aria-pressed={side === 'ask'}
+                title="Ask a question about this meeting"
+                onClick={() => {
+                  if (side === 'ask') return setSide(null);
+                  setSide('ask');
+                  setAskFocus((n) => n + 1);
+                }}
+              >
+                Ask
+              </button>
+            </span>
+          )}
         </nav>
       )}
       {meeting && tab === 'notes' && (
@@ -307,6 +330,7 @@ export function MeetingTranscript({ meetingId, preferredLang, onBack, initial, s
                 content: (
                   <AskPanel
                     showing={side === 'ask'}
+                    focusNonce={askFocus}
                     meetingId={meetingId}
                     hasText={turns.length > 0}
                     preferredLang={preferredLang}

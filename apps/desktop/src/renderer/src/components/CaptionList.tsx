@@ -216,6 +216,41 @@ export function CaptionList(props: Props): React.JSX.Element {
     settle();
   });
 
+  /*
+   * The reading position, for when the list's width changes (the side region opens or closes,
+   * the window is resized) and every turn is re-wrapped. While the list follows the live edge
+   * it simply stays at the newest text. Otherwise the reader is somewhere in the middle: the
+   * sentence at the top of the view is remembered whenever the view is scrolled, and after
+   * the re-wrap the list is scrolled so that this sentence is where it was (M4-D-07).
+   */
+  const reading = useRef<{ id: string; offset: number } | null>(null);
+  const restoring = useRef(0);
+  const noteReading = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el || restoring.current > 0) return;
+    const top = el.getBoundingClientRect().top;
+    reading.current = null;
+    for (const sentence of el.querySelectorAll<HTMLElement>('[data-utterance-id]')) {
+      const box = sentence.getBoundingClientRect();
+      if (box.bottom > top + 1) {
+        reading.current = { id: sentence.dataset.utteranceId ?? '', offset: box.top - top };
+        return;
+      }
+    }
+  }, []);
+  const restoreReading = useCallback(() => {
+    const el = scrollRef.current;
+    const at = reading.current;
+    if (!el || !at) return;
+    const sentence = [...el.querySelectorAll<HTMLElement>('[data-utterance-id]')].find((node) => node.dataset.utteranceId === at.id);
+    if (!sentence) return;
+    const delta = sentence.getBoundingClientRect().top - el.getBoundingClientRect().top - at.offset;
+    if (Math.abs(delta) > 0.5) {
+      el.scrollTop += delta;
+      lastTop.current = el.scrollTop;
+    }
+  }, []);
+
   // Row heights settle after render (measurement) and change with the window width.
   useEffect(() => {
     const scroll = scrollRef.current;
@@ -223,18 +258,35 @@ export function CaptionList(props: Props): React.JSX.Element {
     if (!scroll || !sizer || typeof ResizeObserver === 'undefined') return;
     let knownWidth = scroll.clientWidth;
     const observer = new ResizeObserver(() => {
-      // A new window width re-wraps every turn: nothing can be held still through that.
+      // A new width re-wraps every turn. At the live edge the list stays at the newest text;
+      // anywhere else the sentence the reader was at is brought back to its place, now and
+      // over the next frames while the rows report their new heights.
       if (scroll.clientWidth !== knownWidth) {
         knownWidth = scroll.clientWidth;
         anchorMode.current = 'pin';
+        if (!followingRef.current && !endPinned.current && reading.current) {
+          restoring.current = 8;
+          cancelAnimationFrame(frame);
+          const step = (): void => {
+            restoreReading();
+            restoring.current -= 1;
+            if (restoring.current > 0) frame = requestAnimationFrame(step);
+          };
+          step();
+        }
       }
       setWidth(scroll.clientWidth);
       settle();
     });
+    let frame = 0;
     observer.observe(scroll);
     observer.observe(sizer);
-    return () => observer.disconnect();
-  }, [settle, turns.length === 0]);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+      restoring.current = 0;
+    };
+  }, [settle, restoreReading, turns.length === 0]);
 
   /* ---- M3 "After the meeting": bookmark markers (going to a sentence uses H's `focus`, below) ---- */
   const marksByTurn = useMemo(() => {
@@ -263,6 +315,7 @@ export function CaptionList(props: Props): React.JSX.Element {
     }
     if (endPinned.current && top < lastTop.current - 1 && fromBottom > 2) endPinned.current = false;
     lastTop.current = top;
+    noteReading();
   };
 
   const onWheel = (e: React.WheelEvent): void => {

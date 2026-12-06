@@ -488,15 +488,24 @@ try {
 
   await check('assistant: ask: a streamed answer whose citations scroll to and mark the source sentence; "not mentioned" for a question outside the meeting; the history is kept with the meeting', async () => {
     await until(idle, 'the replay to finish');
-    const input = `document.querySelector('[data-testid=ask] input')`;
+    const input = `document.querySelector('.transcript-page [data-testid=ask] input')`;
     const askIt = async (question) => {
       await page(`${input}.focus();`);
       await send('Input.insertText', { text: question });
       await pressKey('Enter', 'Enter', 13);
     };
-    // Ask is a tab of the side region (M3-D-03): it opens beside the captions, never over them.
-    await page(`document.querySelector('[data-testid=side-tab-ask]').click();`);
-    await until(`return document.querySelector('[data-testid=side-region]').dataset.tab === 'ask';`, 'the Ask tab');
+    // The side region is not there until asked for (M4-D-07). On a finished meeting's page the one way in is "Ask".
+    const openMixed = async () => {
+      await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
+      await until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Sample: mixed'));`, 'the meetings list');
+      await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Sample: mixed')).click();`);
+      await until(`return document.querySelectorAll('[data-testid=turn]').length === 6 && !!document.querySelector('.transcript-page [data-testid=ask-button]');`, 'the saved transcript');
+    };
+    await openMixed();
+    const closedRegion = await page(`const region = document.querySelector('.transcript-page [data-testid=side-region]'); return { hidden: region.hidden, width: region.getBoundingClientRect().width, tabsOnScreen: [...region.querySelectorAll('[role=tab]')].filter((t) => t.getBoundingClientRect().width > 0).length };`);
+    assert(closedRegion.hidden && closedRegion.width === 0 && closedRegion.tabsOnScreen === 0, `the side region before it is asked for: ${JSON.stringify(closedRegion)}`);
+    await page(`document.querySelector('.transcript-page [data-testid=ask-button]').click();`);
+    await until(`return document.querySelector('.transcript-page [data-testid=side-region]').dataset.tab === 'ask' && document.activeElement === ${input};`, 'the Ask view with the question box focused');
     assert(await page(`return !${input}.disabled;`), 'the Ask box is disabled although a meeting is on screen');
     await askIt('What did they say about the launch?');
     await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 1 && !document.querySelector('[data-testid=ask-pending]');`, 'the answer');
@@ -526,8 +535,9 @@ try {
         overlap: !(region.left >= list.right - 1 || region.top >= list.bottom - 1), bar: Math.round(document.querySelector('.session-bar').getBoundingClientRect().height) };`);
     const wide = await place();
     assert(!wide.overlap && wide.region.left >= wide.list.right && wide.bar <= 56, `at the default width: ${JSON.stringify(wide)}`);
-    await send('Emulation.setDeviceMetricsOverride', { width: 480, height: 360, deviceScaleFactor: 0, mobile: false });
-    await until(`return innerWidth === 480;`, 'the minimum window size');
+    // The minimum width; tall enough for a saved meeting's page, whose header and tabs take 175 px.
+    await send('Emulation.setDeviceMetricsOverride', { width: 480, height: 640, deviceScaleFactor: 0, mobile: false });
+    await until(`return innerWidth === 480;`, 'the minimum window width');
     await sleep(300);
     const narrow = await place();
     await send('Emulation.clearDeviceMetricsOverride');
@@ -544,14 +554,13 @@ try {
     assert(stored.length === 2 && stored[0].citations.length === 2 && stored[1].notInMeeting === true, JSON.stringify(stored));
     await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Meetings').click();`);
     await until(`return [...document.querySelectorAll('button')].some((b) => b.textContent.includes('Sample: mixed'));`, 'the meetings list');
-    assert(await page(`return !${input};`), 'there is an Ask box with no meeting on screen');
-    await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.includes('Sample: mixed')).click();`);
-    await until(`return document.querySelectorAll('[data-testid=turn]').length === 6 && !!${input} && !${input}.disabled;`, 'the saved transcript');
-    await page(`document.querySelector('[data-testid=side-tab-ask]').click();`);
+    assert(await page(`return !document.querySelector('[data-testid=ask]') && !document.querySelector('[data-testid=ask-button]');`), 'there is an Ask box or button with no meeting on screen');
+    await openMixed();
+    await page(`document.querySelector('.transcript-page [data-testid=ask-button]').click();`);
     await until(`return document.querySelectorAll('[data-testid=ask-entry]').length === 2;`, 'the history in the saved meeting');
     // A saved meeting's page has no session controls and no Catch me up (M3-D-10).
     const savedBar = await page(`const bar = document.querySelector('.session-bar'); return { buttons: [...bar.querySelectorAll('button, input')].filter((el) => el.getBoundingClientRect().width > 0).map((el) => el.getAttribute('aria-label') ?? el.textContent.trim()),
-      status: !!bar.querySelector('[data-testid=session-status]'), catchUpTab: !!document.querySelector('[data-testid=side-tab-catchUp]') };`);
+      status: !!bar.querySelector('[data-testid=session-status]'), catchUpTab: !!document.querySelector('[data-testid=side-tab-catchUp]') || !!document.querySelector('[data-testid=catch-up-button]') };`);
     assert(savedBar.status && savedBar.buttons.length === 1 && /Privacy/.test(savedBar.buttons[0]) && !savedBar.catchUpTab, `the bar on a saved meeting: ${JSON.stringify(savedBar)}`);
     // Explain works on a saved transcript too.
     await page(`document.querySelector('[data-testid=side-region] .side-close').click();`);
@@ -1234,7 +1243,7 @@ try {
     assert(closed.open === 'false' && closed.stored === null, `collapsed by default, nothing stored: ${JSON.stringify(closed)}`);
     assert(insightsLog().length === before, 'a summary was requested while the panel was closed');
 
-    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
+    await page(`document.querySelector('[data-testid=key-points-button]').click(); return true;`);
     await until(`return document.querySelector('[data-testid=key-points-error]')?.dataset.errorCode === 'overloaded';`, 'the error state after the failed first update');
     const failed = await page(`return { text: document.querySelector('[data-testid=key-points-error]').textContent, items: document.querySelectorAll('.kp-item').length, stored: (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints };`);
     assert(/Try again/.test(failed.text) && failed.items === 0 && failed.stored === null, JSON.stringify(failed));
@@ -1271,9 +1280,9 @@ try {
     assert(stored.lang === 'zh-Hans' && stored.sources && JSON.stringify(stored.ids) === JSON.stringify(ids), `stored ${JSON.stringify(stored)} vs shown ${ids}`);
   });
 
-  await check('key points: a click on an item shows its sentence in the transcript; it never takes width from the captions (a reserved column on a wide window, a sheet under them on a narrow one); a saved meeting shows the stored points', async () => {
+  await check('key points: a click on an item shows its sentence in the transcript; the region is a column beside the captions on a wide window and a sheet under them on a narrow one, and is gone when closed; a saved meeting shows the stored points', async () => {
     const meetingId = await startInsightsRun(20);
-    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
+    await page(`document.querySelector('[data-testid=key-points-button]').click(); return true;`);
     await until(`return (await ${api}.session.getState()).status === 'idle' && document.querySelectorAll('.kp-item .kp-link').length >= 3
       && document.querySelector('[data-testid=key-points-panel]').dataset.updating === 'false';`, 'the key points of the finished replay', 40000);
 
@@ -1287,39 +1296,38 @@ try {
     assert(shown.id === source && shown.inView && shown.count === 1, JSON.stringify({ shown, source }));
     await until(`return !document.querySelector('.sentence-focus');`, 'the highlight to fade');
 
-    // Wide window: a column beside the captions whose width is reserved, open or closed. Narrow: a sheet under them.
-    // Either way the captions keep their width, so opening it re-wraps nothing (M3-D-06).
-    const widths = async () => page(`const region = document.querySelector('[data-testid=side-region]').getBoundingClientRect(); const captions = document.querySelector('.live-captions').getBoundingClientRect();
+    // Open (the replay has ended; the region stays as it was): a column beside the captions on a wide window, a sheet
+    // under them on a narrow one. Closed: not there at all, and the captions have the whole width (M4-D-07).
+    const liveItems = await page(`return ${kpItems}.map((i) => i.text);`);
+    const widths = async () => page(`const el = document.querySelector('[data-testid=side-region]'); const region = el.getBoundingClientRect(); const captions = document.querySelector('.live-captions').getBoundingClientRect();
       return { captions: Math.round(captions.width), region: Math.round(region.width), regionHeight: Math.round(region.height), beside: region.left >= captions.right - 0.5, under: region.top >= captions.bottom - 0.5,
-        captionsHeight: Math.round(captions.height), open: document.querySelector('[data-testid=side-region]').dataset.open, window: window.innerWidth, pageWidth: document.documentElement.scrollWidth };`);
-    const toggle = () => page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
+        captionsHeight: Math.round(captions.height), open: el.dataset.open, hidden: el.hidden, window: window.innerWidth, pageWidth: document.documentElement.scrollWidth };`);
     await main.page(`fullWin().setSize(1000, 700); return true;`);
     await until(`return window.innerWidth === 1000;`, 'the window to be 1000 wide');
     const wideOpen = await widths();
-    await toggle();
-    const wideClosed = await widths();
-    await toggle();
-    assert(wideOpen.open === 'true' && wideClosed.open === 'false' && wideOpen.beside && wideOpen.region >= 240 && wideOpen.captions >= 520 && wideOpen.captions + wideOpen.region === wideOpen.window, `wide: ${JSON.stringify(wideOpen)}`);
-    assert(wideOpen.captions === wideClosed.captions && wideOpen.captionsHeight === wideClosed.captionsHeight, `opening the region changed the caption column: ${JSON.stringify({ wideOpen, wideClosed })}`);
+    assert(wideOpen.open === 'true' && wideOpen.beside && wideOpen.region >= 240 && wideOpen.captions >= 520 && wideOpen.captions + wideOpen.region === wideOpen.window, `wide: ${JSON.stringify(wideOpen)}`);
     await main.page(`fullWin().setSize(600, 700); return true;`);
     await until(`return window.innerWidth === 600;`, 'the window to be 600 wide');
     const narrowOpen = await widths();
-    await toggle();
+    assert(narrowOpen.under && narrowOpen.regionHeight >= 120 && narrowOpen.regionHeight <= 300 && narrowOpen.captions === 600 && narrowOpen.pageWidth === 600 && narrowOpen.captionsHeight >= 200, `narrow, open: ${JSON.stringify(narrowOpen)}`);
+    await page(`document.querySelector('[data-testid=side-region] .side-close').click(); return true;`);
     const narrowClosed = await widths();
-    await toggle();
-    assert(narrowOpen.under && narrowClosed.under && narrowOpen.regionHeight >= 120 && narrowOpen.regionHeight <= 300 && narrowClosed.regionHeight <= 40, `narrow: ${JSON.stringify({ narrowOpen, narrowClosed })}`);
-    assert(narrowOpen.captions === 600 && narrowClosed.captions === 600 && narrowOpen.pageWidth === 600 && narrowOpen.captionsHeight >= 200, `the sheet changed the caption width or left them no room: ${JSON.stringify({ narrowOpen, narrowClosed })}`);
+    assert(narrowClosed.hidden && narrowClosed.region === 0 && narrowClosed.regionHeight === 0 && narrowClosed.captions === 600 && narrowClosed.captionsHeight > narrowOpen.captionsHeight, `narrow, closed: ${JSON.stringify(narrowClosed)}`);
+    await main.page(`fullWin().setSize(1000, 700); return true;`);
+    await until(`return window.innerWidth === 1000;`, 'the window to be 1000 wide again');
+    const wideClosed = await widths();
+    assert(wideClosed.hidden && wideClosed.region === 0 && wideClosed.captions === 1000, `wide, closed: ${JSON.stringify(wideClosed)}`);
     await main.page(`fullWin().setSize(980, 720); return true;`);
 
     // The saved meeting: the same points, from the store, with no new request.
     const before = insightsLog().length;
-    const live = await page(`return ${kpItems}.map((i) => i.text);`);
+    const live = liveItems;
     await page(`[...document.querySelectorAll('.tab')].find((b) => b.textContent === 'Meetings').click(); return true;`);
     await until(`return document.querySelectorAll('[data-testid=meeting-item] .meeting-open').length > 0;`, 'the meetings list');
     await page(`document.querySelector('[data-testid=meeting-item] .meeting-open').click(); return true;`);
     await until(`return !!document.querySelector('.transcript-page [data-testid=key-points-panel]') && ${sentences} > 0;`, 'the saved transcript');
     assert((await page(`return document.querySelector('.transcript-page [data-testid=key-points-panel]').dataset.open;`)) === 'false', 'the panel of a saved meeting is not collapsed by default');
-    await toggle();
+    await page(`document.querySelector('.transcript-page [data-testid=key-points-button]').click(); return true;`);
     await until(`return document.querySelectorAll('.kp-item').length > 0;`, 'the stored key points');
     const saved = await page(`return { items: ${kpItems}.map((i) => i.text), offer: [...document.querySelectorAll('.kp-offer button')].map((b) => b.textContent), updated: document.querySelector('[data-testid=key-points-updated]').textContent };`);
     assert(JSON.stringify(saved.items) === JSON.stringify(live) && saved.offer.length === 0 && /^Updated \d/.test(saved.updated), JSON.stringify({ saved, live }));
@@ -1357,7 +1365,9 @@ try {
     assert(card.bullets.length >= 3 && card.bullets.length <= 5 && card.bullets.every((b) => b.startsWith('⟦zh-Hans⟧') && !/\[\d/.test(b)) && card.lang === 'zh-Hans', `bullets: ${JSON.stringify(card)}`);
     assert(card.links === card.bullets.length && /last 2 minutes/.test(card.head), JSON.stringify(card));
     assert(card.apart && card.inRegion && card.lastLineVisible && card.atLiveEdge, `the card covers captions or moved the live edge: ${JSON.stringify(card)}`);
-    assert(card.listBox === listBefore, `M3-D-04: the caption list changed place or size when the card opened: ${listBefore} -> ${card.listBox}`);
+    // The region opens for the card: the captions get narrower (one re-wrap), and the list keeps its place and height.
+    const edges = (box) => box.split(',').filter((_, i) => i !== 2).join(',');
+    assert(edges(card.listBox) === edges(listBefore), `M3-D-04: the caption list changed place or height when the card opened: ${listBefore} -> ${card.listBox}`);
 
     // No key points were made for it, and the log has the request without any text.
     const log = insightsLog().slice(before);
@@ -1450,10 +1460,59 @@ try {
     return { count: () => issues.length, stop: () => { clearInterval(timer); tick(); return { issues: [...new Set(issues)].slice(0, 8), sentences: seen.size, samples }; } };
   })(); return true;`;
 
-  await check('layout: opening Catch me up, adding a bookmark, asking a question, opening Key points and the end of the meeting move no finished sentence (only new captions do)', async () => {
-    await startInsightsRun(2.5);
+  await check('layout: the side region is not there until asked for; opening and closing it keeps the reading position (paused and following); with it open, Catch me up, a bookmark, Ask, Key points and the end of the meeting move no finished sentence', async () => {
+    await startInsightsRun(2);
     await main.page(`fullWin().setSize(980, 720); return true;`);
-    await until(`const sc = document.querySelector('.captions-scroll'); return window.innerWidth === 980 && !!sc && sc.scrollHeight > sc.clientHeight + 40;`, 'a caption list that is full', 60000);
+    await until(`const sc = document.querySelector('.captions-scroll'); return window.innerWidth === 980 && !!sc && sc.scrollHeight > sc.clientHeight + 320;`, 'a caption list that is full', 60000);
+    const region = () => page(`const el = document.querySelector('[data-testid=side-region]'); const sc = document.querySelector('.captions-scroll'); const l = sc.getBoundingClientRect();
+      const last = [...document.querySelectorAll('.turn-text')].at(-1).getBoundingClientRect();
+      return { hidden: el.hidden, width: Math.round(el.getBoundingClientRect().width), tab: el.dataset.tab, tabsOnScreen: [...el.querySelectorAll('[role=tab]')].filter((t) => t.getBoundingClientRect().width > 0).length,
+        list: [l.left, l.top, l.width, l.height].map(Math.round), below: Math.round(sc.scrollHeight - sc.clientHeight - sc.scrollTop), newestVisible: last.bottom <= l.bottom + 1 && last.top >= l.top - 1,
+        jump: !!document.querySelector('.jump-to-live') };`);
+    const closed = await region();
+    assert(closed.hidden && closed.width === 0 && closed.tabsOnScreen === 0 && closed.list[2] === 980, `before anything is asked for: ${JSON.stringify(closed)}`);
+
+    // 1. Paused in the middle (the reader scrolled up): the sentence at the top of the view stays where it is
+    //    through the re-wrap, on opening and on closing.
+    await page(`const sc = document.querySelector('.captions-scroll'); sc.scrollTop = sc.scrollTop - 260; return true;`);
+    await until(`return !!document.querySelector('.jump-to-live');`, 'the list to be paused');
+    await sleep(300);
+    const topSentence = `(() => { const sc = document.querySelector('.captions-scroll'); const top = sc.getBoundingClientRect().top;
+      for (const el of sc.querySelectorAll('[data-utterance-id]')) { const b = el.getBoundingClientRect(); if (b.bottom > top + 1) return { id: el.dataset.utteranceId, y: Math.round((b.top - top) * 10) / 10 }; } return null; })()`;
+    const whereIs = (id) => page(`const sc = document.querySelector('.captions-scroll'); const el = [...sc.querySelectorAll('[data-utterance-id]')].find((x) => x.dataset.utteranceId === ${JSON.stringify(id)});
+      return el ? Math.round((el.getBoundingClientRect().top - sc.getBoundingClientRect().top) * 10) / 10 : null;`);
+    const reading = await page(`return ${topSentence};`);
+    await page(`document.querySelector('[data-testid=key-points-button]').click();`);
+    await until(`return !document.querySelector('[data-testid=side-region]').hidden;`, 'the region to open');
+    await sleep(600);
+    const pausedOpen = { region: await region(), y: await whereIs(reading.id) };
+    await page(`document.querySelector('[data-testid=key-points-button]').click();`);
+    await until(`return document.querySelector('[data-testid=side-region]').hidden;`, 'the region to close');
+    await sleep(600);
+    const pausedClosed = { region: await region(), y: await whereIs(reading.id) };
+    console.log(`      paused: the sentence at the top of the view was at ${reading.y} px; with the region open ${pausedOpen.y} px (captions ${pausedOpen.region.list[2]} px wide); closed again ${pausedClosed.y} px`);
+    assert(pausedOpen.region.width >= 240 && pausedOpen.region.list[2] === 980 - pausedOpen.region.width && pausedClosed.region.list[2] === 980, `the region did not open beside the captions and close to nothing: ${JSON.stringify({ pausedOpen, pausedClosed })}`);
+    assert(pausedOpen.y !== null && Math.abs(pausedOpen.y - reading.y) <= 2 && pausedClosed.y !== null && Math.abs(pausedClosed.y - reading.y) <= 2, `the reading position moved: ${JSON.stringify({ reading, open: pausedOpen.y, closed: pausedClosed.y })}`);
+    assert(pausedOpen.region.jump && pausedClosed.region.jump, 'the list started following again by itself');
+
+    // 2. Following: the list stays at the newest text through opening and closing.
+    await pressKey('End', 'End', 35);
+    await until(`return !document.querySelector('.jump-to-live');`, 'the list to follow again');
+    await sleep(300);
+    await page(`document.querySelector('[data-testid=key-points-button]').click();`);
+    await sleep(600);
+    const followOpen = await region();
+    await page(`document.querySelector('[data-testid=key-points-button]').click();`);
+    await sleep(600);
+    const followClosed = await region();
+    for (const [what, at] of [['opening', followOpen], ['closing', followClosed]]) {
+      assert(!at.jump && at.below <= 2 && at.newestVisible && at.list[1] === closed.list[1] && at.list[3] === closed.list[3], `following, after ${what} the region: ${JSON.stringify(at)}`);
+    }
+
+    // 3. With the region open: nothing that happens in it or in the bar moves a finished sentence.
+    await page(`document.querySelector('[data-testid=key-points-button]').click();`);
+    await until(`return document.querySelectorAll('.kp-item').length >= 1;`, 'the key points', 20000);
+    await sleep(600);
     await page(POSITION_MONITOR);
     await sleep(500);
     const step = async (label, act, done) => {
@@ -1471,73 +1530,113 @@ try {
       await send('Input.insertText', { text: 'What was decided?' });
       await pressKey('Enter', 'Enter', 13);
     }, `return document.querySelectorAll('[data-testid=ask-entry]').length >= 1 && !document.querySelector('[data-testid=ask-pending]');`);
-    await step('Key points', () => page(`document.querySelector('[data-testid=side-tab-keyPoints]').click();`), `return document.querySelectorAll('.kp-item').length >= 1;`);
-    assert(await page(`return (await ${api}.session.getState()).status !== 'idle';`), 'the replay ended before the four actions were done: nothing was tested against a running meeting');
-    // The end of the meeting: the bar changes, the notes line appears, and the last thing said stays where it is.
+    // Inside the open region its tabs switch between the views.
+    await step('Key points (the tab inside the region)', () => page(`document.querySelector('[data-testid=side-tab-keyPoints]').click();`), `return document.querySelector('[data-testid=side-region]').dataset.tab === 'keyPoints' && document.querySelectorAll('.kp-item').length >= 1;`);
+    assert(await page(`return (await ${api}.session.getState()).status !== 'idle';`), 'the replay ended before the actions were done: nothing was tested against a running meeting');
+    // The end of the meeting: the bar changes, the notes line appears in the top bar, and the last thing said stays where it is.
     await until(`return (await ${api}.session.getState()).status === 'idle' && !!document.querySelector('[data-testid=notes-bar]');`, 'the end of the meeting', 90000);
     await sleep(1200);
     const end = await page(`const sc = document.querySelector('.captions-scroll'); const last = [...document.querySelectorAll('.turn-text')].at(-1).getBoundingClientRect(); const l = sc.getBoundingClientRect();
       const notes = document.querySelector('[data-testid=notes-bar]').getBoundingClientRect();
-      return { below: Math.round(sc.scrollHeight - sc.clientHeight - sc.scrollTop), lastVisible: last.bottom <= l.bottom + 1 && last.top >= l.top, notesInCaptionColumn: !!document.querySelector('.live-captions [data-testid=notes-bar]'),
+      return { below: Math.round(sc.scrollHeight - sc.clientHeight - sc.scrollTop), lastVisible: last.bottom <= l.bottom + 1 && last.top >= l.top, notesInTopBar: !!document.querySelector('.top-bar [data-testid=notes-bar]'),
         notesOverList: !(notes.left >= l.right - 0.5 || notes.top >= l.bottom - 0.5 || notes.bottom <= l.top + 0.5), bar: Math.round(document.querySelector('.session-bar').getBoundingClientRect().height) };`);
     const seen = await page(`return window.__positions.stop();`);
-    assert(seen.sentences >= 20 && seen.samples > 200, `the monitor saw too little: ${JSON.stringify(seen)}`);
+    assert(seen.sentences >= 20 && seen.samples > 150, `the monitor saw too little: ${JSON.stringify(seen)}`);
     assert(seen.issues.length === 0, `finished text moved: ${JSON.stringify(seen.issues)}`);
-    assert(end.below <= 2 && end.lastVisible && !end.notesInCaptionColumn && !end.notesOverList, `after the meeting ended: ${JSON.stringify(end)}`);
+    assert(end.below <= 2 && end.lastVisible && end.notesInTopBar && !end.notesOverList, `after the meeting ended: ${JSON.stringify(end)}`);
     console.log(`      ${seen.sentences} sentences watched over ${seen.samples} samples; after the end ${end.below} px below the view`);
+    // 4. Closing the region after the end: the list is still at its end.
+    await page(`document.querySelector('[data-testid=side-region] .side-close').click();`);
+    await sleep(600);
+    const endClosed = await region();
+    assert(endClosed.hidden && endClosed.list[2] === 980 && endClosed.below <= 2 && endClosed.newestVisible, `after closing the region on the ended meeting: ${JSON.stringify(endClosed)}`);
   });
 
-  await check('layout: the bottom bar is one row at 980 and at 480 px (idle: only what starts a meeting; in session: Stop, Bookmark, Catch me up, Ask, status); at 480 px the side region opens under the captions and the newest line stays visible', async () => {
-    await startInsightsRun(2);
+  await check('layout: the bottom bar is one row at 980 and at 480 px; each of Key points, Catch me up and Ask has one way in (a button, or an item of the "More" menu at 480 px); Terms is with the title before Start and in the menu during a meeting; at 480 px the region opens under the captions and the newest line stays visible', async () => {
+    // A live session, so the meeting has its own terms (a replay has none).
+    await relaunch({});
+    await page(`await ${api}.settings.set({ sttProvider: 'mock', keepRawAudio: false, preferredLang: 'zh-Hans', keyPointsBackground: false });`);
     const bar = () => page(`const vis = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= 0 && r.right <= innerWidth + 0.5; };
       const b = document.querySelector('.session-bar'); const items = [...b.querySelectorAll('button, input[type=text], fieldset, [data-testid=session-status]')].filter((el) => el.getBoundingClientRect().width > 0);
-      const tops = items.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2));
+      const tops = items.map((el) => Math.round(el.getBoundingClientRect().top + el.getBoundingClientRect().height / 2)); const region = document.querySelector('[data-testid=side-region]');
       return { height: Math.round(b.getBoundingClientRect().height), names: items.map((el) => el.dataset.testid ?? el.getAttribute('aria-label') ?? el.textContent.trim()), allInside: items.every(vis),
-        oneRow: Math.max(...tops) - Math.min(...tops) <= 6, tabs: [...document.querySelectorAll('[data-testid=side-region] [role=tab]')].map((t) => t.textContent), page: document.documentElement.scrollWidth, win: innerWidth };`);
+        oneRow: Math.max(...tops) - Math.min(...tops) <= 6, regionWidth: region ? Math.round(region.getBoundingClientRect().width) : null, regionHeight: region ? Math.round(region.getBoundingClientRect().height) : null,
+        termsWithTitle: !!b.querySelector('.title-group [data-testid=terms-button]'), page: document.documentElement.scrollWidth, win: innerWidth };`);
     const size = async (width, height) => {
       await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 0, mobile: false });
       await until(`return innerWidth === ${width};`, `a ${width} px window`);
       await sleep(300);
     };
+    const menu = async () => {
+      await page(`document.querySelector('.session-bar [data-testid=bar-menu-button]').click();`);
+      await until(`return !document.querySelector('.session-bar [data-testid=bar-menu]').hidden;`, 'the More menu');
+      return page(`return [...document.querySelectorAll('.session-bar [data-testid=bar-menu] [role=menuitem]')].map((i) => i.dataset.testid.replace('bar-menu-', ''));`);
+    };
+    const closeMenu = async () => {
+      await pressKey('Escape', 'Escape', 27);
+      await until(`return document.querySelector('.session-bar [data-testid=bar-menu]').hidden;`, 'the menu to close');
+    };
     try {
+      // Before Start: only what starts a meeting; Terms belongs to the title's field group.
       await size(980, 688);
-      const wide = await bar();
-      assert(wide.height <= 50 && wide.oneRow && wide.allInside && wide.page === 980, `in session at 980 px: ${JSON.stringify(wide)}`);
-      assert(['Stop', 'bookmark-button', 'catch-up-button', 'ask-button', 'session-status'].every((n) => wide.names.includes(n)), `in session at 980 px the bar holds ${JSON.stringify(wide.names)}`);
+      await page(`[...document.querySelectorAll('.top-bar .tab')].find((b) => b.textContent.trim() === 'Live').click();`);
+      const idleWide = await bar();
+      assert(idleWide.height <= 50 && idleWide.oneRow && idleWide.allInside && idleWide.termsWithTitle, `idle at 980 px: ${JSON.stringify(idleWide)}`);
+      assert(idleWide.names.includes('Start') && idleWide.names.includes('Meeting type') && !idleWide.names.some((n) => /catch-up|ask-button|key-points|bookmark|Stop|bar-menu/.test(n)), `idle at 980 px the bar holds ${JSON.stringify(idleWide.names)}`);
+      await size(480, 360);
+      const idleNarrow = await bar();
+      assert(idleNarrow.height <= 50 && idleNarrow.oneRow && idleNarrow.allInside && idleNarrow.page === 480, `idle at 480 px: ${JSON.stringify(idleNarrow)}`);
+      assert(idleNarrow.names.includes('Start') && idleNarrow.names.includes('Meeting type') && !idleNarrow.names.includes('terms-button') && idleNarrow.names.includes('bar-menu-button'), `idle at 480 px the bar holds ${JSON.stringify(idleNarrow.names)}`);
+      assert(JSON.stringify(await menu()) === JSON.stringify(['terms']), 'idle at 480 px the More menu is not just Terms');
+      await closeMenu();
 
+      // In session at 980 px: buttons for the three views, Terms in the menu and nowhere else.
+      await size(980, 688);
+      await startLive({ scenario: 'room', title: 'e2e layout bar' });
+      await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening' && document.querySelectorAll('.sentence').length >= 1;`, 'a finished sentence', 30000);
+      const wide = await bar();
+      assert(wide.height <= 50 && wide.oneRow && wide.allInside && wide.page === 980 && wide.regionWidth === 0, `in session at 980 px: ${JSON.stringify(wide)}`);
+      assert(JSON.stringify(wide.names.filter((n) => !/Privacy/.test(n))) === JSON.stringify(['Stop', 'bookmark-button', 'key-points-button', 'catch-up-button', 'ask-button', 'bar-menu-button', 'session-status']), `in session at 980 px the bar holds ${JSON.stringify(wide.names)}`);
+      assert(JSON.stringify(await menu()) === JSON.stringify(['terms']), 'in session at 980 px the More menu is not just Terms');
+      await closeMenu();
+      assert(await page(`return [...document.querySelectorAll('[data-testid=side-region] [role=tab]')].every((t) => t.getBoundingClientRect().width === 0);`), 'the tabs of the closed region are on screen: a second way in');
+
+      // In session at 480 px: the three views are items of the menu.
       await size(480, 360);
       const narrow = await bar();
-      assert(narrow.height <= 50 && narrow.oneRow && narrow.allInside && narrow.page === 480, `in session at 480 px: ${JSON.stringify(narrow)}`);
-      // At this width "Catch me up" and "Ask" are the tabs of the strip right above the bar.
-      assert(['Stop', 'bookmark-button', 'session-status'].every((n) => narrow.names.includes(n)) && narrow.tabs.includes('Catch me up') && narrow.tabs.includes('Ask'), `in session at 480 px: ${JSON.stringify(narrow)}`);
-      // The strip opens upward into a sheet; the caption list ends above it with the newest line in view.
-      const sheet = async (tab) => {
-        await page(`document.querySelector('[data-testid=side-tab-${tab}]').click();`);
+      assert(narrow.height <= 50 && narrow.oneRow && narrow.allInside && narrow.page === 480 && narrow.regionHeight === 0, `in session at 480 px: ${JSON.stringify(narrow)}`);
+      assert(JSON.stringify(narrow.names.filter((n) => !/Privacy/.test(n))) === JSON.stringify(['Stop', 'bookmark-button', 'bar-menu-button', 'session-status']), `in session at 480 px the bar holds ${JSON.stringify(narrow.names)}`);
+      const items = await menu();
+      assert(JSON.stringify(items) === JSON.stringify(['keyPoints', 'catchUp', 'ask', 'terms']), `the More menu at 480 px: ${JSON.stringify(items)}`);
+      // From the keyboard: the first item has the focus, the arrows move, Enter chooses.
+      const focused = await page(`return document.activeElement?.dataset.testid;`);
+      await pressKey('ArrowDown', 'ArrowDown', 40);
+      await pressKey('ArrowDown', 'ArrowDown', 40);
+      const moved = await page(`return document.activeElement?.dataset.testid;`);
+      assert(focused === 'bar-menu-keyPoints' && moved === 'bar-menu-ask', `menu focus: ${focused} then ${moved}`);
+      // The sheet: under the captions, the newest line in view, the same height from view to view.
+      const sheet = async (pick) => {
+        await pick();
         await sleep(500);
         return page(`const l = document.querySelector('.captions-scroll').getBoundingClientRect(); const region = document.querySelector('[data-testid=side-region]').getBoundingClientRect();
           const last = [...document.querySelectorAll('.turn-text')].at(-1).getBoundingClientRect();
-          return { tab: document.querySelector('[data-testid=side-region]').dataset.tab, list: Math.round(l.height), sheet: Math.round(region.height), under: region.top >= l.bottom - 0.5,
-            newestVisible: last.bottom <= l.bottom + 1 && last.bottom - 28 >= l.top - 1, page: document.documentElement.scrollWidth };`);
+          return { tab: document.querySelector('[data-testid=side-region]').dataset.tab, list: Math.round(l.height), sheet: Math.round(region.height), under: region.top >= l.bottom - 1,
+            newestVisible: last.bottom <= l.bottom + 1 && last.bottom - 28 >= l.top - 1, menuClosed: document.querySelector('.session-bar [data-testid=bar-menu]').hidden, page: document.documentElement.scrollWidth };`);
       };
-      const ask = await sheet('ask');
-      assert(ask.tab === 'ask' && ask.under && ask.newestVisible && ask.list >= 84 && ask.sheet >= 120 && ask.page === 480, `Ask at 480 px: ${JSON.stringify(ask)}`);
-      const kp = await sheet('keyPoints');
-      assert(kp.tab === 'keyPoints' && kp.under && kp.newestVisible && kp.list === ask.list, `Key points at 480 px (the sheet keeps its height from tab to tab): ${JSON.stringify({ kp, ask })}`);
+      const ask = await sheet(() => page(`document.activeElement.click();`));
+      assert(ask.tab === 'ask' && ask.menuClosed && ask.under && ask.newestVisible && ask.list >= 84 && ask.sheet >= 120 && ask.page === 480, `Ask at 480 px: ${JSON.stringify(ask)}`);
+      const kp = await sheet(() => page(`document.querySelector('[data-testid=side-tab-keyPoints]').click();`));
+      assert(kp.tab === 'keyPoints' && kp.under && kp.newestVisible && kp.list === ask.list, `Key points at 480 px (the sheet keeps its height from view to view): ${JSON.stringify({ kp, ask })}`);
       await page(`document.querySelector('[data-testid=side-region] .side-close').click();`);
+      await until(`return document.querySelector('[data-testid=side-region]').hidden;`, 'the sheet to close');
+      assert((await bar()).regionHeight === 0, 'the closed sheet still takes room');
 
-      // Idle: only what starts a meeting, at both widths.
       await stop();
       await until(`return (await ${api}.session.getState()).status === 'idle' && !document.querySelector('.button-stop');`, 'the session to stop');
-      const idleNarrow = await bar();
-      await size(980, 688);
-      const idleWide = await bar();
-      for (const [at, idleBar] of [['480', idleNarrow], ['980', idleWide]]) {
-        assert(idleBar.height <= 50 && idleBar.oneRow && idleBar.allInside, `idle at ${at} px: ${JSON.stringify(idleBar)}`);
-        assert(idleBar.names.includes('Start') && idleBar.names.includes('Meeting type') && !idleBar.names.some((n) => /catch-up|ask-button|bookmark|Stop/.test(n)), `idle at ${at} px the bar holds ${JSON.stringify(idleBar.names)}`);
-      }
-      assert(idleNarrow.height === narrow.height && idleWide.height === wide.height, 'the bar changes height when the session ends');
+      assert((await bar()).height === narrow.height && wide.height === idleWide.height, 'the bar changes height when the session ends');
     } finally {
       await send('Emulation.clearDeviceMetricsOverride');
+      if (await page(`return (await ${api}.session.getState()).status !== 'idle';`)) await stop();
     }
   });
 
@@ -1678,8 +1777,15 @@ try {
     const terms = await page(`return (await ${api}.glossary.get({ meetingId: ${JSON.stringify(meetingId)} })).meetingEntries.map((e) => [e.term, e.note]);`);
     assert(JSON.stringify(terms) === JSON.stringify([['Kestrel', 'the Q3 project']]), `meeting terms: ${JSON.stringify(terms)}`);
     assert(/key terms: 2 of 2 sent to mock/.test(appLog.slice(logFrom)), 'the app log does not say that both key terms went to speech recognition');
-    // During the meeting the same control shows the meeting's terms.
-    await until(`return document.querySelector('.session-controls [data-testid=terms-button]')?.textContent === 'Terms (1)';`, 'the Terms button of the running meeting');
+    // During the meeting the terms are in the bar's "More" menu, not a button of the bar (M4-D-07).
+    await until(`return !!document.querySelector('.session-bar [data-testid=bar-menu-button]');`, 'the More menu of the running meeting');
+    assert(await page(`return !document.querySelector('.session-bar [data-testid=terms-button]');`), 'a Terms button is in the session bar during a meeting');
+    await page(`document.querySelector('.session-bar [data-testid=bar-menu-button]').click();`);
+    await until(`return !document.querySelector('[data-testid=bar-menu]').hidden;`, 'the menu');
+    await page(`document.querySelector('[data-testid=bar-menu-terms]').click();`);
+    await until(`const box = document.querySelector('.session-bar [data-testid=terms-popover]'); return !!box && !box.hidden && box.querySelectorAll('.terms-list li').length === 1 && document.querySelector('[data-testid=bar-menu]').hidden;`, 'the terms of the running meeting');
+    await pressKey('Escape', 'Escape', 27);
+    await until(`return document.querySelector('.session-bar [data-testid=terms-popover]').hidden;`, 'the terms panel to close');
 
     // Two different speakers with finished sentences (the mock's script, about 20 s of audio).
     const labels = `[...document.querySelectorAll('article.turn')].filter((t) => t.querySelector('.sentence')).map((t) => ({ label: t.querySelector('.speaker-label').textContent, me: t.querySelector('[data-testid=speaker-me]')?.textContent ?? null }))`;
@@ -1731,7 +1837,7 @@ try {
 
   await check('M4 key points in the meeting\'s language: the switch translates the same items once, on demand, caches them, and a saved meeting has it too', async () => {
     const meetingId = await startInsightsRun(20);
-    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
+    await page(`document.querySelector('[data-testid=key-points-button]').click(); return true;`);
     await until(`return (await ${api}.session.getState()).status === 'idle' && document.querySelectorAll('.kp-item').length >= 3
       && document.querySelector('[data-testid=key-points-panel]').dataset.updating === 'false';`, 'the key points of the finished replay', 40000);
     const before = renderingLog().length;
@@ -1768,8 +1874,8 @@ try {
     await page(`[...document.querySelectorAll('.tab')].find((b) => b.textContent === 'Meetings').click(); return true;`);
     await until(`return document.querySelectorAll('[data-testid=meeting-item] .meeting-open').length > 0;`, 'the meetings list');
     await page(`document.querySelector('[data-testid=meeting-item] .meeting-open').click(); return true;`);
-    await until(`return !!document.querySelector('.transcript-page [data-testid=side-tab-keyPoints]') && ${sentences} > 0;`, 'the saved transcript');
-    await page(`document.querySelector('.transcript-page [data-testid=side-tab-keyPoints]').click(); return true;`);
+    await until(`return !!document.querySelector('.transcript-page [data-testid=key-points-button]') && ${sentences} > 0;`, 'the saved transcript');
+    await page(`document.querySelector('.transcript-page [data-testid=key-points-button]').click(); return true;`);
     await until(`return !!document.querySelector('[data-testid=key-points-language]');`, 'the switch in the saved meeting');
     await page(`document.querySelector('[data-testid=key-points-language] [data-view=meeting]').click(); return true;`);
     await until(`return document.querySelector('[data-testid=key-points-panel]').dataset.lang === 'en' && document.querySelectorAll('.kp-item').length > 0;`, 'the stored English key points');
@@ -1843,7 +1949,7 @@ try {
     await until(`return document.querySelector('[data-testid=session-status]').dataset.status === 'listening' && ${sentences} >= 1;`, 'the replay to be under way', 40000);
     const meetingId = await page(`return (await ${api}.session.getState()).meetingId;`);
     // Key points are made at Stop because the panel is open; notes are asked for (a replay writes none by itself).
-    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
+    await page(`document.querySelector('[data-testid=key-points-button]').click(); return true;`);
     await until(`return (await ${api}.session.getState()).status === 'idle' && (await ${api}.meetings.get(${JSON.stringify(meetingId)})).keyPoints?.behind === 0;`, 'the key points at Stop', 40000);
     await page(`await ${api}.notes.generate({ meetingId: ${JSON.stringify(meetingId)}, lang: 'zh-Hans' }); return true;`);
     await until(`return (await ${api}.notes.get(${JSON.stringify(meetingId)})).entries.some((e) => e.state === 'done');`, 'the notes');
@@ -2074,11 +2180,11 @@ try {
     const before = await page(`return { hint: !!document.querySelector('[data-testid=audio-hint]'), at: ${where} };`);
     await until(`return document.querySelector('[data-testid=audio-hint]')?.dataset.hint === 'mic-zeros';`, 'the silent-input hint');
     const after = await page(`const h = document.querySelector('[data-testid=audio-hint]'); const m = document.querySelector('.session-bar [data-testid=level-meter]');
-      return { at: ${where}, text: h.textContent, inSide: !!h.closest('.side-region'), inCaptions: !!h.closest('.live-captions'), overlap: (() => { const a = h.getBoundingClientRect(); const c = document.querySelector('.live-captions').getBoundingClientRect(); return a.left < c.right && a.right > c.left && a.top < c.bottom && a.bottom > c.top; })(),
+      return { at: ${where}, text: h.textContent, inSide: !!h.closest('.top-bar .top-notice'), inCaptions: !!h.closest('.live-captions'), overlap: (() => { const a = h.getBoundingClientRect(); const c = document.querySelector('.live-captions').getBoundingClientRect(); return a.left < c.right && a.right > c.left && a.top < c.bottom && a.bottom > c.top; })(),
         flat: m?.querySelector('.level-row')?.dataset.flat, blocking: !!document.querySelector('dialog[open], [role=dialog], [role=alertdialog]') };`);
     assert(!before.hint, 'the hint showed before the silence time had passed');
     assert(/microphone is delivering only silence/i.test(after.text) && /Sound > Input/.test(after.text), `hint text: ${after.text}`);
-    assert(after.inSide && !after.inCaptions && !after.overlap, `hint placement: in side region ${after.inSide}, in captions ${after.inCaptions}, overlapping captions ${after.overlap}`);
+    assert(after.inSide && !after.inCaptions && !after.overlap, `hint placement: in the top bar's notice slot ${after.inSide}, in captions ${after.inCaptions}, overlapping captions ${after.overlap}`);
     assert(JSON.stringify(after.at) === JSON.stringify(before.at), `captions moved when the hint appeared: ${JSON.stringify(before.at)} -> ${JSON.stringify(after.at)}`);
     assert(after.flat === 'true' && !after.blocking, `meter flat ${after.flat}, blocking dialog ${after.blocking}`);
     // The overlay says it in its bar.
@@ -2129,7 +2235,7 @@ try {
   /* ------------------------------------------------ fixes from the M4 test pass */
   await check('M4-D-04 key points: a panel opened before any key points exist offers the language switch as soon as the first update arrives, during the session, without reopening the tab', async () => {
     await startInsightsRun(4);
-    await page(`document.querySelector('[data-testid=side-tab-keyPoints]').click(); return true;`);
+    await page(`document.querySelector('[data-testid=key-points-button]').click(); return true;`);
     const empty = await page(`return { items: document.querySelectorAll('.kp-item').length, hasSwitch: !!document.querySelector('[data-testid=key-points-language]') };`);
     assert(empty.items === 0 && !empty.hasSwitch, `the panel was not empty when opened: ${JSON.stringify(empty)}`);
     await until(`return document.querySelectorAll('.kp-item').length > 0;`, 'the first key points', 60000);
