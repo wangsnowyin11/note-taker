@@ -203,9 +203,11 @@ export class SetupService {
         // With a recording as input there is nobody to speak: the plain "not silence" test applies.
         { ...this.deps.captureTest, systemAudio: req.systemAudio, expectPrompt: before === 'undetermined', requireSpeech: req.speak === true && !recording },
       ).catch((err: unknown) => ({ microphone: { outcome: 'failed' as const, peak: 0 }, systemAudio: null, error: toSessionError(err, 'audio-failed') }));
-      log.info(`capture test: microphone ${outcome.microphone.outcome}, system audio ${outcome.systemAudio?.outcome ?? 'not tested'}`);
+      const floor = 'noiseFloor' in outcome && outcome.noiseFloor !== undefined ? `, room noise ${outcome.noiseFloor.toFixed(4)}, loudest ${outcome.microphone.peak.toFixed(4)}` : '';
+      log.info(`capture test: microphone ${outcome.microphone.outcome}, system audio ${outcome.systemAudio?.outcome ?? 'not tested'}${floor}`);
+      const { noiseFloor: _noiseFloor, ...result } = outcome as typeof outcome & { noiseFloor?: number };
       if (outcome.systemAudio?.outcome === 'captured' && !recording) this.systemAudioHeard(false);
-      return { ...outcome, view: await this.changed() };
+      return { ...result, view: await this.changed() };
     } finally {
       this.testing = false;
       this.deps.monitor.endFor(null);

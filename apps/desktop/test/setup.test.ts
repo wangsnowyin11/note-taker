@@ -471,14 +471,18 @@ describe('runCaptureTest', () => {
     };
     const room = (n: number, level = 0.002): number[] => Array.from({ length: n }, () => level);
     expect(feed(room(100))).toBe(false);
-    expect(feed([...room(60), ...Array.from({ length: 10 }, () => 0.1)])).toBe(true);
+    expect(feed([...room(90), ...Array.from({ length: 20 }, () => 0.1)])).toBe(true);
+    // Start-up is not the room: padded silence and the first 0.3 s of the device are left out of the floor.
+    expect(feed([0, 0, 0, 0.4, 0.4, 0.4, ...room(120)])).toBe(false);
+    // A few key presses or a short knock are not a voice.
+    expect(feed([...room(90), 0.2, 0.2, 0.2, 0.2, 0.2, 0.2, ...room(10)])).toBe(false);
     // One click or cough of two frames is not a voice.
     expect(feed([...room(60), 0.5, 0.5, ...room(20)])).toBe(false);
     // Louder than the floor, but too faint to be someone speaking to the microphone.
-    expect(feed([...room(60, 0.0005), ...Array.from({ length: 20 }, () => 0.008)])).toBe(false);
+    expect(feed([...room(90, 0.0005), ...Array.from({ length: 20 }, () => 0.02)])).toBe(false);
     // In a noisy room the bar rises with the room.
-    expect(feed([...room(60, 0.02), ...Array.from({ length: 20 }, () => 0.05)])).toBe(false);
-    expect(feed([...room(60, 0.02), ...Array.from({ length: 20 }, () => 0.2)])).toBe(true);
+    expect(feed([...room(90, 0.02), ...Array.from({ length: 20 }, () => 0.05)])).toBe(false);
+    expect(feed([...room(90, 0.02), ...Array.from({ length: 20 }, () => 0.2)])).toBe(true);
     // Too little heard to know the floor yet.
     expect(feed(Array.from({ length: 10 }, () => 0.3))).toBe(false);
   });

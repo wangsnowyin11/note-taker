@@ -56,17 +56,30 @@ export type CaptureTestOptions = {
  */
 export class SpeechDetector {
   private readonly peaks: number[] = [];
+  private skipped = 0;
+  private started = false;
   /** A frame counts when it is this many times the floor (about 12 dB) ... */
   static readonly RISE = 4;
-  /** ... and at least this loud (about -36 dBFS), 0 to 1. */
-  static readonly MIN_PEAK = 0.015;
-  /** Frames (20 ms each) that must count within the last second. */
-  static readonly NEEDED = 8;
-  /** Frames to hear before judging: the floor needs something to stand on. */
-  static readonly WARM_UP = 25;
+  /** ... and at least this loud (about -30 dBFS), 0 to 1. A voice at a laptop peaks well above it; a quiet room does not reach it. */
+  static readonly MIN_PEAK = 0.03;
+  /** Frames (20 ms each) that must count within the last second: 0.3 s of sound, more than a click, a cough or a key press. */
+  static readonly NEEDED = 15;
+  /** Frames of real sound to hear before judging (1 s): the floor needs something to stand on. */
+  static readonly WARM_UP = 50;
+  /** Frames dropped after the microphone starts delivering (0.3 s): devices open with a click or a ramp. */
+  static readonly SETTLE = 15;
 
   /** Adds the peak (0 to 1) of one 20 ms frame. */
   add(peak: number): void {
+    // Capture begins with padded silence until the device delivers; that is not the room and must not become the floor.
+    if (!this.started) {
+      if (peak === 0) return;
+      this.started = true;
+    }
+    if (this.skipped < SpeechDetector.SETTLE) {
+      this.skipped++;
+      return;
+    }
     this.peaks.push(peak);
   }
 
@@ -84,6 +97,8 @@ export class SpeechDetector {
 }
 
 export type CaptureTestOutcome = {
+  /** With `requireSpeech`: the room's noise floor the voice was measured against (0 to 1), for the log. */
+  noiseFloor?: number;
   microphone: { outcome: CaptureOutcome; peak: number };
   systemAudio: { outcome: CaptureOutcome; peak: number } | null;
   error: SessionError | null;
@@ -121,6 +136,7 @@ export async function runCaptureTest(deps: CaptureTestDeps, options: CaptureTest
     microphone: { outcome: mic, peak: peaks[0]! / 32768 },
     systemAudio: options.systemAudio ? { outcome: system, peak: peaks[1]! / 32768 } : null,
     error,
+    ...(options.requireSpeech ? { noiseFloor: speech.floor() } : {}),
   });
   const fromError = (error: SessionError): CaptureTestOutcome => {
     // The helper checks the microphone first: a system-audio refusal means the microphone passed.
