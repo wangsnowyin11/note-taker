@@ -162,3 +162,7 @@ What I would cut or simplify: hide the side region completely until one of its t
 | M4-D-07 and "Terms" in the bar | Fix now: the side region is hidden until one of its views is asked for; one way to reach Catch me up and Ask; Terms moves out of the session bar | caption UI session |
 | M4-D-04, D-05, D-08 | Fix now | key points session |
 | Level meter animating beside the listening indicator | Keep, as the tester suggests | none |
+
+### Triage follow-up (master session, 2026-12-05)
+
+All triaged items are fixed and merged into `main`: D-01 (master), D-04, D-05, D-08 (key points session), D-02, D-03, D-06, D-09 and the shorter flow (onboarding branch), D-07 and Terms out of the session bar (caption UI branch). The last two branches were finished and merged by the master session after their sessions stopped. On the merged tree: 1211 unit tests, typecheck, and 62 end-to-end checks pass (one overlay check was updated to the new no-key wording from D-06).

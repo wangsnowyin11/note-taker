@@ -257,3 +257,14 @@ plays nothing through the speakers, and records no "system audio works" proof.
   whatever data directory that check uses. The setup checks switch it back on and use their own
   data directory (`first-run-data`), so nothing they do reaches the directory the other checks
   share, and each of them closes or leaves setup before it ends.
+
+## 11. Fixes from the M4 test pass, 2026-12-05
+
+Written by the master session, which finished this work after the onboarding session stopped.
+
+- **Flow.** Four screens to a first caption: welcome and languages, speech service, sound, ready. Translation and summaries (Claude) is offered after the first caption, not before it.
+- **M4-D-02.** The speech screen recommends one service (Deepgram), links to its sign-up and pricing pages, and explains an API key in one sentence. Other services are folded away. No model names are shown.
+- **M4-D-03.** With no account, the sound test captions the sentence it plays. Nothing claims live captioning works.
+- **M4-D-06.** Start with no key says a key is needed and leads to the speech screen.
+- **M4-D-09.** The microphone test asks for a few words and passes only on a voice above the room's noise. Padded silence before the device delivers and the first 0.3 s of the device are left out of the noise floor. A pass needs 0.3 s of sound within a second, at least about -30 dBFS and four times the floor, so a click, a cough or a few key presses do not pass. The log line of a capture test records the floor and the loudest frame.
+- **Not checked on a real microphone** after the stricter thresholds: they come from unit tests with synthetic levels. If a quiet speaker fails the test, the log line shows which bar they missed.

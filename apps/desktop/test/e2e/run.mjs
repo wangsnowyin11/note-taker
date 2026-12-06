@@ -930,7 +930,7 @@ try {
       if (!opened) await reopenFullWindow();
       await page(`await ${api}.settings.set({ sttProvider: 'mock' }); await ${api}.overlay.setVisible(false);`);
     }
-    assert(/speech service key is missing or was not accepted/i.test(text) && /Open Settings/.test(text), `the overlay shows only: ${text.replace(/\s+/g, ' ').trim()}`);
+    assert(/Captions need a speech service, and none is set up yet/i.test(text) && !/was not accepted/i.test(text) && /Open Settings/.test(text), `the overlay shows only: ${text.replace(/\s+/g, ' ').trim()}`);
     assert(/speech service key/.test(trayLabel), `the menu-bar item says "${trayLabel}"`);
     assert(opened?.overlayStillVisible, 'the overlay went away');
   });
