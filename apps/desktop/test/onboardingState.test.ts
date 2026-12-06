@@ -1,9 +1,11 @@
 /** The onboarding reducer and its reading of the setup status (M4-A). */
 import { describe, expect, it } from 'vitest';
-import { ONBOARDING_STEP_IDS, type CaptureOutcome, type CaptureTestResult, type SetupItem, type SetupStatus, type SetupView, type SoundCheckState } from '@shared/index';
+import { ONBOARDING_PATH, ONBOARDING_STEP_IDS, type CaptureOutcome, type CaptureTestResult, type SetupItem, type SetupStatus, type SetupView, type SoundCheckState } from '@shared/index';
 import { appReducer, INITIAL_APP_STATE } from '../src/renderer/src/state/app';
 import {
   captureCopy,
+  ITEM_STATE_LABEL,
+  visibleItems,
   initialOnboarding,
   nextStep,
   onboardingReducer,
@@ -44,22 +46,28 @@ const captureResult = (mic: CaptureOutcome, system: CaptureOutcome | null): Capt
 const check = (overrides: Partial<SoundCheckState> = {}): SoundCheckState => ({ running: true, meetingId: 'check', sample: 'speech', sampleText: 'Hello.', durationMs: 5000, error: null, ...overrides });
 
 describe('steps', () => {
-  it('are the seven of PRD 6.1 in order, each with a title, and stop at both ends', () => {
-    expect(ONBOARDING_STEP_IDS).toEqual(['welcome', 'language', 'permissions', 'speech', 'claude', 'sound-check', 'done']);
+  it('four screens lead to a first caption; translation is a fifth that is not on that path', () => {
+    expect(ONBOARDING_PATH).toEqual(['welcome', 'speech', 'permissions', 'done']);
+    expect(ONBOARDING_STEP_IDS).toEqual([...ONBOARDING_PATH, 'claude']);
     for (const step of ONBOARDING_STEP_IDS) expect(STEP_TITLES[step]).not.toBe('');
-    expect(nextStep('welcome')).toBe('language');
+    expect(STEP_TITLES.claude).toBe('Translation and summaries');
+    expect(nextStep('welcome')).toBe('speech');
+    expect(nextStep('permissions')).toBe('done');
     expect(nextStep('done')).toBe('done');
     expect(previousStep('welcome')).toBe('welcome');
-    expect(previousStep('done')).toBe('sound-check');
+    expect(previousStep('done')).toBe('permissions');
+    // Translation is opened from Ready and leads back to it.
+    expect(previousStep('claude')).toBe('done');
+    expect(nextStep('claude')).toBe('done');
   });
 
   it('next, back and goto move through them; every step can be left without doing it', () => {
     let ui = initialOnboarding();
     const visited = [ui.step];
     for (let i = 0; i < 10; i++) visited.push((ui = onboardingReducer(ui, { type: 'next' })).step);
-    expect(visited.slice(0, 7)).toEqual([...ONBOARDING_STEP_IDS]);
+    expect(visited.slice(0, 4)).toEqual([...ONBOARDING_PATH]);
     expect(ui.step).toBe('done');
-    expect(run([{ type: 'back' }, { type: 'back' }], ui).step).toBe('claude');
+    expect(run([{ type: 'back' }, { type: 'back' }], ui).step).toBe('speech');
     expect(run([{ type: 'goto', step: 'speech' }]).step).toBe('speech');
     const same = initialOnboarding('speech');
     expect(onboardingReducer(same, { type: 'goto', step: 'speech' })).toBe(same);
@@ -85,7 +93,6 @@ describe('step marks follow the status, never the clicks', () => {
   it('the button says Continue when the step is done and offers to skip otherwise', () => {
     const ui = initialOnboarding();
     expect(stepDone('welcome', null, ui, 0)).toBe(true);
-    expect(stepDone('language', null, ui, 0)).toBe(true);
     expect(stepDone('permissions', status({ 'system-audio': 'unverified' }), ui, 0)).toBe(false);
     expect(stepDone('permissions', status(), ui, 0)).toBe(true);
     expect(stepDone('speech', status({ speech: 'not-set-up' }), ui, 0)).toBe(false);
@@ -94,17 +101,27 @@ describe('step marks follow the status, never the clicks', () => {
     expect(stepDone('permissions', status({ 'system-audio': 'unverified' }), tested, 0)).toBe(false);
   });
 
-  it('the sound check is done when it has played AND captions arrived', () => {
+  it('the sound screen is done when the sentence has played AND text arrived, or when both lines are proven already', () => {
+    const unproven = status({ 'system-audio': 'unverified' });
     const playing = run([{ type: 'soundCheck.starting' }, { type: 'soundCheck.started', check: check() }]);
-    expect(stepDone('sound-check', status(), playing, 2)).toBe(false);
+    expect(stepDone('permissions', unproven, playing, 2)).toBe(false);
     const finished = onboardingReducer(playing, { type: 'soundCheck.sessionEnded' });
-    expect(stepDone('sound-check', status(), finished, 0)).toBe(false);
-    expect(stepDone('sound-check', status(), finished, 2)).toBe(true);
+    expect(stepDone('permissions', unproven, finished, 0)).toBe(false);
+    expect(stepDone('permissions', unproven, finished, 2)).toBe(true);
+    expect(stepDone('permissions', status(), initialOnboarding(), 0)).toBe(true);
+  });
+
+  it('"Audio capture" is listed only when it is broken; the badges are four words a user can act on', () => {
+    expect(visibleItems(status()).map((i) => i.id)).toEqual(['microphone', 'system-audio', 'speech', 'claude']);
+    expect(visibleItems(status({ capture: 'problem' })).map((i) => i.id)).toContain('capture');
+    expect(stepMark('permissions', status({ capture: 'demo' }))).toBe('ok');
+    expect(new Set(Object.values(ITEM_STATE_LABEL))).toEqual(new Set(['Ready', 'Demo', 'To do', 'Needs attention']));
+    expect(ITEM_STATE_LABEL.unverified).toBe(ITEM_STATE_LABEL['not-set-up']);
   });
 
   it('the last step separates what is proven, what is a stand-in and what is missing', () => {
     const split = splitReady(status({ speech: 'demo', claude: 'not-set-up', 'system-audio': 'unverified' }));
-    expect(split.ready.map((i) => i.id)).toEqual(['capture', 'microphone']);
+    expect(split.ready.map((i) => i.id)).toEqual(['microphone']);
     expect(split.standIns.map((i) => i.id)).toEqual(['speech']);
     expect(split.notReady.map((i) => i.id)).toEqual(['system-audio', 'claude']);
   });
@@ -132,11 +149,16 @@ describe('capture test', () => {
   });
 
   it('every outcome has words; a denial and silent system audio lead to System Settings', () => {
-    const outcomes: CaptureOutcome[] = ['captured', 'silent', 'denied', 'waiting', 'failed'];
+    const outcomes: CaptureOutcome[] = ['captured', 'unheard', 'silent', 'denied', 'waiting', 'failed'];
     for (const kind of ['microphone', 'system-audio'] as const) {
       for (const outcome of outcomes) expect(captureCopy(kind, outcome, 'unknown').text.length).toBeGreaterThan(20);
     }
-    expect(captureCopy('microphone', 'captured', 'granted')).toMatchObject({ tone: 'ok', openSettings: false });
+    expect(captureCopy('microphone', 'captured', 'granted')).toMatchObject({ tone: 'ok', openSettings: false, text: 'Working: Note Taker heard you.' });
+    // M4-D-09: not heard is a warning that says what to check, never "working".
+    const unheard = captureCopy('microphone', 'unheard', 'granted');
+    expect(unheard.tone).toBe('warn');
+    expect(unheard.text).toMatch(/did not hear you/);
+    expect(unheard.text).toMatch(/Sound > Input/);
     expect(captureCopy('microphone', 'denied', 'denied')).toMatchObject({ tone: 'bad', openSettings: true });
     expect(captureCopy('microphone', 'silent', 'granted')).toMatchObject({ tone: 'warn', openSettings: false });
     expect(captureCopy('system-audio', 'captured', 'granted').tone).toBe('ok');

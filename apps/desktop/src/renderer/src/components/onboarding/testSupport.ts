@@ -3,11 +3,11 @@ import { vi } from 'vitest';
 import type { AudioState, CaptureTestResult, NoteTakerApi, SetupItem, SetupStatus, SetupView, SoundCheckState } from '@shared/index';
 
 const ITEMS: SetupItem[] = [
-  { id: 'capture', label: 'Audio capture', state: 'ready', text: 'The part of the app that listens is installed.', step: 'permissions' },
+  { id: 'capture', label: 'Audio capture', state: 'ready', text: 'Installed.', step: 'permissions' },
   { id: 'microphone', label: 'Microphone', state: 'ready', text: 'Note Taker is allowed to use the microphone.', step: 'permissions' },
-  { id: 'system-audio', label: 'System audio', state: 'ready', text: 'Working: sound played on this Mac was captured.', step: 'permissions' },
-  { id: 'speech', label: 'Speech service', state: 'ready', text: 'Deepgram accepted the key.', step: 'speech' },
-  { id: 'claude', label: 'Claude', state: 'ready', text: 'Working (Claude subscription).', step: 'claude' },
+  { id: 'system-audio', label: 'Sound from this Mac', state: 'ready', text: 'Working: sound played on this Mac was captured.', step: 'permissions' },
+  { id: 'speech', label: 'Speech service', state: 'ready', text: 'Deepgram accepted your key.', step: 'speech' },
+  { id: 'claude', label: 'Translation and summaries', state: 'ready', text: 'On. Claude answers through your Claude subscription.', step: 'claude' },
 ];
 
 /** A status where everything is ready; `items` replaces single lines by id. */

@@ -281,6 +281,9 @@ export function App(): React.JSX.Element {
   const shownError = error && error !== dismissed ? error : null;
   const defaultStart = { scenario: defaultScenario, title: '' };
   /* ---- M4-A ---- */
+  // Offered after the first caption, not before it: only once setup is finished and captions can start.
+  const claudeState = setupView?.status.items.find((item) => item.id === 'claude')?.state;
+  const translationOff = setupView !== null && setupView.status.canStart && setupView.onboarding.finishedAt !== null && (claudeState === 'not-set-up' || claudeState === 'unverified');
   const finishSetup = (startNow: boolean): void => {
     void api.setup.setProgress({ finished: true }).catch(() => undefined);
     if (startNow && !active) start(defaultStart);
@@ -494,7 +497,7 @@ export function App(): React.JSX.Element {
                 onRename={rename}
                 onSetSelf={(live.meeting?.scenario ?? session.scenario) === 'online' ? undefined : setSelf}
                 label="Live captions"
-                empty={<EmptyLive active={active} setupUnfinished={setupView !== null && !setupView.status.canStart} onOpenSetup={() => openSetup()} />}
+                empty={<EmptyLive active={active} setupUnfinished={setupView !== null && !setupView.status.canStart} translationOff={translationOff} onOpenSetup={(step) => openSetup(step)} />}
               />
             </div>
             <SideRegion<LiveTab> label="Key points, catch-up and questions" tabs={sideTabs} active={side} onSelect={selectSide} notice={audioNotice ?? notesNotice} />
@@ -570,7 +573,17 @@ export function App(): React.JSX.Element {
   );
 }
 
-function EmptyLive({ active, setupUnfinished, onOpenSetup }: { active: boolean; setupUnfinished?: boolean; onOpenSetup?: () => void }): React.JSX.Element {
+function EmptyLive({
+  active,
+  setupUnfinished,
+  translationOff,
+  onOpenSetup,
+}: {
+  active: boolean;
+  setupUnfinished?: boolean;
+  translationOff?: boolean;
+  onOpenSetup?: (step?: OnboardingStepId) => void;
+}): React.JSX.Element {
   if (active) {
     return <p className="empty-lead">Listening. Captions appear here as soon as someone speaks.</p>;
   }
@@ -582,8 +595,16 @@ function EmptyLive({ active, setupUnfinished, onOpenSetup }: { active: boolean; 
       {setupUnfinished && onOpenSetup && (
         <p className="muted" data-testid="setup-unfinished">
           Setup is not finished yet.{' '}
-          <button type="button" className="link-button" onClick={onOpenSetup}>
+          <button type="button" className="link-button" onClick={() => onOpenSetup()}>
             Continue setup
+          </button>
+        </p>
+      )}
+      {!setupUnfinished && translationOff && onOpenSetup && (
+        <p className="muted" data-testid="translation-off">
+          Translation and summaries are not turned on yet.{' '}
+          <button type="button" className="link-button" onClick={() => onOpenSetup('claude')}>
+            Turn on
           </button>
         </p>
       )}

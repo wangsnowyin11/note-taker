@@ -12,7 +12,14 @@ import type { SttProviderId } from './settings';
 
 /* ------------------------------------------------------------ onboarding */
 
-export const ONBOARDING_STEP_IDS = ['welcome', 'language', 'permissions', 'speech', 'claude', 'sound-check', 'done'] as const;
+/**
+ * The screens of guided setup. The first four are the path to a first caption (welcome and
+ * languages, the speech service, sound in and out, ready); `claude` comes after it, offered as
+ * "translation and summaries", because captions do not need it.
+ */
+export const ONBOARDING_STEP_IDS = ['welcome', 'speech', 'permissions', 'done', 'claude'] as const;
+/** The screens between a new user and a first caption, in order. */
+export const ONBOARDING_PATH = ['welcome', 'speech', 'permissions', 'done'] as const satisfies readonly (typeof ONBOARDING_STEP_IDS)[number][];
 export type OnboardingStepId = (typeof ONBOARDING_STEP_IDS)[number];
 export function isOnboardingStepId(value: unknown): value is OnboardingStepId {
   return typeof value === 'string' && (ONBOARDING_STEP_IDS as readonly string[]).includes(value);
@@ -149,15 +156,22 @@ export function setupStepForError(code: SessionError['code'], status: SetupStatu
 /* ------------------------------------------------------- capture test */
 
 /**
- * `captured`: samples that are not silence arrived. `silent`: capture ran but every sample was
- * zero. `denied`: the system refused. `waiting`: the system prompt was not answered in time.
- * `failed`: capture could not run for another reason.
+ * `captured`: samples that are not silence arrived (with `speak`: a voice clearly above the room's
+ * noise was heard). `unheard`: sound arrives, but nothing rose above the room's noise while the
+ * user was asked to speak. `silent`: capture ran but every sample was zero. `denied`: the system
+ * refused. `waiting`: the system prompt was not answered in time. `failed`: capture could not run
+ * for another reason.
  */
-export type CaptureOutcome = 'captured' | 'silent' | 'denied' | 'waiting' | 'failed';
+export type CaptureOutcome = 'captured' | 'unheard' | 'silent' | 'denied' | 'waiting' | 'failed';
 
 export type CaptureTestRequest = {
   /** Also test system audio by playing a short tone through the speakers. */
   systemAudio: boolean;
+  /**
+   * The user was asked to say a few words: the microphone passes only when its level rises clearly
+   * above the room's noise within a few seconds. Without it, any sound that is not silence passes.
+   */
+  speak?: boolean;
 };
 
 export type CaptureTestResult = {

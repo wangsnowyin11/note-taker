@@ -114,23 +114,23 @@ export type SttProviderInfo = {
   needsKey: boolean;
 };
 export const STT_PROVIDERS: Record<SttProviderId, SttProviderInfo> = {
-  deepgram: { label: 'Deepgram', description: 'Cloud speech-to-text (Nova-3). Needs an API key.', needsKey: true },
+  deepgram: { label: 'Deepgram', description: 'Online speech service. Recommended: the one Note Taker has been used with in real meetings. Needs an API key.', needsKey: true },
   speechmatics: {
     label: 'Speechmatics',
-    description: 'Cloud speech-to-text (Enhanced). Needs an API key. Not yet tried on a real meeting.',
+    description: 'Online speech service. Needs an API key. Not yet used with Note Taker in a real meeting.',
     needsKey: true,
   },
   soniox: {
     label: 'Soniox',
-    description: 'Cloud speech-to-text (stt-rt-v6). Needs an API key. Not yet tried on a real meeting.',
+    description: 'Online speech service. Needs an API key. Not yet used with Note Taker in a real meeting.',
     needsKey: true,
   },
   assemblyai: {
     label: 'AssemblyAI',
-    description: 'Cloud speech-to-text (STT 3.7 Realtime). Needs an API key. Its live speaker labels are in beta. Not yet tried on a real meeting.',
+    description: 'Online speech service. Needs an API key. Telling speakers apart is still experimental there. Not yet used with Note Taker in a real meeting.',
     needsKey: true,
   },
-  mock: { label: 'Mock', description: 'Scripted sample captions for testing. Sends no audio anywhere and needs no key.', needsKey: false },
+  mock: { label: 'Demo (no account)', description: 'Prepared sample text instead of what is really said. Sends no sound anywhere and needs no key.', needsKey: false },
 };
 
 export const DEFAULT_SETTINGS: Settings = {

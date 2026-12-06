@@ -5,7 +5,7 @@
  * `SetupStatus`; nothing here decides that something works.
  */
 import {
-  ONBOARDING_STEP_IDS,
+  ONBOARDING_PATH,
   type CaptureOutcome,
   type CaptureTestResult,
   type LlmTestResult,
@@ -19,12 +19,10 @@ import {
 
 export const STEP_TITLES: Record<OnboardingStepId, string> = {
   welcome: 'Welcome',
-  language: 'Languages',
-  permissions: 'Microphone and sound',
   speech: 'Speech service',
-  claude: 'Claude',
-  'sound-check': 'Sound check',
+  permissions: 'Sound',
   done: 'Ready',
+  claude: 'Translation and summaries',
 };
 
 export type OnboardingUi = {
@@ -75,11 +73,17 @@ export function initialOnboarding(step: OnboardingStepId = 'welcome'): Onboardin
   };
 }
 
+/**
+ * The path to a first caption is welcome, speech, sound, ready. "Translation and summaries"
+ * (`claude`) is not on it: it is opened from Ready (or later, from Settings) and leads back there.
+ */
 export function nextStep(step: OnboardingStepId): OnboardingStepId {
-  return ONBOARDING_STEP_IDS[Math.min(ONBOARDING_STEP_IDS.indexOf(step) + 1, ONBOARDING_STEP_IDS.length - 1)]!;
+  const at = (ONBOARDING_PATH as readonly OnboardingStepId[]).indexOf(step);
+  return at === -1 ? 'done' : ONBOARDING_PATH[Math.min(at + 1, ONBOARDING_PATH.length - 1)]!;
 }
 export function previousStep(step: OnboardingStepId): OnboardingStepId {
-  return ONBOARDING_STEP_IDS[Math.max(ONBOARDING_STEP_IDS.indexOf(step) - 1, 0)]!;
+  const at = (ONBOARDING_PATH as readonly OnboardingStepId[]).indexOf(step);
+  return at === -1 ? 'done' : ONBOARDING_PATH[Math.max(at - 1, 0)]!;
 }
 
 export function onboardingReducer(state: OnboardingUi, action: OnboardingAction): OnboardingUi {
@@ -144,7 +148,9 @@ export type StepMark = 'ok' | 'problem' | 'todo' | 'none';
 
 export function stepMark(step: OnboardingStepId, status: SetupStatus | null): StepMark {
   if (!status) return 'none';
-  const states = status.items.filter((item) => item.step === step).map((item) => item.state);
+  const states = visibleItems(status)
+    .filter((item) => item.step === step)
+    .map((item) => item.state);
   if (states.length === 0) return 'none';
   if (states.includes('problem')) return 'problem';
   return states.every(isFine) ? 'ok' : 'todo';
@@ -155,27 +161,38 @@ export function stepMark(step: OnboardingStepId, status: SetupStatus | null): St
  * "Skip for now". Every step can be left either way.
  */
 export function stepDone(step: OnboardingStepId, status: SetupStatus | null, ui: OnboardingUi, captions: number): boolean {
-  if (step === 'welcome' || step === 'language' || step === 'done') return true;
-  if (step === 'sound-check') return ui.soundCheck.phase === 'finished' && captions > 0;
+  if (step === 'welcome' || step === 'done') return true;
+  // Sound: the test has run to its end with text on screen, or both lines are proven already.
+  if (step === 'permissions') return (ui.soundCheck.phase === 'finished' && captions > 0) || stepMark(step, status) === 'ok';
   return stepMark(step, status) === 'ok';
 }
 
 /** For the last step: what is proven, what runs on a labelled stand-in, and what is not usable yet. */
 export function splitReady(status: SetupStatus): { ready: SetupItem[]; standIns: SetupItem[]; notReady: SetupItem[] } {
+  const items = visibleItems(status);
   return {
-    ready: status.items.filter((item) => item.state === 'ready'),
-    standIns: status.items.filter((item) => item.state === 'demo'),
-    notReady: status.items.filter((item) => !isFine(item.state)),
+    ready: items.filter((item) => item.state === 'ready'),
+    standIns: items.filter((item) => item.state === 'demo'),
+    notReady: items.filter((item) => !isFine(item.state)),
   };
 }
 
+/**
+ * Four words a user can act on. "Not checked" and "not set up" are one thing to the reader:
+ * something is left to do, and the sentence beside the badge says what.
+ */
 export const ITEM_STATE_LABEL: Record<SetupItemState, string> = {
   ready: 'Ready',
-  demo: 'Stand-in',
-  unverified: 'Not checked',
-  'not-set-up': 'Not set up',
+  demo: 'Demo',
+  unverified: 'To do',
+  'not-set-up': 'To do',
   problem: 'Needs attention',
 };
+
+/** What the screens list: everything a user can act on. "Audio capture" shows only when it is broken. */
+export function visibleItems(status: SetupStatus): SetupItem[] {
+  return status.items.filter((item) => item.id !== 'capture' || item.state === 'problem');
+}
 
 /* ------------------------------------------------- capture test wording */
 
@@ -191,11 +208,17 @@ export function captureCopy(kind: 'microphone' | 'system-audio', outcome: Captur
   if (kind === 'microphone') {
     switch (outcome) {
       case 'captured':
-        return { tone: 'ok', text: 'Working: the microphone is delivering sound.', openSettings: false };
+        return { tone: 'ok', text: 'Working: Note Taker heard you.', openSettings: false };
+      case 'unheard':
+        return {
+          tone: 'warn',
+          text: 'Note Taker did not hear you. The microphone is on, but nothing louder than the room arrived. Check that the right microphone is chosen in System Settings > Sound > Input and that its input level is not too low, then test again and speak in your normal voice.',
+          openSettings: false,
+        };
       case 'silent':
         return {
           tone: 'warn',
-          text: 'The microphone is allowed but delivers only silence. Check which input device is selected, and its level, in System Settings > Sound > Input.',
+          text: 'The microphone is allowed, but it sends only silence. Check which microphone is chosen, and that it is not muted, in System Settings > Sound > Input.',
           openSettings: false,
         };
       case 'denied':
@@ -212,7 +235,7 @@ export function captureCopy(kind: 'microphone' | 'system-audio', outcome: Captur
   }
   switch (outcome) {
     case 'captured':
-      return { tone: 'ok', text: 'Working: the test tone played on this Mac was captured.', openSettings: false };
+      return { tone: 'ok', text: 'Working: the sound played on this Mac arrived.', openSettings: false };
     case 'denied':
       return {
         tone: 'bad',
@@ -223,7 +246,7 @@ export function captureCopy(kind: 'microphone' | 'system-audio', outcome: Captur
       return {
         tone: permission === 'denied' ? 'bad' : 'warn',
         text:
-          'The test tone was played, but no sound arrived. Most likely Note Taker is not allowed to record system audio yet: open System Settings, go to Privacy & Security > Screen & System Audio Recording and turn on Note Taker under "System Audio Recording Only". If it is already on, check that this Mac\'s sound output works, then test again.',
+          'A sound was played, but it did not arrive. Most likely Note Taker is not allowed to hear this Mac\'s sound yet: open System Settings, go to Privacy & Security > Screen & System Audio Recording and turn on Note Taker under "System Audio Recording Only". If it is already on, check that this Mac\'s sound is not switched off, then test again.',
         openSettings: true,
       };
     case 'waiting':

@@ -84,6 +84,23 @@ export const ERROR_COPY: Record<SessionError['code'], ErrorCopy> = {
   },
 };
 
+/**
+ * M4-D-06. `stt-auth` covers two different situations: no key was ever saved, and a saved key was
+ * refused. Someone who never entered a key must not be told that it "was not accepted".
+ */
+export function isMissingKey(error: SessionError): boolean {
+  return error.code === 'stt-auth' && /^No API key is stored/i.test(error.message);
+}
+
+export const MISSING_KEY_COPY: ErrorCopy = {
+  brief: 'Captions need a speech service, and none is set up yet. Open Settings to add one.',
+  fixIn: 'settings',
+  title: 'Captions need a speech service',
+  body: 'A speech service turns the sound of the meeting into captions, and no key for one is saved yet. Open setup to add a key, or to try the demo without an account. Then press Start again.',
+  actions: ['open-settings', 'retry'],
+};
+
 export function errorCopy(error: SessionError): ErrorCopy {
+  if (isMissingKey(error)) return MISSING_KEY_COPY;
   return ERROR_COPY[error.code] ?? ERROR_COPY.internal;
 }

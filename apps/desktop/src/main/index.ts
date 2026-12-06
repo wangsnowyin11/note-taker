@@ -23,7 +23,7 @@ import { LATENCY_FILE_NAME, LatencyLog, TranslationService } from './translation
 import { createAfterMeeting } from './notes/setup';
 /* ---- M4-A ---- */
 import { LevelMonitor, withLevelMonitor } from './audio/levels';
-import { SetupService, SetupStateFile, setupOptionsFromEnv } from './setup';
+import { SetupService, SetupStateFile, setupOptionsFromEnv, withSoundCheckDemo } from './setup';
 import { verifySttKey } from './stt';
 /* ---- end M4-A ---- */
 import { broadcast, broadcastUi, getMainWindow, isTrustedSender, onPageGone } from './windows';
@@ -120,7 +120,8 @@ async function main(): Promise<void> {
       if (event.type === 'session.state' && !setup.isSoundCheck(event.session)) afterMeeting.sessionChanged(event.session);
       if (event.type === 'session.state') setup.sessionChanged(event.session); // M4-A
     },
-    pipeline: withLevelMonitor(basePipeline, levelMonitor), // M4-A
+    // M4-A: the level monitor listens in; a sound check in demo mode captions the sample's own words.
+    pipeline: withSoundCheckDemo(withLevelMonitor(basePipeline, levelMonitor), { starting: () => setup.startingSoundCheck, provider: () => setup.speechProvider() }),
     meetingAudioDir: platform.paths.meetingAudioDir,
   });
 

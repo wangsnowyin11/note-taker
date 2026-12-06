@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useReducer, useRef } from 'react';
 import {
-  ONBOARDING_STEP_IDS,
+  ONBOARDING_PATH,
   type MeetingId,
   type OnboardingStepId,
   type SessionSnapshot,
@@ -17,10 +17,10 @@ import {
 import { useApi } from '../../api';
 import { failureMessage } from '../../lib/failures';
 import { isSessionActive } from '../../state/app';
-import { initialOnboarding, onboardingReducer, stepDone, stepMark, STEP_TITLES, type StepMark } from '../../state/onboarding';
+import { initialOnboarding, nextStep, onboardingReducer, previousStep, stepDone, stepMark, STEP_TITLES, type StepMark } from '../../state/onboarding';
 import { visibleTurns, type TranscriptState } from '../../state/transcript';
 import type { AudioLevels } from '../../state/useSetup';
-import { ClaudeStep, DoneStep, LanguageStep, PermissionsStep, SoundCheckStep, SpeechStep, WelcomeStep } from './steps';
+import { ClaudeStep, DoneStep, SoundStep, SpeechStep, WelcomeStep, type SoundPhase } from './steps';
 
 type Props = {
   /** null while loading. */
@@ -97,15 +97,15 @@ export function Onboarding(props: Props): React.JSX.Element {
   const checkTurns = checkMeeting !== null && live.meetingId === checkMeeting ? visibleTurns(live.turns) : [];
 
   const goto = (step: OnboardingStepId): void => {
-    if (ui.step === 'sound-check' && step !== 'sound-check') {
+    if (ui.step === 'permissions' && step !== 'permissions') {
       endSoundCheck();
       dispatch({ type: 'soundCheck.reset' });
     }
     dispatch({ type: 'goto', step });
   };
-  const index = ONBOARDING_STEP_IDS.indexOf(ui.step);
-  const next = ONBOARDING_STEP_IDS[index + 1];
-  const previous = ONBOARDING_STEP_IDS[index - 1];
+  const onPath = (ONBOARDING_PATH as readonly OnboardingStepId[]).includes(ui.step);
+  const next = onPath && nextStep(ui.step) !== ui.step ? nextStep(ui.step) : null;
+  const previous = previousStep(ui.step) !== ui.step ? previousStep(ui.step) : null;
 
   const startSoundCheck = (): void => {
     dispatch({ type: 'soundCheck.starting' });
@@ -114,13 +114,28 @@ export function Onboarding(props: Props): React.JSX.Element {
       (err: unknown) => dispatch({ type: 'soundCheck.failed', message: failureMessage('The sound check could not start.', err) }),
     );
   };
-  const testCapture = (what: 'microphone' | 'system-audio'): void => {
-    dispatch({ type: 'capture.started', what });
-    api.setup.testCapture({ systemAudio: what === 'system-audio' }).then(
-      (result) => dispatch({ type: 'capture.finished', result }),
+  /**
+   * "Test sound": one press, two parts. First the microphone, with the user asked to say a few
+   * words (it passes only on a voice above the room's noise). Then the played sentence, which
+   * proves the sound of this Mac and, with a speech service, the captions. A microphone that is
+   * refused or cannot run stops the test there; a quiet one does not.
+   */
+  const testSound = (): void => {
+    endSoundCheck();
+    dispatch({ type: 'soundCheck.reset' });
+    dispatch({ type: 'capture.started', what: 'microphone' });
+    api.setup.testCapture({ systemAudio: false, speak: true }).then(
+      (result) => {
+        dispatch({ type: 'capture.finished', result });
+        const outcome = result.microphone.outcome;
+        if (outcome === 'denied' || outcome === 'failed' || outcome === 'waiting') return;
+        startSoundCheck();
+      },
       (err: unknown) => dispatch({ type: 'capture.failed', message: failureMessage('The test could not run.', err) }),
     );
   };
+  const soundPhase: SoundPhase =
+    ui.capture.running !== null ? 'speak' : ui.soundCheck.phase === 'starting' ? 'starting' : ui.soundCheck.phase === 'running' ? 'playing' : ui.soundCheck.phase === 'finished' ? 'finished' : 'idle';
   const verifySpeech = (): void => {
     dispatch({ type: 'speech.checking' });
     api.setup.verifySpeech().then(
@@ -167,7 +182,7 @@ export function Onboarding(props: Props): React.JSX.Element {
 
       <nav aria-label="Setup steps">
         <ol className="onboarding-steps">
-          {ONBOARDING_STEP_IDS.map((step, i) => {
+          {ONBOARDING_PATH.map((step, i) => {
             const mark = step === 'done' ? 'none' : stepMark(step, status);
             return (
               <li key={step}>
@@ -188,25 +203,49 @@ export function Onboarding(props: Props): React.JSX.Element {
               </li>
             );
           })}
+          {/* Not on the path to a first caption: offered from Ready, and reachable here at any time. */}
+          <li>
+            <button
+              type="button"
+              className="onboarding-step onboarding-step-extra"
+              aria-current={ui.step === 'claude' ? 'step' : undefined}
+              data-mark={stepMark('claude', status)}
+              disabled={busy && ui.step !== 'claude'}
+              onClick={() => goto('claude')}
+            >
+              <span className="onboarding-step-number" aria-hidden="true">
+                {stepMark('claude', status) === 'ok' ? '✓' : '+'}
+              </span>
+              <span className="onboarding-step-title">{STEP_TITLES.claude}</span>
+              <span className="visually-hidden">, optional{stepMark('claude', status) === 'ok' ? ', done' : ''}</span>
+            </button>
+          </li>
         </ol>
       </nav>
 
       <div className="onboarding-body" data-testid={`onboarding-${ui.step}`}>
-        {ui.step === 'welcome' && <WelcomeStep />}
-        {ui.step === 'language' && <LanguageStep settings={settings} onChange={props.onChangeSettings} />}
-        {ui.step === 'permissions' && (
-          <PermissionsStep
-            status={status}
-            capture={ui.capture}
-            levels={levels.meetingId === null ? levels.channels : null}
-            sessionActive={isSessionActive(session)}
-            onTest={testCapture}
-            onRecheck={props.onRefresh}
-          />
-        )}
+        {ui.step === 'welcome' && <WelcomeStep settings={settings} onChange={props.onChangeSettings} />}
         {ui.step === 'speech' && (
           <SpeechStep status={status} settings={settings} speech={ui.speech} onChange={props.onChangeSettings} onVerify={verifySpeech} />
         )}
+        {ui.step === 'permissions' && (
+          <SoundStep
+            status={status}
+            settings={settings}
+            phase={soundPhase}
+            capture={ui.capture}
+            soundCheck={ui.soundCheck}
+            turns={checkTurns}
+            speakers={live.speakers}
+            // The microphone part has no meeting; the played sentence belongs to the check's own.
+            levels={soundPhase === 'speak' ? (levels.meetingId === null ? levels.channels : null) : checkMeeting !== null && levels.meetingId === checkMeeting ? levels.channels : null}
+            sessionActive={isSessionActive(session) && session.meetingId !== checkMeeting}
+            onTest={testSound}
+            onRecheck={props.onRefresh}
+            onGoto={goto}
+          />
+        )}
+        {ui.step === 'done' && <DoneStep status={status} onGoto={goto} onFinish={props.onFinish} onOpenGlossary={props.onOpenGlossary} />}
         {ui.step === 'claude' && (
           <ClaudeStep
             view={view}
@@ -217,27 +256,13 @@ export function Onboarding(props: Props): React.JSX.Element {
             onCopy={copySignIn}
           />
         )}
-        {ui.step === 'sound-check' && (
-          <SoundCheckStep
-            status={status}
-            settings={settings}
-            soundCheck={ui.soundCheck}
-            turns={checkTurns}
-            speakers={live.speakers}
-            levels={checkMeeting !== null && levels.meetingId === checkMeeting ? levels.channels : null}
-            sessionActive={isSessionActive(session)}
-            onStart={startSoundCheck}
-            onGoto={goto}
-          />
-        )}
-        {ui.step === 'done' && <DoneStep status={status} onGoto={goto} onFinish={props.onFinish} onOpenGlossary={props.onOpenGlossary} />}
       </div>
 
       {ui.step !== 'done' && (
         <footer className="onboarding-foot">
           {previous && (
-            <button type="button" className="button" disabled={busy} onClick={() => goto(previous)}>
-              Back
+            <button type="button" className="button" data-testid="onboarding-back" disabled={busy} onClick={() => goto(previous)}>
+              {ui.step === 'claude' ? 'Back to Ready' : 'Back'}
             </button>
           )}
           {next && (

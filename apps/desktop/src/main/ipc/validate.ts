@@ -274,7 +274,8 @@ function onboardingProgress(value: unknown): OnboardingProgressPatch {
 function captureTest(value: unknown): CaptureTestRequest {
   const obj = asObject(value, 'request');
   if (typeof obj.systemAudio !== 'boolean') fail('systemAudio must be true or false');
-  return { systemAudio: obj.systemAudio };
+  if (obj.speak !== undefined && typeof obj.speak !== 'boolean') fail('speak must be true or false');
+  return { systemAudio: obj.systemAudio, ...(obj.speak ? { speak: true } : {}) };
 }
 function soundCheckAction(value: unknown): SoundCheckAction {
   if (!(SOUND_CHECK_ACTIONS as readonly unknown[]).includes(value)) fail('unknown sound-check action');

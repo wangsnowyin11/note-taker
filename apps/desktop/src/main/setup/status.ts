@@ -9,7 +9,7 @@
  * silent Mac (docs/m0/audio-capture-findings.md).
  */
 import type { LlmStatus } from '@shared/llm';
-import { LLM_BACKENDS, STT_PROVIDERS, type LlmBackendId, type SttProviderId } from '@shared/settings';
+import { STT_PROVIDERS, type LlmBackendId, type SttProviderId } from '@shared/settings';
 import type { PermissionState, SetupItem, SetupStatus, SpeechVerification } from '@shared/setup';
 
 export type SetupInputs = {
@@ -71,9 +71,10 @@ export function buildSetupStatus(input: SetupInputs): SetupStatus {
 
 function captureItem(input: SetupInputs): SetupItem {
   const base = { id: 'capture' as const, label: 'Audio capture', step: 'permissions' as const };
-  if (input.recording) return { ...base, state: 'demo', text: 'Audio comes from a recording instead of the microphone (development run).' };
-  if (input.helperPresent) return { ...base, state: 'ready', text: 'The part of the app that listens is installed.' };
-  return { ...base, state: 'problem', text: 'The part of the app that listens is missing from this copy of Note Taker. Install the app again.' };
+  // Shown to the user only when it is a problem (the screens leave it out otherwise: nobody can act on "installed").
+  if (input.recording) return { ...base, state: 'demo', text: 'Sound comes from a recording instead of the microphone (development run).' };
+  if (input.helperPresent) return { ...base, state: 'ready', text: 'Installed.' };
+  return { ...base, state: 'problem', text: 'This copy of Note Taker is incomplete and cannot listen. Please install the app again.' };
 }
 
 function microphoneItem(input: SetupInputs): SetupItem {
@@ -93,7 +94,7 @@ function microphoneItem(input: SetupInputs): SetupItem {
 }
 
 function systemAudioItem(input: SetupInputs): SetupItem {
-  const base = { id: 'system-audio' as const, label: 'System audio', step: 'permissions' as const };
+  const base = { id: 'system-audio' as const, label: 'Sound from this Mac', step: 'permissions' as const };
   if (input.recording) return { ...base, state: 'demo', text: 'Not used: audio comes from a recording (development run).' };
   const permission = input.systemAudioPermission;
   if (permission === 'not-needed') return { ...base, state: 'ready', text: 'This system needs no permission to hear its own sound.' };
@@ -107,34 +108,34 @@ function systemAudioItem(input: SetupInputs): SetupItem {
   }
   if (input.systemAudioHeardAt !== null) return { ...base, state: 'ready', text: 'Working: sound played on this Mac was captured.' };
   if (permission === 'undetermined') return { ...base, state: 'not-set-up', text: 'Not asked yet. Your Mac asks the first time Note Taker listens to an online meeting.' };
-  if (permission === 'granted') return { ...base, state: 'unverified', text: 'Your Mac reports it as allowed. Not confirmed yet: the sound test shows whether sound really arrives.' };
-  return { ...base, state: 'unverified', text: 'Your Mac does not say whether this is allowed. The sound test shows whether sound arrives.' };
+  if (permission === 'granted') return { ...base, state: 'unverified', text: 'Allowed, but not tested yet. Press "Test sound" to see that sound really arrives.' };
+  return { ...base, state: 'unverified', text: 'Not tested yet. Press "Test sound" to see that sound arrives.' };
 }
 
 function speechItem(input: SetupInputs, verification: SpeechVerification | null): SetupItem {
   const base = { id: 'speech' as const, label: 'Speech service', step: 'speech' as const };
   const info = STT_PROVIDERS[input.provider];
   if (!info.needsKey) {
-    return { ...base, state: 'demo', text: `${info.label}: scripted sample captions, not what is actually said. For real captions choose a speech service and add its key.` };
+    return { ...base, state: 'demo', text: 'Demo mode: prepared sample text, not what is really said. For a real meeting, add a speech service.' };
   }
-  if (!input.keyStored) return { ...base, state: 'not-set-up', text: `No key is saved for ${info.label}.` };
-  if (!verification) return { ...base, state: 'unverified', text: `A key is saved for ${info.label}. It has not been checked yet.` };
-  if (verification.ok) return { ...base, state: 'ready', text: `${info.label} accepted the key.` };
+  if (!input.keyStored) return { ...base, state: 'not-set-up', text: `No ${info.label} key is saved yet. Captions need one.` };
+  if (!verification) return { ...base, state: 'unverified', text: `A ${info.label} key is saved. Press "Check the key" to see that it works.` };
+  if (verification.ok) return { ...base, state: 'ready', text: `${info.label} accepted your key.` };
   // Only a refusal is a problem with the key; an unreachable service says nothing about it.
   return { ...base, state: verification.code === 'network' ? 'unverified' : 'problem', text: verification.message };
 }
 
 function claudeItem(input: SetupInputs, lastOkAt: number | null): SetupItem {
-  const base = { id: 'claude' as const, label: 'Claude', step: 'claude' as const };
-  const name = LLM_BACKENDS[input.llm.backend].label;
-  if (input.llmFake) return { ...base, state: 'demo', text: 'A stand-in answers instead of Claude (development run).' };
+  const base = { id: 'claude' as const, label: 'Translation and summaries', step: 'claude' as const };
+  const how = input.llm.backend === 'anthropic-api' ? 'your API key' : 'your Claude subscription';
+  if (input.llmFake) return { ...base, state: 'demo', text: 'Demo mode: prepared answers instead of Claude (development run).' };
   const { state, error } = input.llm;
-  if (state === 'ready') return { ...base, state: 'ready', text: `Working (${name}).` };
+  if (state === 'ready') return { ...base, state: 'ready', text: `On. Claude answers through ${how}.` };
   if (state === 'error' && error) {
-    if (error.code === 'not-logged-in') return { ...base, state: 'not-set-up', text: 'Claude is not signed in on this Mac. Translation, summaries and notes need the one-time sign-in.' };
-    if (error.code === 'no-api-key') return { ...base, state: 'not-set-up', text: 'No Claude API key is saved.' };
+    if (error.code === 'not-logged-in') return { ...base, state: 'not-set-up', text: 'Not turned on yet: this Mac is not signed in to Claude. Captions work without it.' };
+    if (error.code === 'no-api-key') return { ...base, state: 'not-set-up', text: 'Not turned on yet: no Claude API key is saved. Captions work without it.' };
     return { ...base, state: 'problem', text: error.message };
   }
-  if (lastOkAt !== null) return { ...base, state: 'ready', text: `Worked the last time it was used (${name}).` };
-  return { ...base, state: 'unverified', text: `${name}: not checked yet. Captions work without it; translation, summaries and notes need it.` };
+  if (lastOkAt !== null) return { ...base, state: 'ready', text: `On. It worked the last time, through ${how}.` };
+  return { ...base, state: 'unverified', text: 'Not turned on yet. Captions work without it; translation, summaries and notes need it.' };
 }

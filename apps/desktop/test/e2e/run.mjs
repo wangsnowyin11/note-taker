@@ -1901,67 +1901,93 @@ try {
   const ob = `const $ = (s, r = document) => r.querySelector(s); const $$ = (s, r = document) => [...r.querySelectorAll(s)];
     const tid = (id) => $('[data-testid="' + id + '"]'); const stepNow = () => tid('onboarding')?.dataset.step ?? null;
     const wait = async (fn, what, ms = 15000) => { const end = Date.now() + ms; while (Date.now() < end) { const v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 50)); } throw new Error('timed out waiting for ' + what); };
-    const next = async (expected) => { tid('onboarding-next').click(); await wait(() => stepNow() === expected, 'step ' + expected); };`;
+    const next = async (expected) => { tid('onboarding-next').click(); await wait(() => stepNow() === expected, 'step ' + expected); };
+    // Words a reader sees: the rendered text, with each drop-down counted as its chosen option only.
+    const count = (text) => text.trim().split(/\\s+/).filter(Boolean).length;
+    const shownWords = (el) => count(el.innerText) - $$('select', el).reduce((n, sel) => n + $$('option', sel).reduce((m, o) => m + count(o.textContent), 0) - count(sel.selectedOptions[0]?.textContent ?? ''), 0);`;
   const setupState = () => JSON.parse(readFileSync(join(setupData, 'setup-state.json'), 'utf8'));
 
-  await check('onboarding: a first launch opens guided setup; walking through it with "Try without an account" ends in a first live caption; nothing of the sound check is kept', async () => {
+  await check('onboarding: a first launch opens guided setup; four screens and six presses on the no-account path end in a first live caption; the demo captions the sentence it plays; nothing of the test is kept', async () => {
     const launchedAt = Date.now();
     await relaunch(firstRun);
     await until(`return document.querySelector('[data-testid=onboarding]')?.dataset.step === 'welcome';`, 'guided setup on a first launch');
     const walk = await page(`${ob}
-      const out = { marks: {} };
-      // Never blocking: the tabs and Start are there, and the privacy statement is on the first screen.
+      const out = { words: {}, presses: 0 };
+      const press = (el) => { out.presses++; el.click(); };
+      const words = () => { out.words[stepNow()] = shownWords(tid('onboarding-' + stepNow())); };
+      const forward = async (expected) => { out.presses++; await next(expected); };
+      // Never blocking: the tabs and Start are there. Screen 1: welcome, both languages, the privacy statement.
       out.startThere = $$('button').some((b) => b.textContent.trim() === 'Start');
+      out.pathSteps = $$('.onboarding-step:not(.onboarding-step-extra) .onboarding-step-title').map((e) => e.textContent);
       out.privacy = tid('privacy-statement').textContent;
-      await next('language');
       out.myLanguage = $$('select')[0].value;
-      await next('permissions');
-      out.permissionStates = $$('[data-testid^=setup-item-]').map((e) => e.dataset.testid.replace('setup-item-', '') + ':' + e.dataset.state);
-      tid('test-system-audio').click();
-      out.capture = (await wait(() => tid('capture-result-system-audio'), 'the capture test')).textContent;
-      await next('speech');
+      words();
+      await forward('speech');
+      // Screen 2: one recommended service with the way to a key; nothing is an error yet.
+      words();
       out.speechBefore = tid('setup-item-speech').dataset.state + ' | ' + tid('setup-item-speech').textContent;
       out.alertsOnSpeech = $$('[role=alert]').length;
-      $('[data-testid=speech-choice-mock] input').click();
-      await wait(() => tid('setup-item-speech').dataset.state === 'demo', 'the mock to be selected');
+      out.recommended = tid('speech-choice-deepgram').textContent;
+      out.signUp = tid('speech-sign-up').href;
+      out.cost = tid('speech-cost').textContent;
+      out.apiKeyExplained = /API key.: a long code, like a password/.test(tid('speech-recommended').textContent);
+      out.othersOpen = tid('speech-other-services').open;
+      out.speechScreen = tid('onboarding-speech').textContent;
+      press($('[data-testid=speech-choice-mock] input'));
+      await wait(() => tid('setup-item-speech').dataset.state === 'demo', 'the demo to be selected');
       out.speechAfter = tid('setup-item-speech').textContent;
-      await next('claude');
-      out.claude = tid('setup-item-claude').dataset.state;
-      await next('sound-check');
-      out.mockLabel = !!tid('sound-check-mock');
-      tid('sound-check-start').click();
-      await wait(() => Number(tid('sound-check-captions')?.dataset.count) > 0, 'a caption of the sound check', 20000);
+      await forward('permissions');
+      // Screen 3: one press tests the microphone and plays the sentence.
+      words();
+      out.soundLines = $$('[data-testid^=setup-item-]').map((e) => e.dataset.testid.replace('setup-item-', '') + ':' + e.dataset.state);
+      out.demoLabel = tid('sound-check-mock')?.textContent ?? '';
+      press(tid('test-sound'));
+      await wait(() => Number(tid('sound-check-captions')?.dataset.count) > 0, 'a caption of the played sentence', 30000);
       out.meterDuringCheck = !!$('.setup-meter [data-testid=level-meter]');
       out.titleDuringCheck = (await window.noteTaker.meetings.list()).map((m) => m.title);
-      await wait(() => tid('sound-check-result'), 'the sound check to finish', 20000);
+      await wait(() => tid('sound-check-result'), 'the sound test to finish', 30000);
+      out.played = $('[data-testid=onboarding-permissions] q').textContent;
+      out.captioned = $$('[data-testid=sound-check-captions] .sentence').map((e) => e.textContent.trim()).join(' ');
       out.checkResult = tid('sound-check-result').textContent;
-      tid('sound-check-translate').click();
-      out.translated = await wait(() => { const t = $('[data-testid=sound-check-captions] .turn'); return t?.dataset.display === 'preferred' && /⟦zh-Hans⟧/.test(t.textContent) ? t.textContent : null; }, 'the translation');
-      await next('done');
+      out.micResult = tid('capture-result-microphone').textContent;
+      out.soundScreen = tid('onboarding-permissions').textContent;
+      await forward('done');
+      // Screen 4: ready. Translation is offered, not required.
+      words();
       out.doneTitle = tid('done-title').textContent;
-      out.standIns = tid('done-stand-ins')?.textContent ?? '';
-      out.meetingsAfterCheck = await wait(async () => { const l = await window.noteTaker.meetings.list(); return l.length === 0 ? 'none' : null; }, 'the sound-check meeting to be deleted');
-      tid('onboarding-start').click();
+      out.demoGroup = tid('done-stand-ins')?.textContent ?? '';
+      out.doneScreen = tid('onboarding-done').textContent;
+      out.meetingsAfterCheck = await wait(async () => { const l = await window.noteTaker.meetings.list(); return l.length === 0 ? 'none' : null; }, 'the sound-test meeting to be deleted');
+      press(tid('onboarding-start'));
       await wait(() => $$('.sentence, .partial').length > 0 && !tid('onboarding'), 'a first live caption', 20000);
       out.firstCaptionAt = Date.now();
-      out.meterInBar = !!$('.session-bar .indicator-group [data-testid=level-meter]');
+      out.liveText = await wait(() => { const t = $$('.sentence, .partial').map((e) => e.textContent).join(' '); return /Good morning/.test(t) ? t : null; }, 'the demo conversation in the meeting', 20000);
+      out.meterInBar = !!$('.session-bar [data-testid=level-meter]');
       out.status = tid('session-status').dataset.status;
       return out;`);
     const seconds = ((walk.firstCaptionAt - launchedAt) / 1000).toFixed(1);
-    console.log(`      first launch to first live caption through all seven steps, driven by the script, mock speech: ${seconds} s`);
+    const total = Object.values(walk.words).reduce((a, b) => a + b, 0);
+    console.log(`      no-account path: ${Object.keys(walk.words).length} screens, ${walk.presses} presses, ${total} words (${Object.entries(walk.words).map(([k, v]) => `${k} ${v}`).join(', ')}); launch to first live caption by script: ${seconds} s`);
     assert(walk.startThere, 'Start is not available while setup shows');
-    assert(/speech service you choose/.test(walk.privacy) && /sent to Claude/.test(walk.privacy) && /on this Mac only/.test(walk.privacy) && /not kept/.test(walk.privacy) && /tell the other people/.test(walk.privacy), `privacy statement: ${walk.privacy}`);
+    assert(walk.pathSteps.join() === 'Welcome,Speech service,Sound,Ready', `path: ${walk.pathSteps}`);
+    assert(Object.keys(walk.words).length === 4 && walk.presses === 6, `screens ${Object.keys(walk.words).length}, presses ${walk.presses}`);
+    assert(/speech service you choose/.test(walk.privacy) && /goes to Claude/.test(walk.privacy) && /stay on this Mac/.test(walk.privacy) && /not kept/.test(walk.privacy) && /tell the other people/.test(walk.privacy), `privacy statement: ${walk.privacy}`);
     assert(walk.myLanguage === 'zh-Hans', `"My language" starts as ${walk.myLanguage}`);
-    // Audio is a recording in this run: no permission is claimed, each line says so.
-    assert(walk.permissionStates.join() === 'capture:demo,microphone:demo,system-audio:demo', `permission lines: ${walk.permissionStates}`);
-    assert(/was captured/.test(walk.capture), `capture test: ${walk.capture}`);
-    assert(/^not-set-up \| Not set up No key is saved for Deepgram/.test(walk.speechBefore) && walk.alertsOnSpeech === 0, `a provider without a key: ${walk.speechBefore} (alerts: ${walk.alertsOnSpeech})`);
-    assert(/Stand-in/.test(walk.speechAfter) && /not what is actually said/.test(walk.speechAfter), `mock label: ${walk.speechAfter}`);
-    assert(walk.claude === 'demo', `Claude with the fake backend: ${walk.claude}`);
-    assert(walk.mockLabel && walk.meterDuringCheck, `sound check: mock label ${walk.mockLabel}, meter ${walk.meterDuringCheck}`);
-    assert(walk.titleDuringCheck.join() === 'Sound check', `meetings during the check: ${walk.titleDuringCheck}`);
-    assert(/Captions appear/.test(walk.checkResult), `sound check result: ${walk.checkResult}`);
-    assert(walk.doneTitle === 'Ready to start' && /Speech service/.test(walk.standIns), `last step: ${walk.doneTitle} / ${walk.standIns}`);
+    // M4-D-02: one recommended service, a link to its sign-up page, "API key" explained, cost without a number, the rest folded away.
+    assert(/^not-set-up \| To do No Deepgram key is saved yet/.test(walk.speechBefore) && walk.alertsOnSpeech === 0, `a service without a key: ${walk.speechBefore} (alerts: ${walk.alertsOnSpeech})`);
+    assert(/Deepgram \(recommended\)/.test(walk.recommended) && /^https:\/\/console\.deepgram\.com\//.test(walk.signUp) && walk.apiKeyExplained && walk.othersOpen === false, `recommendation: ${walk.recommended} / ${walk.signUp} / explained ${walk.apiKeyExplained} / others open ${walk.othersOpen}`);
+    assert(/free starting credit/.test(walk.cost) && !/[$€¥£]|\d/.test(walk.cost), `cost line: ${walk.cost}`);
+    assert(!/Nova|stt-rt|Realtime|Enhanced|Stand-in|Mock/i.test(walk.speechScreen + walk.soundScreen + walk.doneScreen), 'a model name, "stand-in" or "mock" is on a setup screen');
+    assert(/^Demo /.test(walk.speechAfter) && /not what is really said/.test(walk.speechAfter), `demo label: ${walk.speechAfter}`);
+    // Audio is a recording in this run: no permission is claimed, and the internal "audio capture" line is not shown.
+    assert(walk.soundLines.join() === 'microphone:demo,system-audio:demo', `sound lines: ${walk.soundLines}`);
+    assert(/prepared in advance/.test(walk.demoLabel) && walk.meterDuringCheck, `sound test: demo label "${walk.demoLabel}", meter ${walk.meterDuringCheck}`);
+    assert(walk.titleDuringCheck.join() === 'Sound check', `meetings during the test: ${walk.titleDuringCheck}`);
+    // M4-D-03: the text on screen is the sentence that was played, and nothing claims live captioning is working.
+    assert(walk.captioned === walk.played && /^Welcome to Note Taker\./.test(walk.captioned), `played "${walk.played}" but showed "${walk.captioned}"`);
+    assert(/a speech service writes the text from the sound/.test(walk.checkResult) && !/captions are working/i.test(walk.checkResult), `closing line in demo mode: ${walk.checkResult}`);
+    assert(/Working/.test(walk.micResult), `microphone line (a recording stands in for the voice here): ${walk.micResult}`);
+    assert(walk.doneTitle === 'Ready to start' && /Speech service/.test(walk.demoGroup) && !/Audio capture/.test(walk.doneScreen), `last screen: ${walk.doneTitle} / ${walk.demoGroup}`);
     assert(walk.meterInBar && walk.status === 'listening', `after Start: meter ${walk.meterInBar}, status ${walk.status}`);
     assert(Number(seconds) < 120, `${seconds} s is over the 2-minute target`);
     await stop();
@@ -1969,8 +1995,31 @@ try {
     assert(state.onboarding.finishedAt > 0 && state.soundCheckMeetings.length === 0, `setup-state.json: ${JSON.stringify(state)}`);
     const titles = await page(`return (await ${api}.meetings.list()).map((m) => m.title);`);
     assert(titles.length === 1 && !titles.includes('Sound check'), `meetings after the walk: ${titles}`);
-    // No notes were asked for the throwaway sound check (it is a session like any other otherwise).
-    assert(!/notes.*Sound check/i.test(appLog), 'notes were written for the sound check');
+    // An ordinary meeting in demo mode still gets the long sample conversation, not the test sentence.
+    assert(/Good morning/.test(walk.liveText) && !/Welcome to Note Taker/.test(walk.liveText), `the demo meeting after setup shows: ${walk.liveText.slice(0, 80)}`);
+  });
+
+  await check('onboarding: translation and summaries is offered after the path, explained without assuming Claude Code, and leads back to Ready', async () => {
+    await relaunch(firstRun);
+    await main.page(`E.Menu.getApplicationMenu().getMenuItemById('onboarding').click();`);
+    await until(`return !!document.querySelector('[data-testid=onboarding]');`, 'guided setup from the application menu');
+    const seen = await page(`${ob}
+      $$('.onboarding-step').find((b) => /Ready/.test(b.textContent)).click();
+      await wait(() => stepNow() === 'done', 'the Ready screen');
+      const offered = tid('done-translation').textContent;
+      $$('.onboarding-step-extra')[0].click();
+      await wait(() => stepNow() === 'claude', 'the translation screen');
+      const text = tid('onboarding-claude').textContent;
+      const words = shownWords(tid('onboarding-claude'));
+      const choices = $$('[data-testid^=claude-choice-] strong').map((e) => e.textContent);
+      tid('onboarding-back').click();
+      await wait(() => stepNow() === 'done', 'Ready again');
+      $$('button').find((b) => b.textContent.trim() === 'Close setup').click();
+      return { offered, text, words, choices };`);
+    assert(/Translation and summaries/.test(seen.offered), `Ready offers: ${seen.offered}`);
+    assert(/Claude, an AI assistant, to translate captions/.test(seen.text) && /work without it/.test(seen.text) && !/Claude Code/.test(seen.text), `translation screen: ${seen.text.slice(0, 200)}`);
+    assert(seen.choices.join(' | ') === 'Use my Claude subscription | Use an API key', `choices: ${seen.choices}`);
+    console.log(`      translation and summaries screen: ${seen.words} words`);
   });
 
   await check('onboarding: a returning user does not see it; Settings shows the Setup summary, "Set up again" and the app menu reopen it', async () => {
@@ -1984,7 +2033,7 @@ try {
     const summary = await page(`const s = document.querySelector('[data-testid=setup-summary]');
       return { first: document.querySelector('.settings').firstElementChild === s, rows: [...s.querySelectorAll('li')].map((li) => li.querySelector('strong').textContent + ':' + li.dataset.state) };`);
     assert(summary.first, 'the Setup summary is not at the top of Settings');
-    assert(summary.rows.join() === 'Audio capture:demo,Microphone:demo,System audio:demo,Speech service:demo,Claude:demo', `summary rows: ${summary.rows}`);
+    assert(summary.rows.join() === 'Microphone:demo,Sound from this Mac:demo,Speech service:demo,Translation and summaries:demo', `summary rows: ${summary.rows}`);
     await page(`document.querySelector('[data-testid=setup-again]').click();`);
     await until(`return document.querySelector('[data-testid=onboarding]')?.dataset.step === 'welcome';`, '"Set up again" to open setup at the first step');
     await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Close setup').click();`);
@@ -1995,15 +2044,19 @@ try {
     await page(`[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Close setup').click();`);
   });
 
-  await check('onboarding: a Start that fails for a missing key links to the speech step of setup, which says "not set up"', async () => {
+  // M4-D-06.
+  await check('onboarding: a Start with no key says a key is needed (never that one was refused) and links to the speech screen of setup', async () => {
     await relaunch(firstRun);
     await page(`await ${api}.settings.set({ sttProvider: 'deepgram' });`);
     await startLive({ scenario: 'room', title: 'e2e setup link' });
-    await until(`return !!document.querySelector('[data-testid=error-open-setup]');`, 'the "Check setup" button of the error banner');
+    await until(`return !!document.querySelector('[data-testid=error-open-setup]');`, 'the setup button of the error banner');
+    const banner = await page(`const b = document.querySelector('[data-testid=session-error]'); return { title: b.querySelector('h2').textContent, text: b.textContent, button: b.querySelector('[data-testid=error-open-setup]').textContent };`);
+    assert(banner.title === 'Captions need a speech service' && /no key for one is saved yet/.test(banner.text), `banner: ${banner.title} / ${banner.text}`);
+    assert(!/did not accept|not accepted|Nova/.test(banner.text) && banner.button === 'Set up a speech service', `banner wording: ${banner.text} / button "${banner.button}"`);
     await page(`document.querySelector('[data-testid=error-open-setup]').click();`);
-    await until(`return document.querySelector('[data-testid=onboarding]')?.dataset.step === 'speech';`, 'setup at the speech step');
+    await until(`return document.querySelector('[data-testid=onboarding]')?.dataset.step === 'speech';`, 'setup at the speech screen');
     const item = await page(`const e = document.querySelector('[data-testid=setup-item-speech]'); return e.dataset.state + ' ' + e.textContent;`);
-    assert(/^not-set-up .*No key is saved for Deepgram/.test(item), `speech step: ${item}`);
+    assert(/^not-set-up .*No Deepgram key is saved yet/.test(item), `speech screen: ${item}`);
     await page(`await ${api}.settings.set({ sttProvider: 'mock' });`);
   });
 
