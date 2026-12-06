@@ -328,14 +328,25 @@ describe('App: key points and catch-up', () => {
     const panel = screen.getByTestId('key-points-panel');
     expect(panel.getAttribute('data-open')).toBe('false');
     expect(api.insights.openKeyPoints).not.toHaveBeenCalled();
+    // M4-D-07: until one of its views is asked for the side region is not there, tabs included;
+    // the bar has the one way in.
+    const region = screen.getByTestId('side-region');
+    expect(region.hidden).toBe(true);
+    expect(screen.queryByRole('tab', { name: 'Key points' })).toBeNull();
+    expect(screen.queryByRole('tab', { name: 'Ask' })).toBeNull();
+    expect(screen.getByTestId('key-points-button').getAttribute('aria-pressed')).toBe('false');
 
     await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     expect(panel.getAttribute('data-open')).toBe('true');
     expect(api.insights.openKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
     expect(api.insights.closeKeyPoints).not.toHaveBeenCalled();
+    expect(region.hidden).toBe(false);
+    expect(screen.getByRole('tab', { name: 'Ask' })).toBeTruthy(); // inside the open region the views can be switched
+    expect(screen.getByTestId('key-points-button').getAttribute('aria-pressed')).toBe('true');
 
     await act(async () => void fireEvent.click(screen.getByTestId('key-points-button')));
     expect(api.insights.closeKeyPoints).toHaveBeenCalledExactlyOnceWith(M);
+    expect(region.hidden).toBe(true); // closes back to nothing
   });
 
   it('leaving the live view counts as closing the panel (no summaries for a panel nobody sees)', async () => {

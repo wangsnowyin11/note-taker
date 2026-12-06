@@ -2943,6 +2943,16 @@ mark {
     flex: 1 1 0;
     max-width: none;
   }
+
+  .top-bar {
+    gap: 4px;
+  }
+
+  .top-notice .notes-bar,
+  .top-notice .audio-hint {
+    gap: 6px;
+    padding-left: 4px;
+  }
 }
 
 /* What the meeting is about, before Start: its title and its terms, one group. */
