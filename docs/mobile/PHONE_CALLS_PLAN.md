@@ -85,14 +85,15 @@ The phone cannot hold the phone-service credentials or receive the audio copy, s
 - Access: a single user to begin with, one device token; real sign-in arrives with M5.
 
 ### 5.5 Claude on the phone
-The desktop uses your Claude subscription through a bundled Claude Code program. That program cannot run on an iPhone. Options:
+Decision (user, 2026-12-08): **the user's Claude subscription for the personal phase; API key kept as the option for productization**, the same arrangement as on the desktop.
 
-| Option | Subscription or key | Note |
-|---|---|---|
-| **A. Backend calls Claude with an API key (recommended)** | API key | The existing `anthropic-api` backend, already built. Small cost per call. This is also the production path |
-| B. Backend runs on your Mac and uses the subscription | Subscription | Works only while the Mac is on and reachable; personal use only |
-
-Translation and notes work identically either way, because `LlmClient` already has both backends.
+- The desktop uses the subscription through a bundled Claude Code program. iOS cannot run such a program, so the phone app never talks to Claude itself. The backend does.
+- **Personal phase:** the backend runs on a small cloud server where Claude Code is signed in as the user, once, with a long-lived token from `claude setup-token` (a step only the user can do). It uses the existing `claude-subscription` backend of `LlmClient`.
+- **Product phase:** the existing `anthropic-api` backend with an API key. A subscription covers its owner's use only, so other users' translation cannot run on it.
+- Switching is the existing `llmBackend` setting; translation, key points and notes are the same code either way.
+- Call and caption handling does not depend on Claude: if the subscription is unavailable or at its limit, calls and captions continue, and translation and notes say why they are unavailable.
+- Subscription use by calls counts against the same allowance as the user's other Claude use.
+- Fallback if signing in on a server proves impractical in P0: run only the Claude part on the user's Mac (works while the Mac is on).
 
 ### 5.6 The app: React Native
 - One codebase for iPhone and Android, in TypeScript, so types, the caption state logic and much of the caption UI's behaviour carry over from the desktop renderer. Native Swift would give a slightly better iPhone app and a full rewrite for Android.
@@ -130,7 +131,7 @@ All **to confirm** in P0; rough order only.
 1. **Apple Developer Program** membership ($99 per year). Required for an app that receives calls, even on your own phone.
 2. **Twilio account**, one US number, and verification of your mobile number as caller ID.
 3. **Hosting account** for the backend.
-4. **Anthropic API key** for the backend, if you choose option A in 5.5.
+4. **Sign in to Claude on the backend server** once (`claude setup-token`), see 5.5. An Anthropic API key is needed only at the product stage.
 5. An iPhone to test on and a Mac with Xcode (you have the Mac).
 
 ## 10. Calls in other apps (WhatsApp, WeChat, Zoom): later, and limited
